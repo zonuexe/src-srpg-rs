@@ -32,20 +32,13 @@ impl App {
     }
 
     /// 逐次 AI ランナーを `dt` 秒分進める。`tick` から呼ばれる。返り値は再描画要否。
-    /// modal(ダイアログ/反撃プロンプト)・スクリプト Wait 中は進めない。
+    /// modal(ダイアログ/反撃プロンプト)・スクリプト Wait・演出の再生中と、1 体ごとの
+    /// 「間」のあいだは進めない。進めるときの 1 歩は同期モードと同じ [`App::ai_runner_step`]。
     pub(super) fn ai_runner_tick(&mut self, dt: f64) -> bool {
         if self.ai_runner.is_none() {
             return false;
         }
-        // 勝敗が確定したら AI / フェイズ進行を即停止する。Defeat/Victory は
-        // ユニット撃破 (check_victory) だけでなく、シナリオの `全滅 味方` →
-        // `GameOver` イベント (戦闘演出後に EventQue 経由で発火) など別経路でも
-        // 立つため、各 tick 冒頭で必ず確認する。これをしないと味方全滅後も
-        // 中立/敵フェイズが動き続け「敗北したのに進行する」状態になる。
-        if matches!(
-            self.stage_state,
-            crate::stage::StageState::Victory | crate::stage::StageState::Defeat
-        ) {
+        if self.battle_decided() {
             self.ai_runner = None;
             return false;
         }
@@ -66,7 +59,31 @@ impl App {
             }
             runner.step_timer = AI_STEP_SECS;
         }
-        // 次に行動する有効なユニットを探す (撃破/退避/行動済みはスキップ)。
+        self.ai_runner_step()
+    }
+
+    /// 勝敗が確定したか。Defeat/Victory はユニット撃破 (check_victory) だけでなく、
+    /// シナリオの `全滅 味方` → `GameOver` イベントなど別経路でも立つため、AI を 1 歩
+    /// 進めるたびに確認する (しないと味方全滅後も中立/敵フェイズが動き続ける)。
+    fn battle_decided(&self) -> bool {
+        matches!(
+            self.stage_state,
+            crate::stage::StageState::Victory | crate::stage::StageState::Defeat
+        )
+    }
+
+    /// AI ランナーを 1 歩進める: キューから次に行動できるユニット (撃破/退避/行動済みは
+    /// 飛ばす) を 1 体動かすか、キューが空ならフェイズを進める (ＮＰＣ → 味方でランナーを
+    /// 畳む)。逐次演出 (`ai_runner_tick`) と同期モード (`end_phase`) が共有する唯一の
+    /// 進行経路。勝敗が決まったらランナーを畳む。返り値は何か進めたか。
+    pub(super) fn ai_runner_step(&mut self) -> bool {
+        if self.ai_runner.is_none() {
+            return false;
+        }
+        if self.battle_decided() {
+            self.ai_runner = None;
+            return false;
+        }
         let phase_party = self.turn.phase.party();
         let mut act_uid: Option<String> = None;
         while let Some(uid) = self.ai_runner.as_mut().unwrap().queue.pop_front() {
@@ -78,36 +95,49 @@ impl App {
             }
         }
         if let Some(uid) = act_uid {
-            // カメラを行動ユニットへ寄せて 1 体実行 (移動→攻撃)。
-            if let Some(u) = self.database.unit_by_uid(&uid) {
-                self.map_cursor = Some((u.x, u.y));
-                self.ensure_cursor_visible();
+            // 逐次演出ではカメラを行動ユニットへ寄せてから 1 体実行 (移動→攻撃)。
+            if self.animate_ai {
+                if let Some(u) = self.database.unit_by_uid(&uid) {
+                    self.map_cursor = Some((u.x, u.y));
+                    self.ensure_cursor_visible();
+                }
             }
             if let Some(idx) = self.database.idx_by_uid(&uid) {
                 self.ai_act_unit(idx);
             }
             self.check_victory();
-            if matches!(
-                self.stage_state,
-                crate::stage::StageState::Victory | crate::stage::StageState::Defeat
-            ) {
+            if self.battle_decided() {
                 self.ai_runner = None;
             }
             return true;
         }
-        // このフェイズのキューが空 → 次フェイズへ。ＮＰＣ→Player でラップ時 turn++。
-        let next = self.turn.phase.next();
+        // このフェイズのキューが空。フェイズ開始時のイベント等で勝敗が動いていないか
+        // 確かめてから次フェイズへ。
+        self.check_victory();
+        if self.battle_decided() {
+            self.ai_runner = None;
+            return true;
+        }
+        self.advance_phase();
+        true
+    }
+
+    /// 次のフェイズへ進める (元 SRC `StartTurn` の do/loop の 1 周)。味方 → 敵 → 中立 →
+    /// ＮＰＣ の順で、ＮＰＣ → 味方に戻るときにターン数を +1 してランナーを畳む。
+    /// 敵/中立/ＮＰＣ フェイズはランナーの行動キューを作り直す。
+    fn advance_phase(&mut self) {
+        self.turn.end_phase();
+        let next = self.turn.phase;
         if next == crate::Phase::Player {
-            self.turn.number = self.turn.number.saturating_add(1);
-            self.begin_phase(crate::Phase::Player);
+            self.begin_phase(next);
             self.ai_runner = None; // プレイヤーのターンへ。
         } else {
             self.begin_ai_phase(next);
         }
-        true
     }
 
-    /// 現フェーズの所属ユニットを順に動かす AI:
+    /// 現フェーズの所属ユニットを順に動かす AI。フェイズ進行には使わず
+    /// (それは [`App::ai_runner_step`])、検証用の `debug_run_phase_ai` だけが呼ぶ。
     ///
     /// 各ユニットについて
     /// 1. ターゲット候補: 対立勢力ユニットを「HP 残量 (低い方優先)」「マンハッタン
@@ -145,7 +175,7 @@ impl App {
         }
     }
 
-    /// 単一ユニットの AI 行動 1 手。run_ai_phase の内部ループから呼ばれる。
+    /// 単一ユニットの AI 行動 1 手。`ai_runner_step` (と検証用の `run_ai_phase`) から呼ばれる。
     pub(super) fn ai_act_unit(&mut self, idx: usize) {
         // 行動不能 (麻痺/睡眠/混乱/捕縛/凍結/石化 等、AttackDisabled を持つ状態異常) の
         // ユニットは行動せずフェイズを消費する。特殊効果攻撃属性の状態異常が AI に効く。
@@ -323,6 +353,11 @@ impl App {
             let uid = &self.database.unit_instances[idx].uid;
             self.database.unit_move_range_from(uid, unit_pos)
         };
+        // 候補マスは座標順 (x → y、原典のループ順) に並べ、同点なら先のマスを選ぶ。
+        // HashMap の走査順はプロセスごとに変わるので、そのまま選ぶと同じ盤面・同じ
+        // シードでも行き先が変わる。
+        let mut tiles: Vec<((u32, u32), i32)> = reachable.iter().map(|(&p, &r)| (p, r)).collect();
+        tiles.sort_unstable();
 
         // 恐怖 (特殊効果攻撃属性 恐) / ChangeMode「逃亡」: 敵から逃げ続ける。
         // 到達マスのうち敵への最小距離が最大のマスへ移動し、攻撃はしない。
@@ -336,15 +371,17 @@ impl App {
                 .filter(|(i, _)| *i != idx)
                 .map(|(_, u)| (u.x, u.y))
                 .collect();
-            let flee = reachable
+            let flee = tiles
                 .iter()
                 .filter(|((x, y), _)| !occ.contains(&(*x, *y)))
-                .max_by_key(|((x, y), _)| {
-                    enemies
-                        .iter()
-                        .map(|e| combat::manhattan((*x, *y), *e))
-                        .min()
-                        .unwrap_or(0)
+                .min_by_key(|((x, y), _)| {
+                    std::cmp::Reverse(
+                        enemies
+                            .iter()
+                            .map(|e| combat::manhattan((*x, *y), *e))
+                            .min()
+                            .unwrap_or(0),
+                    )
                 })
                 .map(|((x, y), _)| (*x, *y));
             if let Some(dest) = flee {
@@ -389,7 +426,7 @@ impl App {
                 .filter(|(ax, ay)| combat::manhattan((x, y), (*ax, *ay)) <= 2)
                 .count() as i64
         };
-        let best_move = reachable
+        let best_move = tiles
             .iter()
             .filter(|((x, y), _)| !occupied.contains(&(*x, *y)))
             .filter(|((x, y), _)| combat::manhattan((*x, *y), target_pos) <= max_range)
@@ -414,7 +451,7 @@ impl App {
             }
         } else {
             // 射程に届く到達マスが無い: ターゲットに最も近い到達マスへ移動。
-            let approach = reachable
+            let approach = tiles
                 .iter()
                 .filter(|((x, y), _)| !occupied.contains(&(*x, *y)))
                 .min_by_key(|((x, y), _)| combat::manhattan((*x, *y), target_pos))

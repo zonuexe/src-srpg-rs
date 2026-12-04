@@ -1027,11 +1027,15 @@ impl App {
     /// ユニットの移動範囲内 (Dijkstra) かつ空き (他ユニット不在) のマス。`source` が母艦で
     /// 占有されていても起点としては有効 (そこから移動して空きマスへ着地する)。
     pub(super) fn landing_candidates(&self, uid: &str, source: (u32, u32)) -> Vec<(u32, u32)> {
-        self.database
+        let mut tiles: Vec<(u32, u32)> = self
+            .database
             .unit_move_range_from(uid, source)
             .into_keys()
             .filter(|&(x, y)| self.database.uid_at(x, y).is_none())
-            .collect()
+            .collect();
+        // HashMap の走査順に依らない並び (セーブ内容も実行ごとに同じになる)。
+        tiles.sort_unstable();
+        tiles
     }
 
     /// 分離の構成ユニット `uid` を `(tx, ty)` へ盤上配置する (off_map 解除 + 状態リセット)。

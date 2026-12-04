@@ -591,35 +591,13 @@ impl App {
         if self.stage_state != crate::stage::StageState::Battle {
             return false; // ブリーフィング中などはフェーズを進めない
         }
-        // 逐次演出モード: 敵フェイズを開始してランナーを初期化し、以降は `tick` が
-        // 1 体ずつ駆動する (SRC.cs `StartTurn` の CPU ループ相当)。
-        if self.animate_ai {
-            self.begin_ai_phase(crate::Phase::Enemy);
-            return true;
-        }
-        // 同期モード (ヘッドレス/テスト): 元 SRC `StartTurn("味方")` の do/loop に対応。
-        //   Player の "ターン終了" 後、敵 → 中立 → ＮＰＣ を順に処理し
-        //   それぞれ AI を回したら、ターン数を +1 して Player に戻す。
-        // 無限ループ防止のため最大 4 フェーズ進める。
-        for _ in 0..4 {
-            let next = self.turn.phase.next();
-            // ＮＰＣ → Player でラップするときに turn 数を進める
-            if next == crate::Phase::Player {
-                self.turn.number = self.turn.number.saturating_add(1);
-            }
-            self.begin_phase(next);
-            if self.turn.phase == crate::Phase::Player {
-                break;
-            }
-            // 元 SRC `CPUOperation(uparty)` 相当
-            self.run_ai_phase();
-            self.check_victory();
-            if matches!(
-                self.stage_state,
-                crate::stage::StageState::Victory | crate::stage::StageState::Defeat
-            ) {
-                return true;
-            }
+        // 元 SRC `StartTurn("味方")` の do/loop: 敵 → 中立 → ＮＰＣ の順に AI を回し、
+        // ターン数を +1 して味方に戻る。進行は AI ランナー 1 本で、逐次演出モードでは
+        // `tick` が 1 体ずつ、同期モード (ヘッドレス/テスト) ではここで待ちを挟まず
+        // 最後まで回す。
+        self.begin_ai_phase(crate::Phase::Enemy);
+        if !self.animate_ai {
+            while self.ai_runner_step() {}
         }
         true
     }
