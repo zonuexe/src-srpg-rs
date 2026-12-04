@@ -290,7 +290,7 @@ impl App {
     pub(super) fn run_user_intermission_command(&mut self, cmd_idx: usize) {
         let file = self.intermission_commands[cmd_idx].file.clone();
         self.intermission_running = true;
-        self.scene = Scene::MapView;
+        self.set_scene(Scene::MapView);
         self.script_overlay.clear();
         self.hotpoints.clear();
         self.script
@@ -320,7 +320,7 @@ impl App {
             if !self.script_var("次ステージ").is_empty() {
                 return true;
             }
-            self.scene = Scene::MapView;
+            self.set_scene(Scene::MapView);
             return true;
         }
         false
@@ -359,7 +359,7 @@ impl App {
                         // 味方ロスター先頭機の単機ステータス詳細を開く。`◀ / ▶` で
                         // 巡回し、閉じる / Esc / 右クリックでインターミッションへ戻る。
                         self.status_detail_index = 0;
-                        self.scene = Scene::UnitDetail;
+                        self.set_scene(Scene::UnitDetail);
                         self.scene_return_to = Some(Scene::Intermission);
                         true
                     }
@@ -475,7 +475,7 @@ impl App {
     /// (`FlowCont::ReturnToIntermissionMenu` の本体)。
     pub(super) fn return_to_intermission_menu(&mut self) {
         self.intermission_running = false;
-        self.scene = Scene::Intermission;
+        self.detour_to(Scene::Intermission);
         self.intermission_mode = IntermissionMode::Menu;
         self.script_overlay.clear();
         self.hotpoints.clear();

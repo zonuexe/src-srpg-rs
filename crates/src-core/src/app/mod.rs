@@ -287,7 +287,8 @@ macro_rules! take_engine_modal {
 /// 上位ロジックの状態 / Top-level engine state.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct App {
-    scene: Scene,
+    /// 表示中のシーン。書き換えは `scene_nav.rs` の 2 関数だけが行う。
+    scene: scene_nav::CurrentScene,
     settings: Settings,
     /// Configuration 入場時の Settings スナップショット。Cancel で巻き戻すため。
     settings_snapshot: Option<Settings>,
@@ -599,6 +600,7 @@ mod map_attack;
 mod pilot_message;
 mod reaction;
 mod save;
+mod scene_nav;
 use battle::AttackOptions;
 pub use save::{LoadSource, RuntimePrefs};
 mod script_flow;
@@ -623,7 +625,7 @@ impl App {
 
     pub fn with_rng_seed(seed: u64) -> Self {
         Self {
-            scene: Scene::Title,
+            scene: scene_nav::CurrentScene::default(),
             settings: Settings::default(),
             settings_snapshot: None,
             database: GameDatabase::new(),
@@ -1486,37 +1488,6 @@ impl App {
             self.map_scroll.0 = self.map_scroll.0.min(max_ox);
             self.map_scroll.1 = self.map_scroll.1.min(max_oy);
         }
-    }
-
-    pub const fn scene(&self) -> Scene {
-        self.scene
-    }
-
-    /// 外部からシーンを設定 (シナリオロード時の自動遷移など用)。
-    ///
-    /// 退場 scene の `cleared_on_exit()` に挙げられた transient state を
-    /// このタイミングでクリアし、別 scene への描画漏出 (`script_overlay`
-    /// が Title に残留する不具合 etc.) を仕組みで防ぐ。
-    pub fn set_scene(&mut self, scene: Scene) {
-        if self.scene != scene {
-            for cleanup in self.scene.cleared_on_exit() {
-                match cleanup {
-                    crate::scene::SceneRead::ScriptOverlay => {
-                        self.script_overlay.clear();
-                    }
-                    crate::scene::SceneRead::CommandMenu => {
-                        self.command_menu = None;
-                        self.action_mode = crate::command_menu::ActionMode::default();
-                    }
-                    // 現状の `cleared_on_exit` 宣言はこの 2 種のみ。
-                    // 他種を追加した場合は対応 arm を足す (default で握り潰さない)。
-                    other => log::warn!(
-                        "[scene] cleared_on_exit に未対応の SceneRead variant: {other:?}"
-                    ),
-                }
-            }
-        }
-        self.scene = scene;
     }
 
     pub const fn settings(&self) -> &Settings {

@@ -113,24 +113,24 @@ impl App {
             Input::DialogYes | Input::DialogNo | Input::DialogChoice(_) => false,
             Input::Cancel => self.cancel_action(),
             Input::GotoPilotList => {
-                if matches!(self.scene, Scene::MapView | Scene::UnitList) {
-                    self.scene = Scene::PilotList;
+                if matches!(self.scene(), Scene::MapView | Scene::UnitList) {
+                    self.detour_to(Scene::PilotList);
                     true
                 } else {
                     false
                 }
             }
             Input::GotoUnitList => {
-                if matches!(self.scene, Scene::MapView | Scene::PilotList) {
-                    self.scene = Scene::UnitList;
+                if matches!(self.scene(), Scene::MapView | Scene::PilotList) {
+                    self.detour_to(Scene::UnitList);
                     true
                 } else {
                     false
                 }
             }
             Input::GotoMapView => {
-                if matches!(self.scene, Scene::PilotList | Scene::UnitList) {
-                    self.scene = Scene::MapView;
+                if matches!(self.scene(), Scene::PilotList | Scene::UnitList) {
+                    self.set_scene(Scene::MapView);
                     true
                 } else {
                     false
@@ -150,12 +150,12 @@ impl App {
         }
         // 単機ステータス詳細のキャンセル (右クリック/Esc) → インターミッションへ戻る
         // (元 SRC: パイロット/ユニットステータスは右クリックで戻る)。
-        if self.scene == Scene::UnitDetail {
+        if self.scene() == Scene::UnitDetail {
             self.exit_list_scene();
             return true;
         }
         // 乗り換えの移動先選択中のキャンセル → 移動元選択へ戻る (メニューには戻らない)。
-        if self.scene == Scene::Intermission
+        if self.scene() == Scene::Intermission
             && self.intermission_mode == IntermissionMode::RideChange
             && self.ride_change_source.take().is_some()
         {
@@ -163,7 +163,7 @@ impl App {
             return true;
         }
         // インターミッションのサブモード (機体改造 / 換装 / 乗り換え) 中のキャンセル → メインメニューへ。
-        if self.scene == Scene::Intermission && self.intermission_mode != IntermissionMode::Menu {
+        if self.scene() == Scene::Intermission && self.intermission_mode != IntermissionMode::Menu {
             self.intermission_mode = IntermissionMode::Menu;
             self.intermission_cursor = 0;
             return true;
@@ -280,7 +280,7 @@ impl App {
     }
 
     pub(super) fn cycle_weapon(&mut self) -> bool {
-        if self.scene != Scene::MapView {
+        if self.scene() != Scene::MapView {
             return false;
         }
         let Some((cx, cy)) = self.map_cursor else {
@@ -340,13 +340,13 @@ impl App {
 
     pub(super) fn move_cursor(&mut self, dir: Direction) -> bool {
         // 単機ステータス詳細: Left/Up=前の機体, Right/Down=次の機体 (ラップ)。
-        if self.scene == Scene::UnitDetail {
+        if self.scene() == Scene::UnitDetail {
             return match dir {
                 Direction::Left | Direction::Up => self.cycle_status_detail(-1),
                 Direction::Right | Direction::Down => self.cycle_status_detail(1),
             };
         }
-        if self.scene == Scene::Intermission {
+        if self.scene() == Scene::Intermission {
             // インターミッション画面では Up/Down が項目選択カーソル移動。
             // Left/Right は無視。
             let item_count = self.intermission_item_count();
@@ -369,7 +369,7 @@ impl App {
                 _ => return false,
             }
         }
-        if self.scene != Scene::MapView {
+        if self.scene() != Scene::MapView {
             return false;
         }
         let Some(map) = self.database.map.as_ref() else {
@@ -403,7 +403,7 @@ impl App {
     /// (`FlowCont::AfterStageFileRun` / `AfterStartEvent`) が自動で進める。`Victory` / `Defeat` も独自オーバーレイと
     /// Enter→タイトルのゲートを持たず、勝利/敗北/Ending ラベルの発火に委ねる。
     pub(super) fn advance(&mut self) -> bool {
-        match self.scene {
+        match self.scene() {
             Scene::Title => {
                 self.enter_configuration();
                 true
@@ -413,11 +413,11 @@ impl App {
                 // インターミッションコマンドが登録されていれば、戦闘前に
                 // メニュー画面を挟む。無ければ従来通り MapView へ直行。
                 if !self.intermission_commands.is_empty() {
-                    self.scene = Scene::Intermission;
+                    self.set_scene(Scene::Intermission);
                     self.intermission_cursor = 0;
                     self.intermission_mode = IntermissionMode::Menu;
                 } else {
-                    self.scene = Scene::MapView;
+                    self.set_scene(Scene::MapView);
                 }
                 true
             }
@@ -441,7 +441,7 @@ impl App {
                 }
             }
             Scene::PilotList => {
-                self.scene = Scene::UnitList;
+                self.set_scene(Scene::UnitList);
                 true
             }
             Scene::UnitList => {
@@ -462,12 +462,12 @@ impl App {
     pub(super) fn exit_list_scene(&mut self) {
         match self.scene_return_to.take() {
             Some(Scene::Intermission) => {
-                self.scene = Scene::Intermission;
+                self.set_scene(Scene::Intermission);
                 self.intermission_mode = IntermissionMode::Menu;
                 self.intermission_cursor = 0;
             }
-            Some(s) => self.scene = s,
-            None => self.scene = Scene::Title,
+            Some(s) => self.set_scene(s),
+            None => self.set_scene(Scene::Title),
         }
     }
 
@@ -501,19 +501,19 @@ impl App {
         if self.pending_dialog().is_some() || self.has_script_context() {
             return;
         }
-        self.scene = Scene::Configuration;
+        self.detour_to(Scene::Configuration);
         self.settings_snapshot = Some(self.settings.clone());
     }
 
     /// canvas-local 座標でクリックを処理。
     pub(super) fn handle_click(&mut self, x: i32, y: i32) -> bool {
-        let (sw, sh) = self.scene.size();
+        let (sw, sh) = self.scene().size();
         let ox = (CANVAS_WIDTH as i32 - sw as i32) / 2;
         let oy = (CANVAS_HEIGHT as i32 - sh as i32) / 2;
         let lx = x - ox;
         let ly = y - oy;
 
-        match self.scene {
+        match self.scene() {
             Scene::Title => {
                 self.enter_configuration();
                 true
@@ -523,7 +523,7 @@ impl App {
             // MapView は メニュー判定で canvas 絶対座標も使うので (x, y) 双方を渡す。
             Scene::MapView => self.handle_click_map_view(x, y, lx, ly),
             Scene::PilotList => {
-                self.scene = Scene::UnitList;
+                self.set_scene(Scene::UnitList);
                 true
             }
             Scene::UnitList => {
@@ -1153,7 +1153,7 @@ impl App {
                 match a {
                     MapAction::EndTurn => self.end_phase(),
                     MapAction::UnitList => {
-                        self.scene = Scene::PilotList;
+                        self.detour_to(Scene::PilotList);
                         true
                     }
                     MapAction::Settings => {
@@ -1306,7 +1306,7 @@ impl App {
                 true
             }
             OkButton => {
-                self.scene = Scene::MapView;
+                self.set_scene(Scene::MapView);
                 self.settings_snapshot = None;
                 true
             }
@@ -1314,7 +1314,7 @@ impl App {
                 if let Some(prev) = self.settings_snapshot.take() {
                     self.settings = prev;
                 }
-                self.scene = Scene::MapView;
+                self.set_scene(Scene::MapView);
                 true
             }
         }

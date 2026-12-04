@@ -92,7 +92,7 @@ impl App {
     /// 手動操作には一切影響しない (このメソッドはエンジン内部から呼ばれない)。
     /// Battle 中の MapView でのみ作用し、行動後に勝敗判定を回す。
     pub fn debug_run_phase_ai(&mut self) {
-        if self.scene == Scene::MapView && self.stage_state == crate::stage::StageState::Battle {
+        if self.scene() == Scene::MapView && self.stage_state == crate::stage::StageState::Battle {
             self.run_ai_phase();
             self.check_victory();
         }
@@ -134,7 +134,7 @@ impl App {
              parties=[味:{} 敵:{} 中:{} Ｎ:{}] file={:?} \
              victory[全滅敵={} 全滅中立={} クリア={}] messages={} \
              last_msg={:?} script_err={:?}",
-            self.scene,
+            self.scene(),
             self.stage_state,
             self.script.script_ctx.is_some(),
             self.script.flow,

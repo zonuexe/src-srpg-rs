@@ -56,7 +56,7 @@ impl App {
         self.turn = Turn::new();
         self.command_menu = None;
         self.action_mode = crate::command_menu::ActionMode::Browse;
-        self.scene = Scene::MapView;
+        self.set_scene(Scene::MapView);
         self.settings_snapshot = None;
         if !self.stage.is_empty() {
             self.push_message(format!("シナリオ「{}」開始", self.stage));
@@ -123,7 +123,7 @@ impl App {
     pub(super) fn enter_battle_state(&mut self) {
         // Briefing/Sortie フェーズでスクリプトが PaintString した描画は
         // 戦闘開始時にクリア。scene は MapView のままなので `set_scene` の
-        // cleared_on_exit では拾われない。
+        // 片付けでは拾われない。
         self.script_overlay.clear();
         self.hotpoints.clear();
         self.stage_state = crate::stage::StageState::Battle;
@@ -478,7 +478,7 @@ impl App {
     /// タイトル画面へ戻る (敗北フォールバック / 汎用の終了)。
     pub(super) fn return_to_title(&mut self) {
         self.pending_game_over = false;
-        self.scene = Scene::Title;
+        self.detour_to(Scene::Title);
         self.stage_state = crate::stage::StageState::Briefing;
         self.command_menu = None;
         self.action_mode = crate::command_menu::ActionMode::Browse;
@@ -490,12 +490,12 @@ impl App {
     pub(super) fn proceed_after_victory(&mut self) {
         if !self.script_var("次ステージ").is_empty() && self.advance_to_next_stage() {
             if self.script_var("次ステージ").is_empty() {
-                self.scene = Scene::MapView;
+                self.set_scene(Scene::MapView);
             }
             return;
         }
         if !self.intermission_commands.is_empty() {
-            self.scene = Scene::Intermission;
+            self.detour_to(Scene::Intermission);
             self.intermission_cursor = 0;
             self.intermission_mode = IntermissionMode::Menu;
             self.stage_state = crate::stage::StageState::Briefing;
@@ -591,7 +591,7 @@ impl App {
     }
 
     pub(super) fn end_phase(&mut self) -> bool {
-        if self.scene != Scene::MapView {
+        if self.scene() != Scene::MapView {
             return false;
         }
         if self.stage_state != crate::stage::StageState::Battle {

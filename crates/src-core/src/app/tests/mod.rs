@@ -310,7 +310,7 @@ fn setup_ride_change(app: &mut App) -> (String, String) {
     app.set_script_var("次ステージ".to_string(), "x.eve".to_string());
     // 乗り換えは Option コマンドで有効化されたときのみ表示される (原典準拠)。
     app.set_script_var("Option(乗り換え)".to_string(), "1".to_string());
-    app.scene = Scene::Intermission;
+    app.set_scene(Scene::Intermission);
     app.intermission_mode = IntermissionMode::Menu;
     (uid_a, uid_b)
 }

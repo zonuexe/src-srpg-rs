@@ -47,42 +47,6 @@ pub enum Scene {
     UnitDetail,
 }
 
-/// `App` の状態の種類。[`Scene::cleared_on_exit`] が「シーンを出るときに片付ける
-/// 状態」を宣言するのに使う。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SceneRead {
-    /// 画像 / 音声アセット (`Assets`)。
-    Assets,
-    /// `Settings`。
-    Settings,
-    /// `GameDatabase` (units / pilots / items / map …)。
-    Database,
-    /// `App::map_cursor`。
-    Cursor,
-    /// `App::turn`。
-    Turn,
-    /// `App::map_scroll`。
-    MapScroll,
-    /// `App::stage`。
-    Stage,
-    /// `App::messages` / `last_message`。
-    Messages,
-    /// `App::selected_weapon_idx`。
-    SelectedWeapon,
-    /// `App::action_mode`。
-    ActionMode,
-    /// `App::script_overlay`。MapView 以外で読むと描画漏出の元になる。
-    ScriptOverlay,
-    /// `App::command_menu`。
-    CommandMenu,
-    /// `App::stage_state`。
-    StageState,
-    /// `App::briefing`。
-    Briefing,
-    /// `App::intermission_commands` / `App::intermission_cursor`。
-    Intermission,
-}
-
 impl Scene {
     /// このシーン本体の論理サイズ（pixel）。
     /// Logical size of this scene in pixels (without surrounding letterbox).
@@ -102,28 +66,5 @@ impl Scene {
             ),
             Scene::MapView => (map_view::MAP_VIEW_WIDTH, map_view::MAP_VIEW_HEIGHT),
         }
-    }
-
-    /// `MapView` から外れる scene 遷移で「クリアすべき」 transient state の宣言。
-    /// 現状: `script_overlay` は MapView 専有なので、Title/Configuration へ
-    /// 遷移する際は呼び出し側で明示的にクリアする (commit 414285e 参照)。
-    pub(crate) const fn cleared_on_exit(self) -> &'static [SceneRead] {
-        match self {
-            Scene::MapView => &[SceneRead::ScriptOverlay, SceneRead::CommandMenu],
-            _ => &[],
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn map_view_cleared_includes_script_overlay() {
-        // MapView 退場時に script_overlay をクリアする宣言が落ちていないか。
-        assert!(Scene::MapView
-            .cleared_on_exit()
-            .contains(&SceneRead::ScriptOverlay));
     }
 }

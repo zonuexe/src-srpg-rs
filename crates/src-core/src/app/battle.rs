@@ -249,7 +249,7 @@ impl App {
         // 再攻撃 (VB5 begin ループ) の再帰呼び出しか。この呼び出し内では使用イベント
         // 再発火と 3回目の再攻撃を抑止する。
         let is_reattack = self.attack_opts.reattack;
-        if self.scene != Scene::MapView {
+        if self.scene() != Scene::MapView {
             return false;
         }
         if self.stage_state != crate::stage::StageState::Battle {
