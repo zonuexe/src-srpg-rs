@@ -25,6 +25,26 @@
 use crate::data::pilot::PilotData;
 use crate::data::unit::{Size, UnitData, WeaponData};
 
+/// 攻撃を受ける側の対応 (原典の反撃モード)。プレイヤーは反撃手段のメニューで選び、
+/// `.eve Attack` は防御側の武器欄 (`防御` / `回避`) で指定する。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DefenseChoice {
+    /// 通常に受ける。生き残って射程内の武器があれば反撃する (メニューの「反撃」)。
+    #[default]
+    Normal,
+    /// 回避: 命中率を半分にし、反撃しない。
+    Evade,
+    /// 防御: 防御特性があればダメージを半分にし、クリティカル率も半分。反撃しない。
+    Guard,
+}
+
+impl DefenseChoice {
+    /// この対応のあとに反撃してよいか。
+    pub fn allows_counter(self) -> bool {
+        self == Self::Normal
+    }
+}
+
 /// 1 回攻撃の戦闘予測 / Single attack preview.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CombatPreview {

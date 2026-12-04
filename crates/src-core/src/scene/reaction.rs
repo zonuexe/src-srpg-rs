@@ -97,11 +97,13 @@ pub fn reaction_window_data(
         .iter()
         .zip(&pr.labels)
         .map(|(m, label)| {
-            // 回避は命中半減 (SRC 反撃モード / attack_resolve_and_run の def_mode="回避")。
-            let hit = match m.as_str() {
-                "回避" => Some((base_hit / 2).max(0)),
-                crate::app::REACTION_TOGGLE_SUPPORT_GUARD => None,
-                _ => Some(base_hit),
+            // 回避は命中半減 (原典の反撃モード。`resolve_strike` と同じ)。
+            use crate::app::ReactionRow;
+            use crate::combat::DefenseChoice;
+            let hit = match m {
+                ReactionRow::Defense(DefenseChoice::Evade) => Some((base_hit / 2).max(0)),
+                ReactionRow::ToggleSupportGuard => None,
+                ReactionRow::Defense(_) => Some(base_hit),
             };
             ReactionOption {
                 label: label.clone(),

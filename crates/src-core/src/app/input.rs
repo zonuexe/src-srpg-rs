@@ -335,7 +335,12 @@ impl App {
             return false;
         };
         self.map_cursor = Some((ax, ay));
-        self.execute_attack(Some(target), post_move, "", opts)
+        self.execute_attack(
+            Some(target),
+            post_move,
+            crate::combat::DefenseChoice::Normal,
+            opts,
+        )
     }
 
     pub(super) fn move_cursor(&mut self, dir: Direction) -> bool {

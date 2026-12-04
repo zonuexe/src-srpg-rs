@@ -76,24 +76,29 @@ const AI_STEP_SECS: f64 = 0.45;
 
 /// 反撃モード (SRC) の待機文脈。味方ユニットが AI に攻撃されたとき、プレイヤーの
 /// 反撃手段選択 (反撃/回避/防御) を待つ間 `engine_modal` に保持する。応答時に
-/// `target_tile` の防御側へ選んだ `def_mode` で攻撃を解決する。
+/// `target_tile` の防御側へ選んだ対応 ([`crate::combat::DefenseChoice`]) で攻撃を解決する。
 #[derive(Debug, Clone)]
 pub(crate) struct PendingReaction {
     /// 攻撃側 (AI) ユニット uid。
     pub(crate) atk_uid: String,
     /// 防御側 (味方) の居るタイル。
     pub(crate) target_tile: (u32, u32),
-    /// メニュー選択 index(1-based) → def_mode のマップ ("反撃"/"回避"/"防御")。
-    /// 援護防御の切り替え行は `REACTION_TOGGLE_SUPPORT_GUARD`。
-    pub(crate) modes: Vec<String>,
+    /// メニューの各行 (選択 index は 1 始まり)。
+    pub(crate) modes: Vec<ReactionRow>,
     /// メニューの表示ラベル (`modes` と同じ並び)。
     pub(crate) labels: Vec<String>,
     /// 援護防御を使うか (原典 `UseSupportGuard`、メニューの「援護防御：使用する」で切り替え)。
     pub(crate) use_support_guard: bool,
 }
 
-/// 反撃メニューで援護防御の使用/不使用を切り替える行の mode。
-pub(crate) const REACTION_TOGGLE_SUPPORT_GUARD: &str = "援護防御切替";
+/// 反撃メニューの 1 行。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReactionRow {
+    /// 反撃 / 回避 / 防御。
+    Defense(crate::combat::DefenseChoice),
+    /// 援護防御の使用/不使用を切り替える (選ぶとメニューを出し直す)。
+    ToggleSupportGuard,
+}
 
 /// 武器選択を待つ間 `engine_modal` に保持する。通常攻撃と、反撃手段
 /// 「反撃」選択後の反撃武器選択の両方に使う (`counter` で区別)。
@@ -105,7 +110,7 @@ pub(crate) struct PendingWeaponSelect {
     pub(crate) target: (u32, u32),
     /// 移動後攻撃か (キャンセル復帰用フラグ)。
     pub(crate) post_move: bool,
-    /// `Some` なら反撃武器選択。選択後に主攻撃を `def_mode="反撃"` で解決する。
+    /// `Some` なら反撃武器選択。選択後に主攻撃を `DefenseChoice::Normal` (反撃) で解決する。
     counter: Option<CounterCtx>,
     /// 武器行の下の「援護攻撃：使用する/しない」切り替え行 (原典 `WeaponListBox`)。
     /// 援護攻撃してくれるユニットが隣にいるときだけ `Some(使用するか)`。
