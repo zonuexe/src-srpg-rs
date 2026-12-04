@@ -1361,50 +1361,6 @@ fn copy_to_clipboard(text: &str) {
 
 fn redraw(ctx: &SharedCtx, app: &SharedApp, assets: &SharedAssets) {
     let app_ref = app.borrow();
-    let last_msg = app_ref.messages().last().map(|s| s.as_str());
-    let intermission_items: Vec<String> = (0..app_ref.intermission_item_count())
-        .filter_map(|i| app_ref.intermission_item_label(i))
-        .collect();
-    // 単機ステータス詳細のビューモデル (UnitDetail シーン時のみ構築)。
-    let unit_detail = if app_ref.scene() == src_core::Scene::UnitDetail {
-        src_core::scene::unit_detail::build_status_detail(&app_ref, app_ref.status_detail_index())
-    } else {
-        None
-    };
-    // 反撃手段選択中なら戦闘窓ビューモデルを構築。
-    let reaction_data = src_core::scene::reaction::reaction_window_data(&app_ref);
-    // 武器選択中なら武器窓ビューモデルを構築。
-    let weapon_select_data = src_core::scene::weapon_select::weapon_select_window_data(&app_ref);
-    // マップ攻撃の目標地点選択中なら (選べるマス, 効果範囲)。
-    let map_attack_tiles = app_ref.map_attack_select_tiles();
-    // 対象選択中なら選べるマス (受付と同じ判定)。
-    let target_tiles = app_ref.target_select_tiles();
-    render::draw_scene(
-        ctx,
-        app_ref.scene(),
-        &assets.borrow(),
-        app_ref.settings(),
-        app_ref.database(),
-        app_ref.map_cursor(),
-        app_ref.turn(),
-        app_ref.map_scroll(),
-        app_ref.stage(),
-        last_msg,
-        app_ref.selected_weapon_idx(),
-        app_ref.pending_dialog(),
-        app_ref.script_overlay(),
-        app_ref.command_menu(),
-        app_ref.action_mode(),
-        app_ref.hotpoints(),
-        &intermission_items,
-        app_ref.intermission_cursor(),
-        app_ref.battle_anim(),
-        app_ref.move_anim(),
-        unit_detail.as_ref(),
-        reaction_data.as_ref(),
-        weapon_select_data.as_ref(),
-        src_core::scene::map_view::status_panel_view(&app_ref).as_ref(),
-        map_attack_tiles.as_ref(),
-        target_tiles.as_ref(),
-    );
+    let frame = src_core::scene::frame::FrameView::build(&app_ref);
+    render::draw_scene(ctx, &assets.borrow(), &frame);
 }

@@ -79,7 +79,7 @@ nix --extra-experimental-features 'nix-command flakes' develop --command just <r
 **`src-web`** — WASM フロントエンド（wasm-bindgen + Canvas 2D）
 - Archive（画像・音声の Assets 登録。展開と取り込みは src-core）/ Assets / Audio / Render モジュール
 - Canvas API 呼び出しとイベント処理（キーボード・マウス・ファイル選択）
-- 描画エントリポイント: `src-web/src/render.rs` の `draw_scene()`
+- 描画エントリポイント: `src-web/src/render.rs` の `draw_scene(ctx, assets, &FrameView)`。入力は core の `scene::frame::FrameView::build(&app)` が毎フレーム組み立てる
 
 ### 主要モジュール（src-core）
 

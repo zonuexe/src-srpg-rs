@@ -9,6 +9,7 @@ use src_core::scene::configuration::{
     ConfigurationLayout, LabelledControl, CAPTION as CFG_CAPTION, CONFIG_HEIGHT, CONFIG_WIDTH,
     TITLE_BAR_HEIGHT,
 };
+use src_core::scene::frame::FrameView;
 use src_core::scene::map_view::{
     MAP_VIEW_HEIGHT, MAP_VIEW_WIDTH, STATUS_PANEL_H, STATUS_PANEL_WIDTH, STATUS_PANEL_X,
     STATUS_PANEL_Y, TILE_SIZE, VIEW_TILES_X, VIEW_TILES_Y,
@@ -35,35 +36,35 @@ use crate::assets::Assets;
 
 const JP_SANS: &str = "'ＭＳ Ｐゴシック', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI', sans-serif";
 
-#[allow(clippy::too_many_arguments)]
-pub fn draw_scene(
-    ctx: &CanvasRenderingContext2d,
-    scene: Scene,
-    assets: &Assets,
-    settings: &Settings,
-    database: &GameDatabase,
-    cursor: Option<(u32, u32)>,
-    turn: Turn,
-    scroll: (u32, u32),
-    stage: &str,
-    last_message: Option<&str>,
-    selected_weapon_idx: usize,
-    pending_dialog: Option<&src_core::PendingDialog>,
-    script_overlay: &src_core::ScriptOverlay,
-    command_menu: Option<&src_core::CommandMenu>,
-    action_mode: src_core::ActionMode,
-    hotpoints: &[src_core::event_runtime::HotpointEntry],
-    intermission_items: &[String],
-    intermission_cursor: usize,
-    battle_anim: Option<&src_core::BattleAnim>,
-    move_anim: Option<&src_core::MoveAnim>,
-    unit_detail: Option<&StatusDetail>,
-    reaction_data: Option<&src_core::scene::reaction::ReactionWindowData>,
-    weapon_select_data: Option<&src_core::scene::weapon_select::WeaponSelectWindowData>,
-    status_panel: Option<&src_core::scene::map_view::StatusPanelView>,
-    map_attack_tiles: Option<&src_core::scene::map_view::MapAttackTiles>,
-    target_tiles: Option<&src_core::scene::map_view::TargetTiles>,
-) {
+/// 1 フレームを描く。入力は core が組み立てた [`FrameView`] だけ。
+pub fn draw_scene(ctx: &CanvasRenderingContext2d, assets: &Assets, frame: &FrameView) {
+    let FrameView {
+        scene,
+        settings,
+        database,
+        cursor,
+        turn,
+        scroll,
+        stage,
+        last_message,
+        selected_weapon_idx,
+        dialog: pending_dialog,
+        script_overlay,
+        command_menu,
+        hotpoints,
+        intermission_cursor,
+        battle_anim,
+        move_anim,
+        ..
+    } = *frame;
+    let action_mode = frame.action_mode.clone();
+    let intermission_items = frame.intermission_items.as_slice();
+    let unit_detail = frame.unit_detail.as_ref();
+    let reaction_data = frame.reaction.as_ref();
+    let weapon_select_data = frame.weapon_select.as_ref();
+    let status_panel = frame.status_panel.as_ref();
+    let map_attack_tiles = frame.map_attack_tiles.as_ref();
+    let target_tiles = frame.target_tiles.as_ref();
     clear(ctx, "#2a2a30"); // 周囲のレターボックスは暗色
     match scene {
         Scene::Title => draw_title(ctx, assets),

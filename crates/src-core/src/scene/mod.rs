@@ -11,6 +11,7 @@
 pub mod command_menu;
 pub mod configuration;
 pub mod dialog;
+pub mod frame;
 pub mod intermission;
 pub mod title;
 
