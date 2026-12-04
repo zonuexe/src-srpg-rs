@@ -1208,7 +1208,7 @@ impl App {
         self.script_library.label_pc("勝利条件").is_some()
     }
 
-    /// 現在のモーダルゲート状態 (`ModalGate`) を読み出す。
+    /// 現在のモーダルゲート状態 (`ModalGate`) を読み出す。エンジンのサブメニュー /
     /// `pending_dialog` / `pending_timer` の組合せから純粋関数で導出する。
     pub fn modal_gate(&self) -> crate::modal::ModalGate {
         crate::modal::classify(
@@ -1218,11 +1218,38 @@ impl App {
         )
     }
 
-    /// 1 フレーム分の時間を進める（アニメーション補間）。`dt_secs` は秒数。
+    /// ゲームの進行がいま待っているもの。AI ランナーはこれが `None` のときだけ
+    /// 次の 1 体を動かす。
+    pub fn wait_kind(&self) -> crate::modal::WaitKind {
+        use crate::modal::WaitKind;
+        let gate = self.modal_gate();
+        if gate.is_blocked() {
+            WaitKind::Modal(gate)
+        } else if self.move_anim.is_some() {
+            WaitKind::MoveAnim
+        } else if self.battle_anim.is_some() {
+            WaitKind::BattleAnim
+        } else {
+            WaitKind::None
+        }
+    }
+
+    /// 1 フレーム分の時間を進める。`dt_secs` は秒数。表示の補間、`Wait` タイマ、
+    /// 演出、AI ランナーの順に進める。戻り値: 再描画が必要なら `true`。
+    pub fn tick(&mut self, dt_secs: f64) -> bool {
+        let mut dirty = self.tick_damage_display(dt_secs);
+        dirty |= self.tick_wait_timer(dt_secs);
+        dirty |= self.tick_anims(dt_secs);
+        // 逐次 AI ランナー (敵/中立/ＮＰＣ フェイズの 1 体ずつ実行) を進める。
+        if self.ai_runner.is_some() {
+            dirty |= self.ai_runner_tick(dt_secs);
+        }
+        dirty
+    }
+
     /// 各ユニットの `displayed_damage` を `damage` に向けて指数減衰補間する。
     /// 補間係数は HP 1000 / 0.5 秒で 60% 進む程度の感覚で設定。
-    /// 戻り値: 補間が進んで再描画が必要なら `true`。
-    pub fn tick(&mut self, dt_secs: f64) -> bool {
+    fn tick_damage_display(&mut self, dt_secs: f64) -> bool {
         let mut dirty = false;
         let factor = 1.0 - (-dt_secs * 8.0).exp(); // 0..1
         for u in &mut self.database.unit_instances {
@@ -1236,28 +1263,40 @@ impl App {
                 dirty = true;
             }
         }
-        // タイマ進行は `ModalGate::awaits_timer_tick()` が真のときのみ。
-        // 満了後に resume を呼ぶのは dialog が立っていない場合に限る
-        // (Dialog/DialogOverTimer のうち DialogOverTimer は Timer 部分だけ
-        //  満了させて Dialog だけ残し、ユーザ応答後に通常の resume 経路で
-        //  処理する)。
+        dirty
+    }
+
+    /// `Wait` タイマを進め、満了したらスクリプトを再開する。
+    ///
+    /// タイマ進行は `ModalGate::awaits_timer_tick()` が真のときのみ。満了後に
+    /// resume を呼ぶのは dialog が立っていない場合に限る (DialogOverTimer は
+    /// Timer 部分だけ満了させて Dialog だけ残し、ユーザ応答後に通常の resume
+    /// 経路で処理する)。
+    fn tick_wait_timer(&mut self, dt_secs: f64) -> bool {
         let gate = self.modal_gate();
-        if gate.awaits_timer_tick() {
-            if let Some(remaining) = self.pending_timer {
-                let new_remaining = remaining - dt_secs;
-                if new_remaining <= 0.0 {
-                    self.pending_timer = None;
-                    if !gate.awaits_dialog_response() {
-                        // タイマだけが原因で中断していたスクリプトを再開。
-                        self.resume_after_modal();
-                    }
-                    dirty = true;
-                } else {
-                    self.pending_timer = Some(new_remaining);
-                }
-            }
+        if !gate.awaits_timer_tick() {
+            return false;
         }
-        // 移動スライド演出を先に進める (移動 → 完了後に戦闘演出 の順で見せる)。
+        let Some(remaining) = self.pending_timer else {
+            return false;
+        };
+        let new_remaining = remaining - dt_secs;
+        if new_remaining > 0.0 {
+            self.pending_timer = Some(new_remaining);
+            return false;
+        }
+        self.pending_timer = None;
+        if !gate.awaits_dialog_response() {
+            // タイマだけが原因で中断していたスクリプトを再開。
+            self.resume_after_modal();
+        }
+        true
+    }
+
+    /// 移動スライド演出を先に進め、終わってから戦闘演出を進める
+    /// (移動 → 完了後に戦闘演出 の順で見せる)。
+    fn tick_anims(&mut self, dt_secs: f64) -> bool {
+        let mut dirty = false;
         if let Some(m) = self.move_anim.as_mut() {
             m.elapsed += dt_secs;
             if m.finished() {
@@ -1265,7 +1304,7 @@ impl App {
             }
             dirty = true;
         }
-        // ネイティブ戦闘演出を進める。移動演出の再生中は据え置き (移動を見せきってから)。
+        // 移動演出が終わったフレームから戦闘演出を進める。
         if self.move_anim.is_none() {
             if let Some(anim) = self.battle_anim.as_mut() {
                 anim.elapsed += dt_secs;
@@ -1274,10 +1313,6 @@ impl App {
                 }
                 dirty = true;
             }
-        }
-        // 逐次 AI ランナー (敵/中立/ＮＰＣ フェイズの 1 体ずつ実行) を進める。
-        if self.ai_runner.is_some() {
-            dirty |= self.ai_runner_tick(dt_secs);
         }
         dirty
     }

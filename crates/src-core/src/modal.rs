@@ -97,6 +97,29 @@ pub fn classify(
     }
 }
 
+/// ゲームの進行 (AI ランナーの次の 1 体など) がいま待っているもの
+/// ([`crate::App::wait_kind`])。先に挙げたものほど優先して報告する。
+///
+/// スクリプトを止めるのは `Modal` だけで、演出 (`MoveAnim` / `BattleAnim`) は
+/// 表示の待ちにすぎない (スクリプトは演出と並んで進む)。
+#[derive(Debug, Clone, PartialEq)]
+pub enum WaitKind {
+    /// 何も待っていない。
+    None,
+    /// 対話・タイマ・エンジンのサブメニュー。
+    Modal(ModalGate),
+    /// 移動のスライド演出。
+    MoveAnim,
+    /// 戦闘演出 (移動演出が終わってから進む)。
+    BattleAnim,
+}
+
+impl WaitKind {
+    pub fn is_waiting(&self) -> bool {
+        !matches!(self, Self::None)
+    }
+}
+
 /// エンジン自身が出すサブメニューの種類 。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EngineModalKind {

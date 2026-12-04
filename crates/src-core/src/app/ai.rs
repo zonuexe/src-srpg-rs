@@ -42,12 +42,9 @@ impl App {
             self.ai_runner = None;
             return false;
         }
-        // modal (ターンイベントの Talk / 反撃プロンプト) や Wait タイマ中は待機。
-        if self.pending_dialog().is_some() || self.pending_timer.is_some() {
-            return false;
-        }
-        // 移動/戦闘演出の再生中は次の 1 体を動かさず、演出を見せきってから進める。
-        if self.battle_anim.is_some() || self.move_anim.is_some() {
+        // modal (ターンイベントの Talk / 反撃プロンプト)・Wait タイマ・移動/戦闘演出の
+        // あいだは次の 1 体を動かさず、見せきってから進める。
+        if self.wait_kind().is_waiting() {
             return false;
         }
         // 「間」のカウントダウン。
