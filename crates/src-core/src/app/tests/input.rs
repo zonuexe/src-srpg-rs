@@ -389,14 +389,14 @@ fn status_panel_view_uses_core_rules() {
         .en_consumption = 9999;
     spawn_enemy(&mut app, "Hero", 3, 6);
     app.set_map_cursor(2, 6);
-    let view = app.status_panel_view().expect("カーソル上にユニットが居る");
+    let view = crate::scene::map_view::status_panel_view(&app).expect("カーソル上にユニットが居る");
     assert_eq!(view.weapon_firable, vec![true, false]);
     let f = view.forecast.expect("射程内の敵への予測");
     assert_eq!(f.target, "P");
     assert!(f.hit_pct > 0 && f.damage > 0);
     // カーソル上にユニットが居なければ None。
     app.set_map_cursor(9, 9);
-    assert!(app.status_panel_view().is_none());
+    assert!(crate::scene::map_view::status_panel_view(&app).is_none());
 }
 
 #[test]

@@ -235,7 +235,7 @@ fn intermission_status_opens_unit_detail_and_returns() {
     assert_eq!(app.status_detail_index(), 0);
 
     // ビューモデルが実体から構築できる。
-    let detail = app.build_status_detail(0).expect("先頭機の詳細");
+    let detail = crate::scene::unit_detail::build_status_detail(&app, 0).expect("先頭機の詳細");
     assert_eq!(detail.unit_name, "Hero");
     assert_eq!(detail.total, 1);
     assert!(detail.has_pilot, "PILOT が搭乗");
@@ -405,7 +405,7 @@ fn build_status_detail_reflects_effective_values() {
     inst.add_condition(Condition::new("加速", 5));
     app.database_mut().register_unit(inst);
 
-    let d = app.build_status_detail(0).expect("先頭機の詳細");
+    let d = crate::scene::unit_detail::build_status_detail(&app, 0).expect("先頭機の詳細");
     // 機体: 改造込みの実効 HP と残ダメージ反映。
     assert_eq!(d.unit_name, "エヴァ");
     assert_eq!(d.upgrade_level, 3);
@@ -513,7 +513,7 @@ fn status_detail_marks_necessary_skill_gated_weapons() {
     ];
     app.database_mut().register_unit(inst);
 
-    let d = app.build_status_detail(0).expect("詳細");
+    let d = crate::scene::unit_detail::build_status_detail(&app, 0).expect("詳細");
     assert!(d.weapons[0].usable, "必要技能なしの武器は使用可");
     assert!(
         !d.weapons[1].usable,

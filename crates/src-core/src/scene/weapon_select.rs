@@ -86,30 +86,29 @@ pub fn weapon_select_choice_at(num_rows: usize, x: i32, y: i32) -> Option<u32> {
     None
 }
 
-impl crate::App {
-    /// 武器選択中なら、ウィンドウ表示用データを構築する (front が描画)。
-    pub fn weapon_select_window_data(
-        &self,
-    ) -> Option<crate::scene::weapon_select::WeaponSelectWindowData> {
-        let pws = self.pending_weapon_select()?;
-        let atk_idx = self.database().idx_by_uid(&pws.atk_uid)?;
-        let atk_party = self.database().unit_instances[atk_idx].party;
-        let def_idx = self.database().unit_instances.iter().position(|u| {
+/// 武器選択中なら、ウィンドウ表示用データを構築する (front が描画)。
+pub fn weapon_select_window_data(
+    app: &crate::App,
+) -> Option<crate::scene::weapon_select::WeaponSelectWindowData> {
+    let pws = app.pending_weapon_select()?;
+    let atk_idx = app.database().idx_by_uid(&pws.atk_uid)?;
+    let atk_party = app.database().unit_instances[atk_idx].party;
+    let def_idx =
+        app.database().unit_instances.iter().position(|u| {
             !u.off_map && (u.x, u.y) == pws.target && u.party.is_hostile_to(atk_party)
         })?;
-        let attacker = {
-            let a = &self.database().unit_instances[atk_idx];
-            (a.x, a.y)
-        };
-        let rows = self.build_weapon_rows(atk_idx, def_idx, pws.post_move, pws.is_counter());
-        Some(WeaponSelectWindowData {
-            attacker,
-            defender: pws.target,
-            rows,
-            is_counter: pws.is_counter(),
-            support_attack: pws.use_support_attack,
-        })
-    }
+    let attacker = {
+        let a = &app.database().unit_instances[atk_idx];
+        (a.x, a.y)
+    };
+    let rows = app.build_weapon_rows(atk_idx, def_idx, pws.post_move, pws.is_counter());
+    Some(WeaponSelectWindowData {
+        attacker,
+        defender: pws.target,
+        rows,
+        is_counter: pws.is_counter(),
+        support_attack: pws.use_support_attack,
+    })
 }
 
 #[cfg(test)]

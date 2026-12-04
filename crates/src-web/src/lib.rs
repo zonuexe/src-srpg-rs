@@ -1367,14 +1367,14 @@ fn redraw(ctx: &SharedCtx, app: &SharedApp, assets: &SharedAssets) {
         .collect();
     // 単機ステータス詳細のビューモデル (UnitDetail シーン時のみ構築)。
     let unit_detail = if app_ref.scene() == src_core::Scene::UnitDetail {
-        app_ref.build_status_detail(app_ref.status_detail_index())
+        src_core::scene::unit_detail::build_status_detail(&app_ref, app_ref.status_detail_index())
     } else {
         None
     };
     // 反撃手段選択中なら戦闘窓ビューモデルを構築。
-    let reaction_data = app_ref.reaction_window_data();
+    let reaction_data = src_core::scene::reaction::reaction_window_data(&app_ref);
     // 武器選択中なら武器窓ビューモデルを構築。
-    let weapon_select_data = app_ref.weapon_select_window_data();
+    let weapon_select_data = src_core::scene::weapon_select::weapon_select_window_data(&app_ref);
     // マップ攻撃の目標地点選択中なら (選べるマス, 効果範囲)。
     let map_attack_tiles = app_ref.map_attack_select_tiles();
     render::draw_scene(
@@ -1401,7 +1401,7 @@ fn redraw(ctx: &SharedCtx, app: &SharedApp, assets: &SharedAssets) {
         unit_detail.as_ref(),
         reaction_data.as_ref(),
         weapon_select_data.as_ref(),
-        app_ref.status_panel_view().as_ref(),
+        src_core::scene::map_view::status_panel_view(&app_ref).as_ref(),
         map_attack_tiles.as_ref(),
     );
 }

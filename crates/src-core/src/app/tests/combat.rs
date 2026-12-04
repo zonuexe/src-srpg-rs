@@ -3210,7 +3210,11 @@ fn weapon_select_offers_support_attack_toggle() {
         Some(crate::dialog::PendingDialog::Menu { options, .. }) => options.last().cloned(),
         _ => None,
     };
-    let toggle = |app: &App| app.weapon_select_window_data().unwrap().support_attack;
+    let toggle = |app: &App| {
+        crate::scene::weapon_select::weapon_select_window_data(app)
+            .unwrap()
+            .support_attack
+    };
     let (mut app, hero, sup, _) = setup_support_attack(1_000_000, 1_000_000, 0);
     app.begin_weapon_select(hero, (6, 6), false);
     assert_eq!(last_option(&app).as_deref(), Some("援護攻撃：使用する"));

@@ -2804,7 +2804,7 @@ fn draw_status_panel(
 
     // ===== 武器ブロック (攻撃 / 射程 を右寄せ 2 カラム) =====
     // 戦闘予測行はパネル末尾に出すので、表示される場合のみ 1 行ぶん確保する。
-    // 戦闘予測は src-core が実際の攻撃と同じ組み立てで求める (`App::status_panel_view`)。
+    // 戦闘予測は src-core が実際の攻撃と同じ組み立てで求める (`scene::map_view::status_panel_view`)。
     // 160px パネル幅に収まる短縮形 (相手愛称・命中率・与ダメージ)。
     let preview = view.and_then(|v| v.forecast.as_ref()).map(|f| {
         format!(

@@ -75,48 +75,48 @@ pub fn reaction_choice_at(num_options: usize, x: i32, y: i32) -> Option<u32> {
     None
 }
 
-impl crate::App {
-    /// 反撃手段選択中なら、ウィンドウ表示用データを構築する (front が描画)。
-    /// `pending_reaction` が無い / 攻防ユニットを解決できない場合は `None`。
-    pub fn reaction_window_data(&self) -> Option<crate::scene::reaction::ReactionWindowData> {
-        let pr = self.pending_reaction()?;
-        let atk_idx = self.database().idx_by_uid(&pr.atk_uid)?;
-        let def_idx = self
-            .database()
-            .unit_instances
-            .iter()
-            .position(|u| !u.off_map && (u.x, u.y) == pr.target_tile)?;
-        let (weapon, power, base_hit) = self.attack_hit_forecast(atk_idx, def_idx)?;
-        let attacker = {
-            let a = &self.database().unit_instances[atk_idx];
-            (a.x, a.y)
-        };
-        let options = pr
-            .modes
-            .iter()
-            .zip(&pr.labels)
-            .map(|(m, label)| {
-                // 回避は命中半減 (SRC 反撃モード / attack_resolve_and_run の def_mode="回避")。
-                let hit = match m.as_str() {
-                    "回避" => Some((base_hit / 2).max(0)),
-                    crate::app::REACTION_TOGGLE_SUPPORT_GUARD => None,
-                    _ => Some(base_hit),
-                };
-                ReactionOption {
-                    label: label.clone(),
-                    hit_pct: hit,
-                }
-            })
-            .collect();
-        Some(ReactionWindowData {
-            attacker,
-            defender: pr.target_tile,
-            weapon,
-            power,
-            base_hit,
-            options,
+/// 反撃手段選択中なら、ウィンドウ表示用データを構築する (front が描画)。
+/// `pending_reaction` が無い / 攻防ユニットを解決できない場合は `None`。
+pub fn reaction_window_data(
+    app: &crate::App,
+) -> Option<crate::scene::reaction::ReactionWindowData> {
+    let pr = app.pending_reaction()?;
+    let atk_idx = app.database().idx_by_uid(&pr.atk_uid)?;
+    let def_idx = app
+        .database()
+        .unit_instances
+        .iter()
+        .position(|u| !u.off_map && (u.x, u.y) == pr.target_tile)?;
+    let (weapon, power, base_hit) = app.attack_hit_forecast(atk_idx, def_idx)?;
+    let attacker = {
+        let a = &app.database().unit_instances[atk_idx];
+        (a.x, a.y)
+    };
+    let options = pr
+        .modes
+        .iter()
+        .zip(&pr.labels)
+        .map(|(m, label)| {
+            // 回避は命中半減 (SRC 反撃モード / attack_resolve_and_run の def_mode="回避")。
+            let hit = match m.as_str() {
+                "回避" => Some((base_hit / 2).max(0)),
+                crate::app::REACTION_TOGGLE_SUPPORT_GUARD => None,
+                _ => Some(base_hit),
+            };
+            ReactionOption {
+                label: label.clone(),
+                hit_pct: hit,
+            }
         })
-    }
+        .collect();
+    Some(ReactionWindowData {
+        attacker,
+        defender: pr.target_tile,
+        weapon,
+        power,
+        base_hit,
+        options,
+    })
 }
 
 #[cfg(test)]
