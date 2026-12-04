@@ -125,17 +125,17 @@ impl App {
             .iter()
             .map(|(name, cost)| format!("{name} ({cost})"))
             .collect();
-        self.pending_spirit = Some(PendingSpirit {
+        self.engine_modal = Some(EngineModal::Spirit(PendingSpirit {
             uid: uid.to_string(),
             commands,
-        });
+        }));
         self.set_pending_dialog(crate::dialog::PendingDialog::Menu {
             prompt: format!("{nick} 精神コマンド (SP {remaining})"),
             options,
             var_name: String::new(),
             store_value: false,
             option_keys: Vec::new(),
-            // キャンセルは Esc / choice 0 (pending_spirit が別途処理する)。
+            // キャンセルは Esc / choice 0 (engine_modal が別途処理する)。
             non_cancellable: false,
         });
     }
@@ -144,7 +144,7 @@ impl App {
     /// `choice` は 1-based (0 / 範囲外はキャンセル)。発動後はユニットメニューを再表示し、
     /// 続けて別の精神コマンドや移動 / 攻撃を選べるようにする (SRC: 精神は行動を消費しない)。
     pub(super) fn resolve_spirit(&mut self, choice: u32) -> bool {
-        let Some(ps) = self.pending_spirit.take() else {
+        let Some(ps) = take_engine_modal!(self, Spirit) else {
             return false;
         };
         self.pending_dialog = None; // サブメニューを閉じる

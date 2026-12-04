@@ -27,27 +27,18 @@ impl App {
         self.pending_dialog.take().is_some()
     }
 
-    /// 開いているエンジン側のサブメニュー。メニュー窓は `pending_dialog` の
-    /// `Menu` を流用して出すので、応答をどこへ回すかはここで決める。同時に
-    /// 立つことは無い想定だが、立った場合はこの並びが優先順位になる。
+    /// 開いているエンジン側のサブメニューの種類。メニュー窓は `pending_dialog` の
+    /// `Menu` を流用して出すので、応答をどこへ回すかはここで決める。
     pub(crate) fn engine_modal_kind(&self) -> Option<EngineModalKind> {
-        if self.pending_spirit.is_some() {
-            Some(EngineModalKind::Spirit)
-        } else if self.pending_transform.is_some() {
-            Some(EngineModalKind::Transform)
-        } else if self.pending_ability.is_some() {
-            Some(EngineModalKind::Ability)
-        } else if self.pending_launch.is_some() {
-            Some(EngineModalKind::Launch)
-        } else if self.pending_map_weapon.is_some() {
-            Some(EngineModalKind::MapWeapon)
-        } else if self.pending_reaction.is_some() {
-            Some(EngineModalKind::Reaction)
-        } else if self.pending_weapon_select.is_some() {
-            Some(EngineModalKind::WeaponSelect)
-        } else {
-            None
-        }
+        Some(match self.engine_modal.as_ref()? {
+            EngineModal::Spirit(_) => EngineModalKind::Spirit,
+            EngineModal::Transform(_) => EngineModalKind::Transform,
+            EngineModal::Ability(_) => EngineModalKind::Ability,
+            EngineModal::Launch(_) => EngineModalKind::Launch,
+            EngineModal::MapWeapon(_) => EngineModalKind::MapWeapon,
+            EngineModal::Reaction(_) => EngineModalKind::Reaction,
+            EngineModal::WeaponSelect(_) => EngineModalKind::WeaponSelect,
+        })
     }
 
     /// 対話 UI に応答してスクリプトを再開する。

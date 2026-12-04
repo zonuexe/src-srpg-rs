@@ -3221,7 +3221,7 @@ fn weapon_select_offers_support_attack_toggle() {
     assert_eq!(toggle(&app), Some(false));
     assert!(app.respond_dialog(1));
     assert!(
-        app.pending_weapon_select.is_none(),
+        app.pending_weapon_select().is_none(),
         "武器を選んでも攻撃していない"
     );
     assert!(

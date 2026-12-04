@@ -75,7 +75,7 @@ struct AiRunner {
 const AI_STEP_SECS: f64 = 0.45;
 
 /// 反撃モード (SRC) の待機文脈。味方ユニットが AI に攻撃されたとき、プレイヤーの
-/// 反撃手段選択 (反撃/回避/防御) を待つ間 `pending_reaction` に保持する。応答時に
+/// 反撃手段選択 (反撃/回避/防御) を待つ間 `engine_modal` に保持する。応答時に
 /// `target_tile` の防御側へ選んだ `def_mode` で攻撃を解決する。
 #[derive(Debug, Clone)]
 pub(crate) struct PendingReaction {
@@ -95,7 +95,7 @@ pub(crate) struct PendingReaction {
 /// 反撃メニューで援護防御の使用/不使用を切り替える行の mode。
 pub(crate) const REACTION_TOGGLE_SUPPORT_GUARD: &str = "援護防御切替";
 
-/// 武器選択を待つ間 `pending_weapon_select` に保持する。通常攻撃と、反撃手段
+/// 武器選択を待つ間 `engine_modal` に保持する。通常攻撃と、反撃手段
 /// 「反撃」選択後の反撃武器選択の両方に使う (`counter` で区別)。
 #[derive(Debug, Clone)]
 pub(crate) struct PendingWeaponSelect {
@@ -142,7 +142,7 @@ struct CounterCtx {
     use_support_guard: bool,
 }
 
-/// 精神コマンド (SP コマンド) のサブメニュー選択を待つ間 `pending_spirit` に保持。
+/// 精神コマンド (SP コマンド) のサブメニュー選択を待つ間 `engine_modal` に保持。
 /// メニュー選択 (1-based) → `commands[idx-1]` の (コマンド名, 消費SP) を発動する。
 #[derive(Debug, Clone)]
 struct PendingSpirit {
@@ -152,7 +152,7 @@ struct PendingSpirit {
     commands: Vec<(String, i32)>,
 }
 
-/// 変形（特殊能力 `変形`）の変形先サブメニュー選択を待つ間 `pending_transform`
+/// 変形（特殊能力 `変形`）の変形先サブメニュー選択を待つ間 `engine_modal`
 /// に保持。メニュー選択 (1-based) → `forms[idx-1]` の形態へ変形する。
 #[derive(Debug, Clone)]
 struct PendingTransform {
@@ -162,7 +162,7 @@ struct PendingTransform {
     forms: Vec<String>,
 }
 
-/// アビリティ一覧サブメニュー選択を待つ間 `pending_ability` に保持。
+/// アビリティ一覧サブメニュー選択を待つ間 `engine_modal` に保持。
 /// メニュー選択 (1-based) → `entries[idx-1]` の (ability_idx, 使用可否) を解決する。
 #[derive(Debug, Clone)]
 struct PendingAbility {
@@ -172,7 +172,7 @@ struct PendingAbility {
     entries: Vec<(usize, bool)>,
 }
 
-/// 発進サブメニュー (母艦の格納ユニット選択) を待つ間 `pending_launch` に保持。
+/// 発進サブメニュー (母艦の格納ユニット選択) を待つ間 `engine_modal` に保持。
 /// メニュー選択 (1-based) → `stored[idx-1]` のユニットを出撃させる。
 #[derive(Debug, Clone)]
 struct PendingLaunch {
@@ -182,7 +182,7 @@ struct PendingLaunch {
     stored: Vec<String>,
 }
 
-/// マップ兵器一覧サブメニューの選択を待つ間 `pending_map_weapon` に保持。
+/// マップ兵器一覧サブメニューの選択を待つ間 `engine_modal` に保持。
 /// メニュー選択 (1-based) → `entries[idx-1]` の (武器名, 使用可否) を解決する。
 #[derive(Debug, Clone)]
 struct PendingMapWeapon {
@@ -244,6 +244,32 @@ enum SpiritTargetKind {
     SingleAlly,
     /// 任意の敵単体に作用 (脱力)。
     SingleEnemy,
+}
+
+/// エンジン自身が出すサブメニューの選択待ち。メニュー窓は `pending_dialog` の
+/// `Menu` を流用して出し、応答は [`App::respond_dialog`] がここへ回す。
+#[derive(Debug, Clone)]
+enum EngineModal {
+    Spirit(PendingSpirit),
+    Transform(PendingTransform),
+    Ability(PendingAbility),
+    Launch(PendingLaunch),
+    MapWeapon(PendingMapWeapon),
+    Reaction(PendingReaction),
+    WeaponSelect(PendingWeaponSelect),
+}
+
+/// `engine_modal` が指定の種類ならそれを取り出す (違う種類なら触らずに `None`)。
+macro_rules! take_engine_modal {
+    ($app:expr, $variant:ident) => {
+        match $app.engine_modal.take() {
+            Some(EngineModal::$variant(p)) => Some(p),
+            other => {
+                $app.engine_modal = other;
+                None
+            }
+        }
+    };
 }
 
 /// 上位ロジックの状態 / Top-level engine state.
@@ -406,31 +432,14 @@ pub struct App {
     /// `false`(既定) で手動 (反撃/回避/防御 を選択)。マップコマンドで切替。transient。
     #[serde(skip)]
     auto_counter: bool,
-    /// 反撃モード待機中の戦闘文脈 (味方が攻撃され選択待ちのとき Some)。transient。
-    #[serde(skip)]
-    pending_reaction: Option<PendingReaction>,
     /// 武器選択ウィンドウ (UI モード時の攻撃フロー)。`true`(既定) で目標確定後に
     /// 武器選択窓を出す。`false` で従来の自動 / W キー武器による即解決。transient。
     #[serde(skip)]
     weapon_window_enabled: bool,
-    /// 武器選択待機中の攻撃文脈 (Some のとき武器選択待ち)。transient。
+    /// エンジン自身が出しているサブメニューの選択待ち文脈 (精神・変形・アビリティ・
+    /// 発進・マップ兵器・反撃手段・武器選択)。同時に 2 つは開かない。transient。
     #[serde(skip)]
-    pending_weapon_select: Option<PendingWeaponSelect>,
-    /// 精神コマンドのサブメニュー選択待ち文脈 (Some のとき発動待ち)。transient。
-    #[serde(skip)]
-    pending_spirit: Option<PendingSpirit>,
-    /// 変形先サブメニュー選択待ち文脈 (Some のとき変形先選択待ち)。transient。
-    #[serde(skip)]
-    pending_transform: Option<PendingTransform>,
-    /// アビリティ一覧サブメニュー選択待ち文脈 (Some のとき選択待ち)。transient。
-    #[serde(skip)]
-    pending_ability: Option<PendingAbility>,
-    /// 発進サブメニュー選択待ち文脈 (Some のとき格納ユニット選択待ち)。transient。
-    #[serde(skip)]
-    pending_launch: Option<PendingLaunch>,
-    /// マップ兵器一覧サブメニュー選択待ち文脈 (Some のとき選択待ち)。transient。
-    #[serde(skip)]
-    pending_map_weapon: Option<PendingMapWeapon>,
+    engine_modal: Option<EngineModal>,
     /// スクリプト (`Quickload` / `Restart` / ゲームオーバー コンティニュー) が要求した
     /// 再ロード用 JSON。`core` は `self` を置換できないため、フロントエンドが
     /// [`App::take_pending_reload`] で取り出し `App::load_save(json, LoadSource::Snapshot)` で置換
@@ -783,14 +792,8 @@ impl App {
             battle_anim: None,
             move_anim: None,
             auto_counter: false,
-            pending_reaction: None,
             weapon_window_enabled: true,
-            pending_weapon_select: None,
-            pending_spirit: None,
-            pending_transform: None,
-            pending_ability: None,
-            pending_launch: None,
-            pending_map_weapon: None,
+            engine_modal: None,
             pending_reload: None,
             wall_clock_ms: 0.0,
             intermission_commands: Vec::new(),
@@ -842,12 +845,18 @@ impl App {
 
     /// 反撃手段の選択待ち (ウィンドウのビューモデル組み立て用)。
     pub(crate) fn pending_reaction(&self) -> Option<&PendingReaction> {
-        self.pending_reaction.as_ref()
+        match &self.engine_modal {
+            Some(EngineModal::Reaction(p)) => Some(p),
+            _ => None,
+        }
     }
 
     /// 武器選択待ち (ウィンドウのビューモデル組み立て用)。
     pub(crate) fn pending_weapon_select(&self) -> Option<&PendingWeaponSelect> {
-        self.pending_weapon_select.as_ref()
+        match &self.engine_modal {
+            Some(EngineModal::WeaponSelect(p)) => Some(p),
+            _ => None,
+        }
     }
 
     pub fn last_script_error(&self) -> Option<&str> {

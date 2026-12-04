@@ -178,10 +178,10 @@ impl App {
             return;
         }
         // 複数形態はサブメニューで選択させる。
-        self.pending_transform = Some(PendingTransform {
+        self.engine_modal = Some(EngineModal::Transform(PendingTransform {
             uid: uid.to_string(),
             forms: forms.clone(),
-        });
+        }));
         self.set_pending_dialog(crate::dialog::PendingDialog::Menu {
             prompt: format!("{nick} 変形先を選択"),
             options: forms,
@@ -225,7 +225,7 @@ impl App {
     }
 
     pub(super) fn resolve_transform(&mut self, choice: u32) -> bool {
-        let Some(pt) = self.pending_transform.take() else {
+        let Some(pt) = take_engine_modal!(self, Transform) else {
             return false;
         };
         self.pending_dialog = None;
@@ -403,10 +403,10 @@ impl App {
             options.push(format!("{}{name}", if usable { "" } else { "×" }));
             entries.push((idx, usable));
         }
-        self.pending_ability = Some(PendingAbility {
+        self.engine_modal = Some(EngineModal::Ability(PendingAbility {
             uid: uid.to_string(),
             entries,
-        });
+        }));
         self.set_pending_dialog(crate::dialog::PendingDialog::Menu {
             prompt: format!("{nick} アビリティ"),
             options,
@@ -419,7 +419,7 @@ impl App {
 
     /// アビリティ一覧サブメニューの選択を解決する。`choice` は 1-based。
     pub(super) fn resolve_ability(&mut self, choice: u32) -> bool {
-        let Some(pa) = self.pending_ability.take() else {
+        let Some(pa) = take_engine_modal!(self, Ability) else {
             return false;
         };
         self.pending_dialog = None;
@@ -903,10 +903,10 @@ impl App {
                     .unwrap_or_else(|| uid.clone())
             })
             .collect();
-        self.pending_launch = Some(PendingLaunch {
+        self.engine_modal = Some(EngineModal::Launch(PendingLaunch {
             carrier: carrier_uid.to_string(),
             stored,
-        });
+        }));
         self.set_pending_dialog(crate::dialog::PendingDialog::Menu {
             prompt: "発進させるユニットを選択".to_string(),
             options,
@@ -919,7 +919,7 @@ impl App {
 
     /// 発進サブメニューの選択を解決する。`choice` は 1-based。発進は行動を消費しない。
     pub(super) fn resolve_launch(&mut self, choice: u32) -> bool {
-        let Some(pl) = self.pending_launch.take() else {
+        let Some(pl) = take_engine_modal!(self, Launch) else {
             return false;
         };
         self.pending_dialog = None;

@@ -375,11 +375,11 @@ impl App {
             .unit_by_uid(uid)
             .map(|u| u.pilot_name.clone())
             .unwrap_or_default();
-        self.pending_map_weapon = Some(PendingMapWeapon {
+        self.engine_modal = Some(EngineModal::MapWeapon(PendingMapWeapon {
             uid: uid.to_string(),
             entries,
             snapshot,
-        });
+        }));
         self.set_pending_dialog(crate::dialog::PendingDialog::Menu {
             prompt: format!("{nick} マップ攻撃"),
             options,
@@ -393,7 +393,7 @@ impl App {
     /// マップ兵器一覧サブメニューの選択を解決する。`choice` は 1-based (0 / 範囲外は
     /// キャンセルでユニットメニューへ戻る)。`Ｍ全` は即発射、それ以外は目標地点の選択へ。
     pub(super) fn resolve_map_weapon(&mut self, choice: u32) -> bool {
-        let Some(pm) = self.pending_map_weapon.take() else {
+        let Some(pm) = take_engine_modal!(self, MapWeapon) else {
             return false;
         };
         self.pending_dialog = None;
