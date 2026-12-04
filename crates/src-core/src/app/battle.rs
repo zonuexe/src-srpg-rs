@@ -189,6 +189,49 @@ impl App {
         attacked
     }
 
+    /// 攻撃側 `atk_idx` が `from` から攻撃できる、射程内で最も近い敵対ユニットの
+    /// (idx, 距離)。`atk_unit` は攻撃側の実効ユニットデータ。攻撃の自動選択
+    /// ([`App::attack_resolve_and_run`]) と AI の判断 ([`App::ai_nearest_target_tile`]) が
+    /// 同じ基準で対象を選ぶよう、ここに一本化する。
+    pub(super) fn nearest_attackable(
+        &self,
+        atk_idx: usize,
+        atk_unit: &crate::data::unit::UnitData,
+        from: (u32, u32),
+        forced: Option<&crate::data::unit::WeaponData>,
+        post_move: bool,
+        totsugeki: bool,
+    ) -> Option<(usize, u32)> {
+        let atk = &self.database.unit_instances[atk_idx];
+        let (atk_party, charged) = (atk.party, atk.charged);
+        let mut best: Option<(usize, u32)> = None;
+        for (i, def) in self.database.unit_instances.iter().enumerate() {
+            if i == atk_idx || !def.party.is_hostile_to(atk_party) || def.off_map {
+                continue;
+            }
+            let pos = (def.x, def.y);
+            let d = combat::manhattan(from, pos);
+            if best.is_some_and(|(_, bd)| bd <= d) {
+                continue;
+            }
+            let usable = Self::pick_attack_weapon(
+                atk_unit,
+                d,
+                forced,
+                charged,
+                post_move,
+                totsugeki,
+                |w| self.weapon_firable(atk_idx, w) && self.combination_ok_vs(atk_idx, w, pos),
+                |w| self.weapon_skill_ok(atk_idx, w) && self.combination_ok_vs(atk_idx, w, pos),
+            )
+            .is_some();
+            if usable {
+                best = Some((i, d));
+            }
+        }
+        best
+    }
+
     /// 攻撃の本体。`desired_target` が `Some(tile)` ならそのタイルの敵を対象に、
     /// `None` なら射程内最寄り敵を対象に攻撃を実行する。`post_move` は移動後攻撃
     /// (Ｐ属性制限) かどうか。
@@ -275,37 +318,14 @@ impl App {
             (def_idx, weapon)
         } else {
             // 射程内最寄り敵を探索 (AI / 旧 a キー)。
-            let mut best: Option<(usize, u32)> = None;
-            for (i, def) in self.database.unit_instances.iter().enumerate() {
-                if i == atk_idx || !def.party.is_hostile_to(atk_party) || def.off_map {
-                    continue;
-                }
-                let d = combat::manhattan((cx, cy), (def.x, def.y));
-                if Self::pick_attack_weapon(
-                    &atk_unit,
-                    d,
-                    forced_weapon.as_ref(),
-                    atk_charged,
-                    post_move,
-                    atk_totsugeki,
-                    |w| {
-                        self.weapon_firable(atk_idx, w)
-                            && self.combination_ok_vs(atk_idx, w, (def.x, def.y))
-                    },
-                    |w| {
-                        self.weapon_skill_ok(atk_idx, w)
-                            && self.combination_ok_vs(atk_idx, w, (def.x, def.y))
-                    },
-                )
-                .is_some()
-                {
-                    match best {
-                        None => best = Some((i, d)),
-                        Some((_, bd)) if d < bd => best = Some((i, d)),
-                        _ => {}
-                    }
-                }
-            }
+            let best = self.nearest_attackable(
+                atk_idx,
+                &atk_unit,
+                (cx, cy),
+                forced_weapon.as_ref(),
+                post_move,
+                atk_totsugeki,
+            );
             let Some((def_idx, dist)) = best else {
                 // 武器固定中で対象なしなら情報メッセージを出す
                 if let Some(w) = forced_weapon.as_ref() {

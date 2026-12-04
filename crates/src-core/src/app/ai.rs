@@ -872,47 +872,14 @@ impl App {
         atk_idx: usize,
         cursor: (u32, u32),
     ) -> Option<(String, (u32, u32))> {
-        let atk = &self.database.unit_instances[atk_idx];
-        let atk_party = atk.party;
-        let atk_charged = atk.charged;
-        let atk_unit = self.database.unit_by_name(&atk.unit_data_name)?;
-        let forced = if self.selected_weapon_idx == 0 {
-            None
-        } else {
-            atk_unit.weapons.get(self.selected_weapon_idx - 1)
-        };
-        let mut best: Option<(usize, u32)> = None;
-        for (i, def) in self.database.unit_instances.iter().enumerate() {
-            if i == atk_idx || !def.party.is_hostile_to(atk_party) || def.off_map {
-                continue;
-            }
-            let d = combat::manhattan(cursor, (def.x, def.y));
-            // post_move=false なので 突撃 (totsugeki) は影響しない。
-            if Self::pick_attack_weapon(
-                atk_unit,
-                d,
-                forced,
-                atk_charged,
-                false,
-                false,
-                |w| {
-                    self.weapon_firable(atk_idx, w)
-                        && self.combination_ok_vs(atk_idx, w, (def.x, def.y))
-                },
-                |w| {
-                    self.weapon_skill_ok(atk_idx, w)
-                        && self.combination_ok_vs(atk_idx, w, (def.x, def.y))
-                },
-            )
-            .is_some()
-            {
-                match best {
-                    None => best = Some((i, d)),
-                    Some((_, bd)) if d < bd => best = Some((i, d)),
-                    _ => {}
-                }
-            }
-        }
+        let (_, atk_unit) = self.database.effective_combat_data(atk_idx)?;
+        let weapon_num = self.attack_opts.weapon.unwrap_or(self.selected_weapon_idx);
+        let forced = weapon_num
+            .checked_sub(1)
+            .and_then(|i| atk_unit.weapons.get(i));
+        let totsugeki = self.database.unit_instances[atk_idx].has_condition("突撃");
+        // AI の攻撃は `attack_target` (post_move=false) と同じ条件で選ぶ。
+        let best = self.nearest_attackable(atk_idx, &atk_unit, cursor, forced, false, totsugeki);
         let (di, _) = best?;
         let d = &self.database.unit_instances[di];
         Some((d.uid.clone(), (d.x, d.y)))
