@@ -46,42 +46,6 @@ pub(super) fn find_matching_paren(src: &str, open: usize) -> Option<usize> {
     None
 }
 
-pub(super) fn take_function_call(src: &str, i: usize) -> Option<(&str, &str, usize)> {
-    let bytes = src.as_bytes();
-    if i >= bytes.len() || !bytes[i].is_ascii_alphabetic() {
-        return None;
-    }
-    let mut j = i + 1;
-    while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
-        j += 1;
-    }
-    if j >= bytes.len() || bytes[j] != b'(' {
-        return None;
-    }
-    // 対応する `)` を括弧ネストで探す。`"..."` 内の括弧はネストとして
-    // 数えない (`InStr(Info(...),"(")` のような引数に対応するため)。
-    let mut depth = 1;
-    let mut in_quote = false;
-    let mut k = j + 1;
-    while k < bytes.len() {
-        match bytes[k] {
-            b'"' => in_quote = !in_quote,
-            b'(' if !in_quote => depth += 1,
-            b')' if !in_quote => {
-                depth -= 1;
-                if depth == 0 {
-                    let fn_name = &src[i..j];
-                    let args_str = &src[j + 1..k];
-                    return Some((fn_name, args_str, k + 1 - i));
-                }
-            }
-            _ => {}
-        }
-        k += 1;
-    }
-    None
-}
-
 /// 関数呼び出しを評価して文字列値を返す。対応外なら `None`。
 /// 名前は ASCII 範囲で case-insensitive (SRC 流: `Llength` / `LLength` どちらも可)。
 pub(super) fn eval_script_function(app: &mut App, name: &str, args_str: &str) -> Option<String> {

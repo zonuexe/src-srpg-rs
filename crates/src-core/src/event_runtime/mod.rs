@@ -291,50 +291,9 @@ pub fn evaluate_command_condition(app: &mut App, condition: Option<&str>) -> boo
     if cond.is_empty() {
         return true;
     }
-    // `Call(<label>)` サブ式を事前にサブルーチン同期実行で置換する。
-    // `.eve` 内の `Call(label)` 形式の条件式 (e.g. `Call(乗せ換え確認)`) を
-    // `call_label_sync_for_condition` で評価して返り値文字列に置換する。
-    let processed = if cond.to_ascii_lowercase().contains("call(") {
-        preprocess_call_expressions_in_condition(app, cond)
-    } else {
-        cond.to_string()
-    };
-    let processed = preprocess_user_functions(app, &processed);
-    // 原典 `Command.bas`: `GetValueAsLong(.Para(4)) <> 0`。
-    eval::value_as_long(app, &processed) != 0
-}
-
-/// 条件式文字列中の `Call(<label>)` パターンを検出し、
-/// `call_label_sync_for_condition` で同期実行して返り値に置換する。
-///
-/// 例: `"Call(乗せ換え確認)"` → `"1"` または `"0"`
-/// 例: `"(Call(確認) > 0)"` → `"(1 > 0)"`
-///
-/// `Call()` が引数なしや多引数の場合は非対応 (実用シナリオ外)。
-fn preprocess_call_expressions_in_condition(app: &mut App, src: &str) -> String {
-    let mut result = String::new();
-    let mut i = 0;
-    let src_bytes = src.as_bytes();
-    while i < src_bytes.len() {
-        // Case-insensitive で "call(" を探す (5 bytes: c-a-l-l-()。
-        // 文字列スライス `src[i..i+5]` は i+5 がマルチバイト文字の途中に
-        // 落ちると panic するため、バイト列で比較する
-        // (例: `Call(版権ＢＧＭ確認) = あり` の `あ` を跨ぐケース)。
-        if i + 5 <= src_bytes.len() && src_bytes[i..i + 5].eq_ignore_ascii_case(b"call(") {
-            // find_matching_paren は src[i+4] が '(' であることを期待
-            if let Some(close) = find_matching_paren(src, i + 4) {
-                let label_name = src[i + 5..close].trim();
-                let ret_val = call_label_sync(app, label_name, &[]).unwrap_or_default();
-                result.push_str(&ret_val);
-                i = close + 1;
-                continue;
-            }
-        }
-        let ch_end = next_char_end(src, i);
-        result.push_str(&src[i..ch_end]);
-        i = ch_end;
-    }
-    result
+    // 原典 `Command.bas`: `GetValueAsLong(.Para(4)) <> 0`。`Call(ラベル)` やユーザ定義関数は
+    // 評価の途中で呼ぶ。
+    eval::value_as_long(app, cond) != 0
 }
 
 /// 引数を自前で (原文トークンから) 評価するコマンドか。`exec_command_pc` はこれらの
@@ -362,17 +321,6 @@ fn raw_arg_position(lname: &str, i: usize) -> bool {
     }
 }
 
-/// `raw` (原文トークン) が `"..."` / `` `...` `` で囲まれていれば、前処理済みの
-/// `arg` を同じクォートで包んで返す。囲まれていなければ `arg` をそのまま返す。
-fn requote_like(raw: &str, arg: &str) -> String {
-    for q in ['"', '`'] {
-        if raw.len() >= 2 && raw.starts_with(q) && raw.ends_with(q) {
-            return format!("{q}{arg}{q}");
-        }
-    }
-    arg.to_string()
-}
-
 /// ユーザ定義関数の再帰段数上限。相互再帰の暴走を防ぐ番人。
 const MAX_USER_FUNC_DEPTH: u32 = 32;
 
@@ -398,11 +346,6 @@ fn user_func_snapshot(
     )
 }
 
-/// ラベルがユーザ定義関数として呼び出せるか (script_library に定義済みか)。
-fn is_user_function(app: &App, name: &str) -> bool {
-    !name.is_empty() && app.script_library().label_pc(name).is_some()
-}
-
 /// ユーザ定義関数 / サブルーチンを **同期実行** し、`Return <value>` の値を返す。
 ///
 /// 原典 SRC は式中の未知の関数名についてラベルを探し、見つかればユーザ定義関数
@@ -415,7 +358,7 @@ fn is_user_function(app: &App, name: &str) -> bool {
 /// 同期実行なので `Talk` / `Confirm` 等のダイアログや `Wait` タイマが発生した
 /// 場合は中断して、そこまでの返り値を返す。関数用サブルーチンでこれらを使うのは
 /// 原典でも想定外。
-fn call_label_sync(app: &mut App, label_name: &str, args: &[String]) -> Option<String> {
+pub(super) fn call_label_sync(app: &mut App, label_name: &str, args: &[String]) -> Option<String> {
     let lib = app.script_library();
     let pc = lib.label_pc(label_name)?;
     // 再帰段数の番人。超えたら空文字を返して打ち切る。
@@ -504,143 +447,12 @@ fn call_label_sync_inner(app: &mut App, pc: usize, args: &[String]) -> String {
     app.take_last_return_value()
 }
 
-/// 式文字列中の **ユーザ定義関数呼び出し** を実行し、返り値へ置換する前処理。
-///
-/// 原典 SRC は式の評価中に未知の関数名をラベルとして解決し、その場で
-/// サブルーチンを呼ぶ (`Expression.function.cs`)。本実装の式展開
-/// (`eval`) は `&App` (不変) しか持たずサブルーチンを
-/// 実行できないため、`&mut App` を持つ地点で先に解決して文字列へ畳み込む。
-/// 条件式の `Call(<label>)` を先に潰す既存の前処理と同じ方式。
-///
-/// 解決するのは **script_library にラベルが定義されている名前だけ**。
-/// 組込み関数名やユニット名などは対象外なので、通常の式評価に素通しする。
-/// 引数は内側から順に解決される (再帰)。
-fn preprocess_user_functions(app: &mut App, src: &str) -> String {
-    // 早期リターン: `(` を含まない式にユーザ定義関数呼び出しは有り得ない。
-    if !src.contains('(') {
-        return src.to_string();
-    }
-    let mut out = String::new();
-    let mut i = 0usize;
-    let mut in_quote = false;
-    while i < src.len() {
-        let ch_end = next_char_end(src, i);
-        let ch = &src[i..ch_end];
-        if ch == "\"" {
-            in_quote = !in_quote;
-            out.push_str(ch);
-            i = ch_end;
-            continue;
-        }
-        if in_quote {
-            out.push_str(ch);
-            i = ch_end;
-            continue;
-        }
-        if let Some((name, args_str, total)) = take_user_function_call(app, src, i) {
-            // 引数は内側のユーザ定義関数を先に解決してから渡す。
-            let inner = preprocess_user_functions(app, args_str);
-            let args: Vec<String> = split_function_args(&inner)
-                .into_iter()
-                .map(|a| eval::param_value(app, a.trim()))
-                .collect();
-            match call_label_sync(app, &name, &args) {
-                Some(v) => out.push_str(&v),
-                // ラベルが消えている等で呼べなければ元のトークンを温存。
-                None => out.push_str(&src[i..i + total]),
-            }
-            i += total;
-            continue;
-        }
-        out.push_str(ch);
-        i = ch_end;
-    }
-    out
-}
-
-/// `i` の位置から `<ラベル名>(<引数>)` 形式のユーザ定義関数呼び出しを取り出す。
-///
-/// `take_function_call` と違い **ASCII 始まりに限定しない**。原典は
-/// 「先頭がアルファベットでなければ必ずユーザー定義関数」と扱っており
-/// (`Expression.function.cs`)、実シナリオでも `シールド判定(Args(1))` の
-/// ような日本語名の関数が多用される。
-///
-/// 名前として認めるのは、区切り文字・演算子・空白を含まない連続した文字列。
-/// script_library に同名ラベルがあるときだけ Some を返す。
-fn take_user_function_call<'a>(
-    app: &App,
-    src: &'a str,
-    i: usize,
-) -> Option<(String, &'a str, usize)> {
-    // 直前が識別子構成文字なら、より長い名前の途中なので開始位置ではない。
-    if i > 0 {
-        let prev = src[..i].chars().next_back()?;
-        if !is_expr_delimiter(prev) {
-            return None;
-        }
-    }
-    // 名前部分を読む。
-    let mut j = i;
-    for (off, c) in src[i..].char_indices() {
-        if c == '(' {
-            j = i + off;
-            break;
-        }
-        if is_expr_delimiter(c) {
-            return None;
-        }
-        j = i + off + c.len_utf8();
-    }
-    if j >= src.len() || src.as_bytes()[j] != b'(' {
-        return None;
-    }
-    let name = &src[i..j];
-    if name.is_empty() || !is_user_function(app, name) {
-        return None;
-    }
-    let close = find_matching_paren(src, j)?;
-    // 原典 `Expression.function.cs` は「括弧を含むユニット名等である場合が
-    // あるため」、ユーザ定義関数と見なす前にトークン **全体** が
-    // ユニット / パイロット / アイテムとして定義済みでないか確かめる。
-    // 実サンプルの `Upgrade キャリバーン キャリバーン(不完全)` が該当し、
-    // これを関数呼び出しと誤認すると機体名が空文字に化ける。
-    let whole = &src[i..close + 1];
-    if is_defined_data_name(app, whole) {
-        return None;
-    }
-    Some((name.to_string(), &src[j + 1..close], close + 1 - i))
-}
-
 /// トークンがデータベース上のユニット / パイロット / アイテム名か。
-fn is_defined_data_name(app: &App, name: &str) -> bool {
+pub(super) fn is_defined_data_name(app: &App, name: &str) -> bool {
     let db = app.database();
     db.unit_by_name(name).is_some()
         || db.pilot_by_name(name).is_some()
         || db.item_by_name(name).is_some()
-}
-
-/// 式中で識別子を区切る文字か。
-fn is_expr_delimiter(c: char) -> bool {
-    c.is_whitespace()
-        || matches!(
-            c,
-            '(' | ')'
-                | ','
-                | '"'
-                | '+'
-                | '-'
-                | '*'
-                | '/'
-                | '\\'
-                | '='
-                | '<'
-                | '>'
-                | '&'
-                | '$'
-                | '['
-                | ']'
-                | '!'
-        )
 }
 
 pub fn run_from_pc(app: &mut App, pc: usize) -> Result<(), ScriptError> {
@@ -927,22 +739,11 @@ fn exec_command_pc(
             labels,
         );
     }
-    // 各引数を $(var) / Args(N) / 関数呼出 / インデックス変数で展開後、
-    // `&` 連結演算子を畳み込む（`"abc" & x & ".bmp"` → "abcvalue.bmp"）。
-    // 式展開の前にユーザ定義関数呼び出しを解決して値へ畳み込む
-    // (評価器は `&App` しか持たずサブルーチンを実行できないため)。
-    let args: Vec<String> = args
-        .iter()
-        .map(|a| preprocess_user_functions(app, a))
-        .collect();
-    // 原文トークンは、クォートで囲まれていたものだけ前処理済みの引数をクォートで
-    // 包み直す (ユーザ定義関数を 2 度実行しないため)。並びが合わなければ引数で代用。
+    // 原文トークン (式評価器に渡す)。並びが合わなければ引数で代用する。
+    // ユーザ定義関数は評価器が評価の途中で呼ぶ (`eval::call_function`)。
+    let args: Vec<String> = args.to_vec();
     let raw_args: Vec<String> = if raw_args.len() == args.len() {
-        raw_args
-            .iter()
-            .zip(&args)
-            .map(|(raw, a)| requote_like(raw, a))
-            .collect()
+        raw_args.to_vec()
     } else {
         args.clone()
     };
@@ -1398,15 +1199,6 @@ fn apply_required_file(app: &mut App, path: &str) {
     }
 }
 
-/// `src` の byte index `i` から、その位置の文字終端 byte index を返す。
-fn next_char_end(src: &str, i: usize) -> usize {
-    src[i..]
-        .char_indices()
-        .nth(1)
-        .map(|(off, _)| i + off)
-        .unwrap_or(src.len())
-}
-
 fn expect_arg<'a>(
     args: &'a [String],
     i: usize,
@@ -1523,7 +1315,6 @@ mod blocks;
 mod commands;
 pub mod coord;
 mod eval;
-use eval::condition_with_calls;
 mod expression;
 mod functions;
 mod info;

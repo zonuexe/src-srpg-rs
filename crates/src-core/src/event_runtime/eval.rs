@@ -21,8 +21,9 @@
 //! C# 移植 (SRC.Sharp) とは `\` / `Mod` の非整数オペランドの扱いが異なる
 //! (VB6 は整数へ丸めてから演算する。本実装は VB6 準拠)。
 //!
-//! ユーザ定義関数は `&mut App` を要するため、呼び出し側が事前に
-//! `preprocess_user_functions` で値へ畳み込んでおく。
+//! ユーザ定義関数 (同名のラベル) と関数 `Call(ラベル, …)` は、評価の途中でサブルーチンを
+//! 実行して `Return` の値を項の値にする (原典 `CallFunction`)。戻り値は値として扱い、
+//! 式として読み直さない。
 
 use super::*;
 use crate::util::number::round_half_to_even;
@@ -540,16 +541,76 @@ fn sub_expr_term(app: &mut App, expr: &str, ety: Ty) -> Val {
 /// 項 `expr` 全体が組み込み関数呼び出しなら評価する (原典 `CallFunction`)。
 /// 関数でなければ `None`。引数の評価は `eval_script_function` が行う。
 fn call_function(app: &mut App, expr: &str, ety: Ty) -> Option<Val> {
-    let (name, args, total) = take_function_call(expr, 0)?;
-    if total != expr.len() {
-        return None;
-    }
-    let s = eval_script_function(app, name, args)?;
+    let (name, args) = split_call_term(expr)?;
+    // 先頭の文字で関数の種類を決める (原典 `CallFunction`)。英字ならシステム関数を
+    // 先に探し、無ければユーザ定義関数。`_` 始まりは必ずユーザ定義関数。それ以外は
+    // 括弧を含むユニット名等でなければユーザ定義関数。
+    let s = match name.chars().next()? {
+        c if c.is_ascii_alphabetic() => {
+            if name.eq_ignore_ascii_case("call") {
+                call_builtin(app, args)
+            } else if let Some(v) = eval_script_function(app, name, args) {
+                v
+            } else {
+                call_user_function(app, name, args)?
+            }
+        }
+        '_' => call_user_function(app, name, args)?,
+        _ => {
+            if is_defined_data_name(app, expr) {
+                return None;
+            }
+            call_user_function(app, name, args)?
+        }
+    };
     let mut v = Val::str(s);
     if ety != Ty::Str {
         v.n = str_to_dbl(&v.s);
     }
     Some(v)
+}
+
+/// 項 `expr` が関数呼び出しの形 (`名前(引数)` が項全体で、`(` より前に空白が無い)
+/// なら (名前, 引数の原文) を返す。
+fn split_call_term(expr: &str) -> Option<(&str, &str)> {
+    if !expr.ends_with(')') {
+        return None;
+    }
+    let open = expr.find('(')?;
+    if open == 0 || expr[..open].contains([' ', '\t']) {
+        return None;
+    }
+    let close = find_matching_paren(expr, open)?;
+    (close == expr.len() - 1).then(|| (&expr[..open], &expr[open + 1..close]))
+}
+
+/// 関数 `Call(ラベル, 引数...)` (原典 `CallFunction` の `Case "call"`): サブルーチンを
+/// 呼んでその返り値を返す。ラベルはまず原文のまま、見つからなければ評価した値で探す。
+fn call_builtin(app: &mut App, args: &str) -> String {
+    let params = split_function_args(args);
+    let Some((first, rest)) = params.split_first() else {
+        return String::new();
+    };
+    let first = first.trim();
+    let label = if app.script_library().label_pc(first).is_some() {
+        first.to_string()
+    } else {
+        param_value(app, first)
+    };
+    let values: Vec<String> = rest.iter().map(|a| param_value(app, a.trim())).collect();
+    call_label_sync(app, &label, &values).unwrap_or_default()
+}
+
+/// ユーザ定義関数 (同名のラベル) を呼び、`Return` の値を返す。引数は呼ぶ前にすべて
+/// 評価する (原典: 「スタックに積みながら計算すると、引数での関数呼び出しで不正になる」)。
+/// ラベルが無ければ `None` (関数呼び出しではなかった)。
+fn call_user_function(app: &mut App, name: &str, args: &str) -> Option<String> {
+    app.script_library().label_pc(name)?;
+    let values: Vec<String> = split_function_args(args)
+        .iter()
+        .map(|a| param_value(app, a.trim()))
+        .collect();
+    call_label_sync(app, name, &values)
 }
 
 /// 変数を評価する (原典 `GetVariable`)。システム変数 → 配列要素 → スクリプト変数。
@@ -752,15 +813,4 @@ fn pilot_on_board(app: &mut App, name: &str) -> Option<bool> {
         return None;
     }
     Some(db.unit_instances.iter().any(|u| u.pilot_name == name))
-}
-
-/// `If` / `ElseIf` の条件を評価する。`Call(<label>)` があれば先にサブルーチンを実行して
-/// 返り値へ置き換える (`&mut App` が要るため評価器の外で行う)。
-pub(super) fn condition_with_calls(app: &mut App, text: &str) -> bool {
-    if text.to_ascii_lowercase().contains("call(") {
-        let processed = preprocess_call_expressions_in_condition(app, text);
-        if_condition(app, &processed)
-    } else {
-        if_condition(app, text)
-    }
 }

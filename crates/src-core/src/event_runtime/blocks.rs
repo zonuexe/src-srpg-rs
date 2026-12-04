@@ -142,12 +142,8 @@ pub(super) fn skip_to_else_or_endif(
                         args
                     };
                     let cond_len = split_if_cond_body(args).0.len();
-                    let cond_text: String = raw[..cond_len]
-                        .iter()
-                        .map(|a| preprocess_user_functions(app, a))
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                    if condition_with_calls(app, &cond_text) {
+                    let cond_text = raw[..cond_len].join(" ");
+                    if eval::if_condition(app, &cond_text) {
                         return Ok(i + 1);
                     }
                     // ElseIf 偽: 引き続き走査

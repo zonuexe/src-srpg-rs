@@ -51,7 +51,7 @@ fn exec_if(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     // 統一評価器 (`eval::if_condition`) で評価する (原典 `ExecIfCmd`)。
     let (cond, body) = split_if_cond_body(args);
     let body_start = args.len() - body.len();
-    let cond = condition_with_calls(app, &raw_args[..cond.len()].join(" "));
+    let cond = eval::if_condition(app, &raw_args[..cond.len()].join(" "));
     if body.is_empty() {
         if cond {
             Ok(pc + 1)
@@ -546,10 +546,5 @@ fn exec_require(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
 /// (`(n < 10)`) で書くが、本移植は空白を含む `n < 10` も 1 つの式として受け付ける。
 fn loop_condition(app: &mut App, raw: &[String]) -> bool {
     let text = raw.join(" ");
-    let text = if text.to_ascii_lowercase().contains("call(") {
-        preprocess_call_expressions_in_condition(app, &text)
-    } else {
-        text
-    };
     eval::value_as_long(app, &text) != 0
 }
