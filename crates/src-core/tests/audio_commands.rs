@@ -1,17 +1,12 @@
 //! 音声系コマンド (Startbgm / Stopbgm / Keepbgm / Playsound / PlayVoice)
 //! の edge cases。
 
+mod common;
+
 use src_core::audio::AudioRequest;
-use src_core::data::event;
-use src_core::event_runtime;
 use src_core::App;
 
-fn run(src: &str) -> App {
-    let mut app = App::new();
-    let stmts = event::parse(src).expect("parse");
-    event_runtime::execute(&mut app, &stmts).expect("execute");
-    app
-}
+use common::run;
 
 fn audio_names(app: &App) -> Vec<String> {
     app.pending_audio()

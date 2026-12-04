@@ -2,31 +2,28 @@
 
 use super::*;
 
-pub(super) fn exec(app: &mut App, c: &Cmd) -> Option<Result<usize, ScriptError>> {
-    Some(match c.lname.as_str() {
-        "suspend" => exec_suspend(app, c),
-        "win" | "gameclear" => exec_win(app, c),
-        "lose" | "gameover" => exec_lose(app, c),
-        "finish" => exec_finish(app, c),
-        "money" => exec_money(app, c),
-        "savedata" => exec_savedata(app, c),
-        "load" => exec_load(app, c),
-        "restart" => exec_restart(app, c),
-        "quicksave" => exec_quicksave(app, c),
-        "quickload" => exec_quickload(app, c),
-        "clearevent" => exec_clearevent(app, c),
-        "organize" => exec_organize(app, c),
-        "intermissioncommand" => exec_intermissioncommand(app, c),
-        "callintermissioncommand" => exec_callintermissioncommand(app, c),
-        "changemode" => exec_changemode(app, c),
-        "option" => exec_option(app, c),
-        "changeterrain" => exec_changeterrain(app, c),
-        "changemap" => exec_changemap(app, c),
-        "debug" => exec_debug(app, c),
-        "quit" => exec_quit(app, c),
-        "pause" => exec_pause(app, c),
-        _ => return None,
-    })
+command_table! {
+    "suspend" => exec_suspend(app, c),
+    "win" | "gameclear" => exec_win(app, c),
+    "lose" | "gameover" => exec_lose(app, c),
+    "finish" => exec_finish(app, c),
+    "money" => exec_money(app, c),
+    "savedata" => exec_savedata(app, c),
+    "load" => exec_load(app, c),
+    "restart" => exec_restart(app, c),
+    "quicksave" => exec_quicksave(app, c),
+    "quickload" => exec_quickload(app, c),
+    "clearevent" => exec_clearevent(app, c),
+    "organize" => exec_organize(app, c),
+    "intermissioncommand" => exec_intermissioncommand(app, c),
+    "callintermissioncommand" => exec_callintermissioncommand(app, c),
+    "changemode" => exec_changemode(app, c),
+    "option" => exec_option(app, c),
+    "changeterrain" => exec_changeterrain(app, c),
+    "changemap" => exec_changemap(app, c),
+    "debug" => exec_debug(app, c),
+    "quit" => exec_quit(app, c),
+    "pause" => exec_pause(app, c),
 }
 
 fn exec_suspend(_app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
@@ -83,12 +80,7 @@ fn exec_finish(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
         Some(u) => u.clone(),
         None => app.selected_unit_for_event().to_string(),
     };
-    if let Some(u) = app
-        .database_mut()
-        .unit_instances
-        .iter_mut()
-        .find(|u| matches_unit_handle(u, &key))
-    {
+    if let Some(u) = app.database_mut().unit_by_handle_mut(&key) {
         u.has_acted = true;
     }
     Ok(pc + 1)
@@ -120,7 +112,7 @@ fn exec_savedata(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
         .first()
         .and_then(|s| s.parse::<u8>().ok())
         .unwrap_or(0);
-    if let Ok(json) = app.to_save_json() {
+    if let Ok(json) = app.snapshot_json() {
         app.push_message(format!("【セーブ】slot {slot} ({} bytes 想定)", json.len()));
         // 実保存はフロントエンド側 (localStorage) で行う。ここでは記録のみ。
         app.set_script_var(format!("__save_slot_{slot}"), json);
@@ -156,7 +148,7 @@ fn exec_restart(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     // SRC `Restart` (`リスタート.md`):
     // ステージをスタートイベント時点からやり直す。`begin_battle` で
     // 自動保存された `__restart_save` script_var を復元する責務を
-    // フロントエンド (`from_save_json` + `fire_resume_event`) に委任。
+    // フロントエンド (`App::load_save` + `LoadSource::Snapshot`) に委任。
     // QuickSave 後にリスタートすると QuickLoad は無効化される仕様
     // (本実装は `__quicksave` をクリアして同等の動作にする)。
     if !app.script_var("__restart_save").is_empty() {
@@ -177,7 +169,7 @@ fn exec_quicksave(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     // SRC `QuickSave` (`QuickSaveコマンド.md`):
     // クイックセーブ。`__quicksave` script_var に JSON を保存し、
     // フロントエンドが localStorage に永続化する責務。
-    if let Ok(json) = app.to_save_json() {
+    if let Ok(json) = app.snapshot_json() {
         app.set_script_var("__quicksave".to_string(), json);
     }
     Ok(pc + 1)
@@ -187,8 +179,8 @@ fn exec_quickload(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     let Cmd { pc, .. } = *c;
     // SRC `QuickLoad` (`QuickLoadコマンド.md`):
     // クイックロード。本実装は self 置換不可のため、フロントエンドが
-    // [`App::take_pending_reload`] で JSON を取り出し `from_save_json` で
-    // 置換 + `fire_resume_event` する責務を持つ。
+    // [`App::take_pending_reload`] で JSON を取り出し `App::load_save` で
+    // 置換する責務を持つ。
     //
     // `__quicksave` が無ければ、戦闘開始時の自動スナップショット
     // `__restart_save` (`enter_battle_state` が保存) をフォールバックに使う。
@@ -249,7 +241,7 @@ fn exec_clearevent(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
             if let Some(p) = resolved {
                 app.script_library_mut().disable_pc(p);
             }
-            app.script_library_mut().labels.remove(&key);
+            std::rc::Rc::make_mut(&mut app.script_library_mut().labels).remove(&key);
         }
         None => {
             if let Some(p) = app.current_event_label_pc() {
@@ -272,11 +264,8 @@ fn exec_organize(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     // 数・座標は原典どおり `GetArgAsLong`。
     let count = c.long(app, 0).unwrap_or(0).max(0) as usize;
     // 中心は 1 始まりで盤内に丸める (原典 `ExecOrganizeCmd`)。
-    let (cx, cy) = coord::clamp_from_script(
-        app,
-        c.long(app, 1).unwrap_or(0),
-        c.long(app, 2).unwrap_or(0),
-    );
+    let (sx, sy) = (c.long(app, 1).unwrap_or(0), c.long(app, 2).unwrap_or(0));
+    let (cx, cy) = coord::clamp_from_script(app, sx, sy);
     let (cx, cy) = (cx as i32, cy as i32);
     // 配置済 (! off_map) の Player ユニットは触らず、off_map なものから
     // 配置する。何も off_map に無い場合は no-op。
@@ -435,19 +424,19 @@ fn exec_changemode(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     // `GetArgAsLong` で読み、`"X Y"` (1 始まりのまま) として保存する (AI が目的地として
     // 使うときに内部座標へ直す)。
     // 引数 2 個は、両方が数値なら選択中ユニットの座標モード、そうでなければ `unit mode`。
-    let coord = |i: usize| {
-        format!(
-            "{} {}",
-            c.long(app, i).unwrap_or(0),
-            c.long(app, i + 1).unwrap_or(0)
-        )
+    let coord = |app: &mut App, i: usize| {
+        let (x, y) = (c.long(app, i).unwrap_or(0), c.long(app, i + 1).unwrap_or(0));
+        format!("{x} {y}")
     };
     let numeric = |i: usize| xargs.get(i).is_some_and(|s| eval::is_numeric(s));
     let (target, mode) = match xargs.len() {
         0 => return Err(err(line, "ChangeMode 命令は最低 1 引数必要 (mode)。")),
         1 => (app.selected_unit_for_event().to_string(), xargs[0].clone()),
-        2 if numeric(0) && numeric(1) => (app.selected_unit_for_event().to_string(), coord(0)),
-        3 if numeric(1) && numeric(2) => (xargs[0].clone(), coord(1)),
+        2 if numeric(0) && numeric(1) => {
+            let mode = coord(app, 0);
+            (app.selected_unit_for_event().to_string(), mode)
+        }
+        3 if numeric(1) && numeric(2) => (xargs[0].clone(), coord(app, 1)),
         _ => (xargs[0].clone(), xargs[1..].join(" ")),
     };
     // 陣営指定: 該当陣営の全ユニットを更新 (`味方`/`敵`/`友軍`/`中立`)
@@ -463,12 +452,7 @@ fn exec_changemode(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
         }
     } else {
         // 単一ユニット指定
-        if let Some(u) = app
-            .database_mut()
-            .unit_instances
-            .iter_mut()
-            .find(|u| matches_unit_handle(u, &target))
-        {
+        if let Some(u) = app.database_mut().unit_by_handle_mut(&target) {
             u.ai_mode = mode;
         }
     }
@@ -515,11 +499,8 @@ fn exec_changeterrain(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     }
     // 座標・ビットマップ番号は原典どおり `GetArgAsLong`。座標は 1 始まりで、
     // 範囲外 (原典はエラー) とマップ未定義は no-op。
-    let Some((x, y)) = coord::checked_from_script(
-        app,
-        c.long(app, 0).unwrap_or(0),
-        c.long(app, 1).unwrap_or(0),
-    ) else {
+    let (sx, sy) = (c.long(app, 0).unwrap_or(0), c.long(app, 1).unwrap_or(0));
+    let Some((x, y)) = coord::checked_from_script(app, sx, sy) else {
         return Ok(pc + 1);
     };
     let mut name = xargs[2].clone();

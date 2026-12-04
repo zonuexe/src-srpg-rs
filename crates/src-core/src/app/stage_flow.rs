@@ -1,5 +1,4 @@
-//! ステージ進行 (シナリオ開始・出撃・フェイズ開始/終了・勝敗・次ステージ) と
-//! セーブ/ロード、毎フレームの `tick`。元 SRC `SRC.play.cs::StartScenario` / `StartTurn` 系。
+//! ステージ進行 (シナリオ開始・出撃・フェイズ開始/終了・勝敗・次ステージ)。元 SRC `SRC.play.cs::StartScenario` / `StartTurn` 系。
 //!
 //! 上位のシーン進行を以下のメソッドに集約する:
 //!
@@ -33,11 +32,11 @@ impl App {
         &self.briefing
     }
 
-    pub fn set_briefing(&mut self, text: String) {
+    pub(crate) fn set_briefing(&mut self, text: String) {
         self.briefing = text;
     }
 
-    pub fn set_stage_state(&mut self, s: crate::stage::StageState) {
+    pub(crate) fn set_stage_state(&mut self, s: crate::stage::StageState) {
         self.stage_state = s;
     }
 
@@ -64,14 +63,16 @@ impl App {
         }
         // 元 SRC: Event.HandleEvent("プロローグ")。通過実行の観測のため
         // 発火前に通過記録をリセットする。
-        self.start_passed_pcs.clear();
+        self.script.start_passed_pcs.clear();
         crate::event_runtime::trigger_label(self, "Prologue");
         crate::event_runtime::trigger_label(self, "プロローグ");
         // 原典 SRC `StartScenario`: プロローグ完了後に `スタート` を発火して
         // Battle へ (SRC.bas L1208-1262)。「完了後」を継続として積む。プロローグ
         // が `スタート` ラベルを通過実行していた場合 (start_passed_pcs) は
         // AfterStageFileRun が再発火を抑止する。
-        self.flow.push(crate::flow::FlowCont::AfterStageFileRun);
+        self.script
+            .flow
+            .push(crate::flow::FlowCont::AfterStageFileRun);
         self.on_script_completed();
     }
 
@@ -95,7 +96,9 @@ impl App {
         self.enter_battle_state();
         // 元 SRC: Event.HandleEvent("スタート") → 完了後に StartTurn "味方"
         // (SRC.bas `StartScenario` 末尾)。「完了後」を継続として積んでから発火。
-        self.flow.push(crate::flow::FlowCont::AfterStartEvent);
+        self.script
+            .flow
+            .push(crate::flow::FlowCont::AfterStartEvent);
         // `スタート` / `Start` ラベルは各ステージ .eve に個別に存在するため、
         // 現ステージファイルが分かるならそのファイルスコープで発火する。
         // グローバル発火だと先頭登録ファイルの `スタート` を誤って実行し、
@@ -136,7 +139,7 @@ impl App {
         // SRC `Restartコマンド` 用に、戦闘開始時点のスナップショットを
         // `__restart_save` script_var に保存しておく。`_リスタート.src` 相当。
         // 失敗時は無視 (Restart コマンドが no-op になるだけ)。
-        if let Ok(json) = self.to_save_json() {
+        if let Ok(json) = self.snapshot_json() {
             self.set_script_var("__restart_save".to_string(), json);
         }
     }
@@ -542,8 +545,10 @@ impl App {
         }
         // ステージファイル実行の完了後処理 (Battle 突入 or ループバック尊重) を
         // 継続として積む。`スタート` 通過の事実は `start_passed_pcs` で観測する。
-        self.start_passed_pcs.clear();
-        self.flow.push(crate::flow::FlowCont::AfterStageFileRun);
+        self.script.start_passed_pcs.clear();
+        self.script
+            .flow
+            .push(crate::flow::FlowCont::AfterStageFileRun);
         // 1) ラベル名として試す
         if crate::event_runtime::trigger_label(self, &next) {
             return true;
@@ -578,8 +583,8 @@ impl App {
         // する。解決失敗 (ラベル/ファイル未登録 = 壊れたシナリオや外部ファイル
         // 参照) を握り潰して予約ごと消すと、呼び出し側/フロントエンドが後から
         // 再試行・診断できなくなるため。
-        if self.flow.last() == Some(&crate::flow::FlowCont::AfterStageFileRun) {
-            self.flow.pop();
+        if self.script.flow.last() == Some(&crate::flow::FlowCont::AfterStageFileRun) {
+            self.script.flow.pop();
         }
         self.set_script_var("次ステージ".to_string(), next);
         false
@@ -592,35 +597,13 @@ impl App {
         if self.stage_state != crate::stage::StageState::Battle {
             return false; // ブリーフィング中などはフェーズを進めない
         }
-        // 逐次演出モード: 敵フェイズを開始してランナーを初期化し、以降は `tick` が
-        // 1 体ずつ駆動する (SRC.cs `StartTurn` の CPU ループ相当)。
-        if self.animate_ai {
-            self.begin_ai_phase(crate::Phase::Enemy);
-            return true;
-        }
-        // 同期モード (ヘッドレス/テスト): 元 SRC `StartTurn("味方")` の do/loop に対応。
-        //   Player の "ターン終了" 後、敵 → 中立 → ＮＰＣ を順に処理し
-        //   それぞれ AI を回したら、ターン数を +1 して Player に戻す。
-        // 無限ループ防止のため最大 4 フェーズ進める。
-        for _ in 0..4 {
-            let next = self.turn.phase.next();
-            // ＮＰＣ → Player でラップするときに turn 数を進める
-            if next == crate::Phase::Player {
-                self.turn.number = self.turn.number.saturating_add(1);
-            }
-            self.begin_phase(next);
-            if self.turn.phase == crate::Phase::Player {
-                break;
-            }
-            // 元 SRC `CPUOperation(uparty)` 相当
-            self.run_ai_phase();
-            self.check_victory();
-            if matches!(
-                self.stage_state,
-                crate::stage::StageState::Victory | crate::stage::StageState::Defeat
-            ) {
-                return true;
-            }
+        // 元 SRC `StartTurn("味方")` の do/loop: 敵 → 中立 → ＮＰＣ の順に AI を回し、
+        // ターン数を +1 して味方に戻る。進行は AI ランナー 1 本で、逐次演出モードでは
+        // `tick` が 1 体ずつ、同期モード (ヘッドレス/テスト) ではここで待ちを挟まず
+        // 最後まで回す。
+        self.begin_ai_phase(crate::Phase::Enemy);
+        if !self.animate_ai {
+            while self.ai_runner_step() {}
         }
         true
     }
@@ -681,10 +664,10 @@ impl App {
             // 演出は中断しない。
             let scenario_handles_victory =
                 self.stage_defines_label("全滅 敵") || self.stage_defines_label("全滅 中立");
-            let idle = self.pending_dialog.is_none()
+            let idle = self.pending_dialog().is_none()
                 && !self.has_script_context()
-                && self.flow.is_empty()
-                && self.event_queue.is_empty();
+                && self.script.flow.is_empty()
+                && self.script.event_queue.is_empty();
             if !scenario_handles_victory || idle {
                 self.game_clear();
             }
@@ -703,64 +686,6 @@ impl App {
         {
             self.map_cursor = Some((x, y));
             self.ensure_cursor_visible();
-        }
-    }
-
-    /// インターミッション項目から起動したサブコマンド (.eve) のスクリプトが
-    /// 完了したら `Scene::Intermission` に戻す。スクリプトがまだ pending
-    /// 原典 SRC 互換: Prologue が完了したら、ユーザ入力を待たずに
-    /// `スタート` ラベルを発火して Battle 状態へ移行する。
-    ///
-    /// 原典 [`スタートイベント.md`](../../SRC.Sharp/SRC.Sharp.Help/src/スタートイベント.md):
-    /// 「プロローグイベントの後にメインウィンドウが表示され、スタートイベントが
-    /// 発生します。スタートイベントが終了するとプレイヤーの操作が可能になり、
-    /// 戦闘が開始されます」— ユーザに `Enter で出撃準備` を押させる仕様は無い。
-    ///
-    /// idle (`script_ctx` 無し / `pending_dialog` 無し / `pending_timer` 無し /
-    /// インターミッション中でない) のときに Briefing → Sortie → Battle を
-    /// 一気に進める。
-    /// `respond_dialog` / `respond_dialog_text` / `tick` の resume 後 と
-    /// `start_scenario` 末尾から呼ばれる。
-    pub fn auto_progress_stage_state_if_idle(&mut self) {
-        // flow 継続が残っていれば on_script_completed が処理する。
-        // ここで begin_battle を呼ぶと スタート ラベルが二重発火する。
-        if !self.flow.is_empty() {
-            return;
-        }
-        // シナリオが実際に起動しているかの判定:
-        //  - `stage` 非空: `Stage` コマンド / `start_scenario` で表示名が付いている。
-        //  - `current_stage_file` 非空: `Continue` チェインで本編ステージファイルに
-        //    入っている (`advance_to_next_stage` が設定)。
-        // どちらも空 = テストで `App::new()` 直後に直接スクリプトを動かす類の合成
-        // ケースなので auto-progress しない (期待を壊さない)。
-        // 旧実装は `stage` のみで判定していたが、`Stage` コマンドを使わず `Continue`
-        // チェインだけで本編に入るシナリオ (musou 系) は `stage` が空のままで、本編
-        // 突入後も自動進行できず「マップが読み込まれていません」で詰んでいた。
-        if self.stage.is_empty() && self.current_stage_file.is_empty() {
-            return;
-        }
-        // 「インターミッション中」の判定は `intermission_running` (サブコマンド実行中)
-        // と `scene == Intermission` (メニュー表示中) で行う。
-        // `intermission_commands` の登録有無は判定に使わない: インターミッション制
-        // シナリオでは登録がシナリオ全体で残り続けるため、「登録あり = 進めない」に
-        // すると本編 (MapView) に入った後も Briefing のまま `スタート` が発火せず
-        // 詰む (musou 系の `Continue` チェイン後の症状)。
-        if self.has_script_context()
-            || self.pending_dialog.is_some()
-            || self.pending_timer.is_some()
-            || self.intermission_running
-            || matches!(self.scene, Scene::Intermission)
-        {
-            return;
-        }
-        if self.stage_state == crate::stage::StageState::Briefing {
-            self.begin_sortie();
-        }
-        // begin_battle は `スタート` ラベルを発火する。それが Talk 等で
-        // suspend したら以降の自動進行は止まり、ユーザが応答 → resume → 再度
-        // ここに戻ってくる経路で進む。
-        if self.stage_state == crate::stage::StageState::Sortie {
-            self.begin_battle();
         }
     }
 }

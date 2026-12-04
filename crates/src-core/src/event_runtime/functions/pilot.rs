@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(super) fn eval(app: &App, c: &FnCall) -> Option<Option<String>> {
+pub(super) fn eval(app: &mut App, c: &FnCall) -> Option<Option<String>> {
     Some(match c.canon.as_str() {
         "Nickname" => fn_nickname(app, c),
         "CountPilot" => fn_count_pilot(app, c),
@@ -17,7 +17,7 @@ pub(super) fn eval(app: &App, c: &FnCall) -> Option<Option<String>> {
     })
 }
 
-fn fn_nickname(app: &App, c: &FnCall) -> Option<String> {
+fn fn_nickname(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `Nickname(name)` — パイロット / ユニット / アイテムの愛称。
     // 同名の場合はパイロット優先。
@@ -55,7 +55,7 @@ fn fn_nickname(app: &App, c: &FnCall) -> Option<String> {
     Some(n.to_string())
 }
 
-fn fn_count_pilot(app: &App, c: &FnCall) -> Option<String> {
+fn fn_count_pilot(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `CountPilot(unit)` — 指定ユニットに搭乗中のパイロット数。
     // 本実装は単一パイロットのみモデル化しているので、パイロットが
@@ -70,7 +70,7 @@ fn fn_count_pilot(app: &App, c: &FnCall) -> Option<String> {
     Some(n.to_string())
 }
 
-fn fn_pilot_id(app: &App, c: &FnCall) -> Option<String> {
+fn fn_pilot_id(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `PilotID(unit_name [, index])` — SRC.Sharp `Unit/Unit.cs::PilotID`
     // 同等: 指定 unit の (index 番目の) pilot 名を返す。
@@ -86,7 +86,7 @@ fn fn_pilot_id(app: &App, c: &FnCall) -> Option<String> {
     Some(key)
 }
 
-fn fn_pilot(app: &App, c: &FnCall) -> Option<String> {
+fn fn_pilot(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `Pilot(unit [, N])` — 当該ユニットに乗っているパイロットの N 番目
     // (1-indexed, 省略時は 1) のパイロット名。未解決 unit は空文字。
@@ -106,7 +106,7 @@ fn fn_pilot(app: &App, c: &FnCall) -> Option<String> {
     }
 }
 
-fn fn_exp(app: &App, c: &FnCall) -> Option<String> {
+fn fn_exp(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     Some(
         find_unit(app, args.first().copied().unwrap_or(""))
@@ -115,7 +115,7 @@ fn fn_exp(app: &App, c: &FnCall) -> Option<String> {
     )
 }
 
-fn fn_level(app: &App, c: &FnCall) -> Option<String> {
+fn fn_level(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `Level(pilot)` — SRC.Sharp Pilot.Level 相当。
     // 優先度: UnitInstance → PilotInstance → PilotData (level 1) → 0
@@ -150,7 +150,7 @@ fn fn_level(app: &App, c: &FnCall) -> Option<String> {
     Some("0".to_string())
 }
 
-fn fn_sp(app: &App, c: &FnCall) -> Option<String> {
+fn fn_sp(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `SP(pilot_or_unit)` — 現在 SP。PilotData.sp - UnitInstance.sp_consumed。
     // 未解決は 0。
@@ -177,7 +177,7 @@ fn fn_sp(app: &App, c: &FnCall) -> Option<String> {
     Some("0".to_string())
 }
 
-fn fn_plana(app: &App, c: &FnCall) -> Option<String> {
+fn fn_plana(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `Plana(pilot)` — パイロットの霊力値。`Plana(pilot) = n` で設定され、
     // `UnitInstance.plana` に格納される。
@@ -200,7 +200,7 @@ fn fn_plana(app: &App, c: &FnCall) -> Option<String> {
     Some("0".to_string())
 }
 
-fn fn_skill(app: &App, c: &FnCall) -> Option<String> {
+fn fn_skill(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `Skill(pilot, skill_name)` — pilot が指定スキルを持っていれば
     // そのレベル値、無ければ 0。SRC.Sharp `Functions/Pilot.cs::Skill` 同等。
@@ -242,11 +242,7 @@ fn fn_skill(app: &App, c: &FnCall) -> Option<String> {
         .iter()
         .find(|p| p.name == pilot_key || p.nickname == pilot_key)
         .or_else(|| {
-            let inst = app
-                .database()
-                .unit_instances
-                .iter()
-                .find(|u| matches_unit_handle(u, pilot_key))?;
+            let inst = app.database().unit_by_handle(pilot_key)?;
             app.database()
                 .catalog
                 .pilots

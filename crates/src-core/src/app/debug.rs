@@ -102,7 +102,7 @@ impl App {
     /// フロントエンドが `window.__srcDebug()` 経由で吸い出して
     /// シナリオ進行の詰まり箇所を診断する。
     pub fn debug_summary(&self) -> String {
-        let dialog = match &self.pending_dialog {
+        let dialog = match self.pending_dialog() {
             None => "none".to_string(),
             Some(crate::dialog::PendingDialog::Talk { speaker, .. }) => {
                 format!("Talk({speaker})")
@@ -136,8 +136,8 @@ impl App {
              last_msg={:?} script_err={:?}",
             self.scene,
             self.stage_state,
-            self.script_ctx.is_some(),
-            self.flow,
+            self.script.script_ctx.is_some(),
+            self.script.flow,
             self.pending_timer,
             self.hotpoints.len(),
             hp_names,
@@ -155,7 +155,7 @@ impl App {
             self.stage_defines_label("クリア"),
             self.messages.len(),
             self.messages.last().map(String::as_str).unwrap_or(""),
-            self.last_script_error,
+            self.script.last_script_error,
         )
     }
 }

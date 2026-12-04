@@ -322,15 +322,6 @@ impl MapShape {
 
 /// プレイヤーのマップ攻撃 (ユニットコマンド「マップ攻撃」) とマップアビリティの目標地点選択。
 impl App {
-    /// ユニット `idx` が精神コマンド効果 `effect` (`識別攻撃` / `隠れ身` 等) の下にあるか。
-    /// 効果は付いている精神コマンド (状態) の sp.txt の効果名で判定する。
-    pub(super) fn unit_under_spirit_effect(&self, idx: usize, effect: &str) -> bool {
-        self.database.unit_instances[idx]
-            .conditions
-            .iter()
-            .any(|c| self.spirit_has_effect(&c.name, effect))
-    }
-
     /// `uid` のマップ兵器と使用可否 (EN・弾・気力・必要技能・チャージ・移動後の制限)。
     fn player_map_weapons(&self, uid: &str, post_move: bool) -> Vec<(String, bool)> {
         let Some(idx) = self.database.idx_by_uid(uid) else {
@@ -375,12 +366,12 @@ impl App {
             .unit_by_uid(uid)
             .map(|u| u.pilot_name.clone())
             .unwrap_or_default();
-        self.pending_map_weapon = Some(PendingMapWeapon {
+        self.engine_modal = Some(EngineModal::MapWeapon(PendingMapWeapon {
             uid: uid.to_string(),
             entries,
             snapshot,
-        });
-        self.set_pending_dialog(crate::dialog::PendingDialog::Menu {
+        }));
+        self.set_engine_menu(crate::dialog::PendingDialog::Menu {
             prompt: format!("{nick} マップ攻撃"),
             options,
             var_name: String::new(),
@@ -393,10 +384,10 @@ impl App {
     /// マップ兵器一覧サブメニューの選択を解決する。`choice` は 1-based (0 / 範囲外は
     /// キャンセルでユニットメニューへ戻る)。`Ｍ全` は即発射、それ以外は目標地点の選択へ。
     pub(super) fn resolve_map_weapon(&mut self, choice: u32) -> bool {
-        let Some(pm) = self.pending_map_weapon.take() else {
+        let Some(pm) = take_engine_modal!(self, MapWeapon) else {
             return false;
         };
-        self.pending_dialog = None;
+        self.engine_menu = None;
         let i = choice as usize;
         if i == 0 || i > pm.entries.len() {
             self.return_to_unit_menu(&pm.uid, pm.snapshot);
@@ -461,7 +452,7 @@ impl App {
 
     /// マップアビリティ (`Ｍ全` 以外) の目標地点選択を始める。
     pub(super) fn begin_map_ability_target(&mut self, caster: &str, ability_idx: usize) {
-        self.pending_dialog = None;
+        self.engine_menu = None;
         self.command_menu = None;
         self.action_mode = crate::command_menu::ActionMode::MapAbilitySelect {
             caster: caster.to_string(),

@@ -1,15 +1,10 @@
 //! Map / MapSize / SetTile / ChangeMap の edge cases。
 
-use src_core::data::event;
-use src_core::event_runtime;
+mod common;
+
 use src_core::App;
 
-fn run(src: &str) -> App {
-    let mut app = App::new();
-    let stmts = event::parse(src).expect("parse");
-    event_runtime::execute(&mut app, &stmts).expect("execute");
-    app
-}
+use common::run;
 
 #[test]
 fn mapsize_creates_map() {

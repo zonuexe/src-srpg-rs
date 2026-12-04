@@ -1,7 +1,21 @@
 # 描画アーキテクチャ抜本再設計案 — 「アドホック座標」から「原典準拠表示リスト」へ
 
-状態: **方針承認済み / 未着手**（2026-06-10）。
+状態: **方針承認済み / R0 の前段まで実装**（2026-06-10 承認、2026-12 更新）。
 対象: `crates/src-web/src/render.rs` の描画ロジック全体と、その src-core 側への移設。
+
+### 現状（2026-12）
+
+- `render.rs` は約 3,650 行（承認時 2,566 行）。表示リスト (`RenderFrame`) はまだ無い。
+- **描画入力の一本化（済）**: `draw_scene(ctx, assets, &FrameView)`。`FrameView`
+  (`src-core/src/scene/frame.rs`) は `App` から毎フレーム 1 回組み立てる読み取り専用の
+  束で、ステータス詳細・反撃窓・武器選択窓・ステータスパネル・マップ攻撃/対象選択の
+  マスもここで作る。以前は `lib.rs` が `App` のアクセサを 25 個渡していた。
+- **ルールの core 側への移設（済）**: 対象選択のハイライトは core の `target_select_tiles`
+  (受付と同じ判定)、地形名は `db.terrain_name`、Hotpoint 待ちの判定は
+  `PendingDialog::awaits_hotpoint` を使う。src-web はこれらを塗るだけ。
+- **次の段**: `FrameView` を入力に `App::build_frame()` → `RenderFrame` を作る R0。
+  移行中の新旧併存は「`FrameView` から `RenderFrame` を作れたシーンは表示リストで、
+  それ以外は `draw_scene` のレガシーパスで」描く 1 か所に置く。
 
 ---
 

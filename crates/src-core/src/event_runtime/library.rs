@@ -8,8 +8,12 @@ use super::*;
 /// 自動発火ラベルを引いて `trigger_label` で実行する。
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ScriptLibrary {
-    pub statements: Vec<EventStatement>,
-    pub labels: HashMap<String, usize>,
+    /// 全文。実行中のコンテキスト ([`ScriptContext`]) と `Rc` で共有し、追記は
+    /// `Rc::make_mut` (共有中なら複製してから書く) で行う。実行中のコンテキストは
+    /// 起動した時点の内容を見続ける。
+    pub statements: std::rc::Rc<Vec<EventStatement>>,
+    /// ラベル → pc。`statements` と同じく `Rc` で共有する。
+    pub labels: std::rc::Rc<HashMap<String, usize>>,
     /// `labels` の ASCII 小文字化インデックス。SRC のラベルは大小を区別しない
     /// ため大小無視の検索が要るが、`labels` の線形走査で行うとユーザ定義関数の
     /// 判定 (式中の各位置で照会する) が破綻する。O(1) で引けるよう別に持つ。
@@ -138,7 +142,8 @@ impl ScriptLibrary {
     /// `execute` 時に新規 statements を取り込む。後段に追記し、ラベルも統合。
     pub fn append(&mut self, statements: &[EventStatement]) {
         let base = self.statements.len();
-        self.statements.extend_from_slice(statements);
+        std::rc::Rc::make_mut(&mut self.statements).extend_from_slice(statements);
+        let labels = std::rc::Rc::make_mut(&mut self.labels);
         for (i, s) in statements.iter().enumerate() {
             if let EventStatement::Command { name, args, .. } = s {
                 // `*ユニットコマンド` / `*マップコマンド` はシナリオ独自の
@@ -153,7 +158,7 @@ impl ScriptLibrary {
                     self.labels_lower
                         .entry(canon.to_ascii_lowercase())
                         .or_insert(base + i);
-                    self.labels.entry(canon).or_insert(base + i);
+                    labels.entry(canon).or_insert(base + i);
                 }
             }
         }

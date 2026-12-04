@@ -5,7 +5,7 @@ use super::*;
 /// `Menu prompt` 後続行を `End` まで収集して選択肢列を返す。
 /// 空行・コメント行は読み飛ばし。
 pub(super) fn collect_menu_options(
-    app: &App,
+    app: &mut App,
     start: usize,
     stmts: &[EventStatement],
 ) -> (Vec<String>, usize) {
@@ -142,12 +142,8 @@ pub(super) fn skip_to_else_or_endif(
                         args
                     };
                     let cond_len = split_if_cond_body(args).0.len();
-                    let cond_text: String = raw[..cond_len]
-                        .iter()
-                        .map(|a| preprocess_user_functions(app, a))
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                    if condition_with_calls(app, &cond_text) {
+                    let cond_text = raw[..cond_len].join(" ");
+                    if eval::if_condition(app, &cond_text) {
                         return Ok(i + 1);
                     }
                     // ElseIf 偽: 引き続き走査
@@ -200,7 +196,7 @@ pub(super) fn skip_to_endif(
 ///   ライブラリ呼び出し）のため、ここではターミネータとして扱わない。
 /// - EOF       → そのまま終了。
 pub(super) fn collect_until_end(
-    app: &App,
+    app: &mut App,
     start: usize,
     stmts: &[EventStatement],
     block_cmd: &str,
@@ -243,7 +239,7 @@ pub(super) fn collect_until_end(
 
 /// `Talk` 本文 / `Ask` 選択肢の 1 行を組み立てる (原典 `FormatMessage`: 行の原文に
 /// `$(...)` の展開だけを行う。関数呼び出しや配列参照の形をした文字列はそのまま)。
-fn message_line(app: &App, name: &str, args: &[String], raw_args: &[String]) -> String {
+fn message_line(app: &mut App, name: &str, args: &[String], raw_args: &[String]) -> String {
     let raw = if raw_args.len() == args.len() {
         raw_args
     } else {
@@ -394,9 +390,7 @@ pub(super) fn foreach_status_mask(status_args: &[String]) -> (bool, bool) {
 pub(super) fn bind_foreach_unit(app: &mut App, ident: &str) {
     let (uid, pilot) = app
         .database()
-        .unit_instances
-        .iter()
-        .find(|u| matches_unit_handle(u, ident))
+        .unit_by_handle(ident)
         .map(|u| (u.uid.clone(), u.pilot_name.clone()))
         .unwrap_or_default();
     // uid 未採番のユニット (Place 由来) は識別子そのものを ID 扱いする。

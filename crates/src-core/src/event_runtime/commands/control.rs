@@ -2,31 +2,28 @@
 
 use super::*;
 
-pub(super) fn exec(app: &mut App, c: &Cmd) -> Option<Result<usize, ScriptError>> {
-    Some(match c.lname.as_str() {
-        "goto" => exec_goto(app, c),
-        "if" => exec_if(app, c),
-        "elseif" => exec_elseif(app, c),
-        "else" => exec_else(app, c),
-        "endif" => exec_endif(app, c),
-        "end" => exec_end(app, c),
-        "exit" => exec_exit(app, c),
-        "return" => exec_return(app, c),
-        "call" => exec_call(app, c),
-        "switch" => exec_switch(app, c),
-        "case" | "caseelse" => exec_case(app, c),
-        "endsw" => exec_endsw(app, c),
-        "for" => exec_for(app, c),
-        "next" => exec_next(app, c),
-        "foreach" => exec_foreach(app, c),
-        "skip" => exec_skip(app, c),
-        "do" => exec_do(app, c),
-        "loop" => exec_loop(app, c),
-        "break" => exec_break(app, c),
-        "continue" => exec_continue(app, c),
-        "require" => exec_require(app, c),
-        _ => return None,
-    })
+command_table! {
+    "goto" => exec_goto(app, c),
+    "if" => exec_if(app, c),
+    "elseif" => exec_elseif(app, c),
+    "else" => exec_else(app, c),
+    "endif" => exec_endif(app, c),
+    "end" => exec_end(app, c),
+    "exit" => exec_exit(app, c),
+    "return" => exec_return(app, c),
+    "call" => exec_call(app, c),
+    "switch" => exec_switch(app, c),
+    "case" | "caseelse" => exec_case(app, c),
+    "endsw" => exec_endsw(app, c),
+    "for" => exec_for(app, c),
+    "next" => exec_next(app, c),
+    "foreach" => exec_foreach(app, c),
+    "skip" => exec_skip(app, c),
+    "do" => exec_do(app, c),
+    "loop" => exec_loop(app, c),
+    "break" => exec_break(app, c),
+    "continue" => exec_continue(app, c),
+    "require" => exec_require(app, c),
 }
 
 fn exec_goto(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
@@ -54,7 +51,7 @@ fn exec_if(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     // 統一評価器 (`eval::if_condition`) で評価する (原典 `ExecIfCmd`)。
     let (cond, body) = split_if_cond_body(args);
     let body_start = args.len() - body.len();
-    let cond = condition_with_calls(app, &raw_args[..cond.len()].join(" "));
+    let cond = eval::if_condition(app, &raw_args[..cond.len()].join(" "));
     if body.is_empty() {
         if cond {
             Ok(pc + 1)
@@ -128,8 +125,7 @@ fn exec_return(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     // 原典の Return は値を取らない。返り値は本移植の拡張。
     let retval = xargs.first().cloned().unwrap_or_default();
     app.set_last_return_value(retval);
-    if let Some((ret, saved)) = app.pop_call_return() {
-        restore_call_args(app, saved);
+    if let Some(ret) = leave_call(app) {
         return Ok(ret);
     }
     Ok(stmts.len())
@@ -143,8 +139,7 @@ fn exec_call(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     // 戻りアドレスは現命令の次。Args(1).. をシナリオ変数として束縛。
     let target = expect_arg(xargs, 0, line, "Call <label> [args...]")?;
     let new_args: Vec<String> = xargs.iter().skip(1).cloned().collect();
-    let saved = enter_call_args(app, &new_args);
-    app.push_call_return(pc + 1, saved);
+    enter_call(app, &new_args, pc + 1);
     jump_to(app, pc, target, line)
 }
 
@@ -551,10 +546,5 @@ fn exec_require(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
 /// (`(n < 10)`) で書くが、本移植は空白を含む `n < 10` も 1 つの式として受け付ける。
 fn loop_condition(app: &mut App, raw: &[String]) -> bool {
     let text = raw.join(" ");
-    let text = if text.to_ascii_lowercase().contains("call(") {
-        preprocess_call_expressions_in_condition(app, &text)
-    } else {
-        text
-    };
     eval::value_as_long(app, &text) != 0
 }

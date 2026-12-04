@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(super) fn eval(app: &App, c: &FnCall) -> Option<Option<String>> {
+pub(super) fn eval(app: &mut App, c: &FnCall) -> Option<Option<String>> {
     Some(match c.canon.as_str() {
         "Args" => fn_args(app, c),
         "Money" => fn_money(app, c),
@@ -37,7 +37,7 @@ pub(super) fn eval(app: &App, c: &FnCall) -> Option<Option<String>> {
     })
 }
 
-fn fn_args(app: &App, c: &FnCall) -> Option<String> {
+fn fn_args(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // Args(N) — 値は Set 時に Args(N) というキーで script_var に格納済み。
     // N は数値リテラルだけでなく変数でも良い (`Args(配置用乱数)` 等)。引数は評価済み。
@@ -49,17 +49,17 @@ fn fn_args(app: &App, c: &FnCall) -> Option<String> {
     }
 }
 
-fn fn_money(app: &App, c: &FnCall) -> Option<String> {
+fn fn_money(app: &mut App, c: &FnCall) -> Option<String> {
     let _ = c;
     Some(app.money().to_string())
 }
 
-fn fn_turn(app: &App, c: &FnCall) -> Option<String> {
+fn fn_turn(app: &mut App, c: &FnCall) -> Option<String> {
     let _ = c;
     Some(app.turn().number.to_string())
 }
 
-fn fn_phase(app: &App, c: &FnCall) -> Option<String> {
+fn fn_phase(app: &mut App, c: &FnCall) -> Option<String> {
     let _ = c;
     Some(match app.turn().phase {
         crate::Phase::Player => "Player".to_string(),
@@ -69,12 +69,12 @@ fn fn_phase(app: &App, c: &FnCall) -> Option<String> {
     })
 }
 
-fn fn_stage(app: &App, c: &FnCall) -> Option<String> {
+fn fn_stage(app: &mut App, c: &FnCall) -> Option<String> {
     let _ = c;
     Some(app.stage().to_string())
 }
 
-fn fn_now(app: &App, c: &FnCall) -> Option<String> {
+fn fn_now(app: &mut App, c: &FnCall) -> Option<String> {
     let _ = c;
     // SRC `Now` システム変数相当の関数アクセス: `YYYY/MM/DD HH:MM:SS`。
     // src-web が `Date::now()` で `App.wall_clock_ms` を更新する前提。
@@ -82,7 +82,7 @@ fn fn_now(app: &App, c: &FnCall) -> Option<String> {
     Some(crate::time_util::format_now(app.wall_clock_ms()))
 }
 
-fn fn_get_time(app: &App, c: &FnCall) -> Option<String> {
+fn fn_get_time(app: &mut App, c: &FnCall) -> Option<String> {
     let _ = c;
     // SRC `GetTime()` — システム起動からのミリ秒。本実装はサンプル時刻
     // からの差分が分からないため、Unix epoch ミリ秒をそのまま返す。
@@ -91,7 +91,7 @@ fn fn_get_time(app: &App, c: &FnCall) -> Option<String> {
     Some(format_num(app.wall_clock_ms()))
 }
 
-fn fn_year(app: &App, c: &FnCall) -> Option<String> {
+fn fn_year(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { name, args, .. } = *c;
     // `Year([time_str])` 等。引数省略時は `Now()` の値を使う。
     // SRC.NET 仕様: 引数が IsDate で解釈できない場合は 0 を返す。
@@ -121,7 +121,7 @@ fn fn_year(app: &App, c: &FnCall) -> Option<String> {
     })
 }
 
-fn fn_diff_time(app: &App, c: &FnCall) -> Option<String> {
+fn fn_diff_time(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `DiffTime(t1, t2)` — t1 から t2 までの秒数 (t2 - t1)。
     // どちらも `Now` (=リテラル文字列) または datetime 文字列を許可。
@@ -141,7 +141,7 @@ fn fn_diff_time(app: &App, c: &FnCall) -> Option<String> {
     Some(format_num((t2 - t1) / 1000.0))
 }
 
-fn fn_is_var_defined(app: &App, c: &FnCall) -> Option<String> {
+fn fn_is_var_defined(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `IsVarDefined(name)` — 変数 / 配列要素が定義されていれば 1。
     // SRC.Sharp `Expression.IsVariableDefined` 同等: 空文字代入でも
@@ -175,7 +175,7 @@ fn fn_is_var_defined(app: &App, c: &FnCall) -> Option<String> {
     )
 }
 
-fn fn_term(app: &App, c: &FnCall) -> Option<String> {
+fn fn_term(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `Term(用語[, unitId])` — RenameTerm で設定された用語別名を引く。
     // 別名未設定なら用語名そのものを返す (SRC.Sharp 準拠)。
@@ -190,7 +190,7 @@ fn fn_term(app: &App, c: &FnCall) -> Option<String> {
     }
 }
 
-fn fn_text_width(app: &App, c: &FnCall) -> Option<String> {
+fn fn_text_width(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `TextWidth(text)` — 現在のフォントで描いたときの幅 (ピクセル) の見積もり。
     let s = args.first()?.to_string();
@@ -202,14 +202,14 @@ fn fn_text_width(app: &App, c: &FnCall) -> Option<String> {
     )
 }
 
-fn fn_text_height(app: &App, c: &FnCall) -> Option<String> {
+fn fn_text_height(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `TextHeight(text)` — 現在のフォントの 1 行の高さの見積もり。
     let s = args.first().map(ToString::to_string).unwrap_or_default();
     Some(app.script_overlay().text_size(&s).1.to_string())
 }
 
-fn fn_key_state(app: &App, c: &FnCall) -> Option<String> {
+fn fn_key_state(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `KeyState(2)` — 右マウスボタン。SRC `Wait Click` の「右ボタン = キャンセル」
     // を実現するため、直近の Wait Click を右クリックで解除していれば 1 を返す。
@@ -275,19 +275,19 @@ fn fn_font(_app: &App, c: &FnCall) -> Option<String> {
     }
 }
 
-fn fn_point_x(app: &App, c: &FnCall) -> Option<String> {
+fn fn_point_x(app: &mut App, c: &FnCall) -> Option<String> {
     let _ = c;
     // 描画カーソル X 座標 (`Line` / `PSet` / `PaintString` の終端座標)。
     // SRC.NET `Event.BaseX` (`picMain.CurrentX`) 同等。
     Some(format_num(app.script_overlay().cursor_x))
 }
 
-fn fn_point_y(app: &App, c: &FnCall) -> Option<String> {
+fn fn_point_y(app: &mut App, c: &FnCall) -> Option<String> {
     let _ = c;
     Some(format_num(app.script_overlay().cursor_y))
 }
 
-fn fn_dir(app: &App, c: &FnCall) -> Option<String> {
+fn fn_dir(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `Dir(path, kind)` — 仮想ファイルシステムに該当ファイルが
     // あれば basename を返す ("見つかった")。無ければ空文字列。
@@ -299,7 +299,7 @@ fn fn_dir(app: &App, c: &FnCall) -> Option<String> {
     )
 }
 
-fn fn_file_exists(app: &App, c: &FnCall) -> Option<String> {
+fn fn_file_exists(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `FileExists(path)` — VFS に該当ファイルが存在するなら 1、無ければ 0。
     let path = args.first().map(|p| p.to_string()).unwrap_or_default();
@@ -320,7 +320,7 @@ fn fn_folder_exists(_app: &App, c: &FnCall) -> Option<String> {
     Some("0".to_string())
 }
 
-fn fn_file_len(app: &App, c: &FnCall) -> Option<String> {
+fn fn_file_len(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `FileLen(path)` — VFS 上のファイルサイズ (UTF-8 バイト数)。
     // 未登録なら 0。
@@ -328,35 +328,35 @@ fn fn_file_len(app: &App, c: &FnCall) -> Option<String> {
     Some(app.virtual_file_len(&path).to_string())
 }
 
-fn fn_loc(app: &App, c: &FnCall) -> Option<String> {
+fn fn_loc(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `Loc(handle)` — ファイルハンドルの読取カーソル (行番号)。
     let handle = args.first().map(|p| p.to_string()).unwrap_or_default();
     Some(app.vfs_loc(&handle).to_string())
 }
 
-fn fn_eof(app: &App, c: &FnCall) -> Option<String> {
+fn fn_eof(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `EOF(handle)` — 末尾に到達していれば 1、まだ読めるなら 0。
     let handle = args.first().map(|p| p.to_string()).unwrap_or_default();
     Some(if app.vfs_eof(&handle) { "1" } else { "0" }.to_string())
 }
 
-fn fn_lof(app: &App, c: &FnCall) -> Option<String> {
+fn fn_lof(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `LOF(handle)` — 開いているファイルの総行数。
     let handle = args.first().map(|p| p.to_string()).unwrap_or_default();
     Some(app.vfs_lof(&handle).to_string())
 }
 
-fn fn_info(app: &App, c: &FnCall) -> Option<String> {
+fn fn_info(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // 元 SRC の Info(): ユニット / パイロット / アイテム / マップ等の
     // 動的データ照会。`info_query` ヘルパに委譲。
     Some(info_query(app, args))
 }
 
-fn fn_load_file_dialog(app: &App, c: &FnCall) -> Option<String> {
+fn fn_load_file_dialog(app: &mut App, c: &FnCall) -> Option<String> {
     let _ = c;
     // 実機はファイル選択ダイアログを開く。ヘッドレス (WASM/検証) には GUI が無いので、
     // script_var `__verify_loadfile` に設定されたパスを返す。未設定なら "" =「キャンセル

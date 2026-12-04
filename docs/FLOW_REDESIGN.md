@@ -1,7 +1,10 @@
 # ゲーム進行アーキテクチャ再設計案 — 「idle 推定」から「明示的継続」へ
 
 状態: **Phase 1 実装済み / Phase 2 一部実装済み**（§4 参照。2026-06-10）。
-Phase 2 残り（idle 述語 shim の削除＝実機検証後）と Phase 3 は未着手。
+2026-12: idle 述語 shim（`auto_progress_stage_state_if_idle` /
+`return_from_intermission_subcommand_if_idle`）を削除し、進行は継続のみで駆動する。
+Phase 3 は `WaitKind` / `ModalGate::Engine` まで実装。Phase 2 の残り（勝敗遷移の
+継続化・`StageState` の表示専用化）と Phase 3 の `ai_runner` 継続化は未着手。
 対象: `crates/src-core` の大域進行制御（シーン/ステージ/イベント再開/インターミッション/AI）。
 
 ---
@@ -245,9 +248,12 @@ pub enum WaitKind {
 
 残り:
 
-- 実機（スパロボ戦記 84MB / musou202 / 温泉旅館）のブラウザ通し検証後、
-  `auto_progress_stage_state_if_idle` / `return_from_intermission_subcommand_if_idle`
-  shim を削除（archive ロード末尾のブートストラップ継続 push が前提）。
+- ~~idle 述語 shim の削除~~ **済（2026-12）**。`resume_after_modal` は resume と
+  継続の消化だけを行う。shim 無しで落ちたのは shim を直接呼ぶ単体テストと、
+  `Stage` コマンドだけの合成フィクスチャ (`09_save_load_roundtrip`、継続を積む
+  起動経路を通らない) の 2 件で、サンプルシナリオの通しテスト
+  (`sample_scenario_smoke.rs`) は無変更で通った。スパロボ戦記 / musou202 /
+  温泉旅館のブラウザ通し確認は未実施（手元にアーカイブが無い）。
 - 勝敗 → インターミッション/次ステージ遷移の継続化、`StageState` の表示専用化。
 
 1. `start_scenario` → `AfterPrologue` → `AfterStartEvent` → `AfterTurnEvent` の
@@ -259,9 +265,21 @@ pub enum WaitKind {
 
 **完了条件**: §1.3 の表のハックが全て削除されている。idle 述語が repo から消える。
 
-### Phase 3 — 待ちの統一
+### Phase 3 — 待ちの統一 🔶 一部実装済み（2026-12）
 
-1. `WaitKind` に dialog/timer/anim/reaction を統合、`tick` を「Wait 解除 → 継続」へ縮小。
+実装済み:
+
+- エンジン自身のサブメニュー (精神・変形・アビリティ・発進・マップ兵器・反撃手段・
+  武器選択) は窓を `engine_menu` に持ち、スクリプトの `pending_dialog` を流用しない。
+  `ModalGate::Engine(EngineModalKind)` として見える。どちらもセーブしないので、
+  ロード後に窓だけが残ってスクリプトの経路へ落ちることはなくなった。
+- `modal::WaitKind { None, Modal(ModalGate), MoveAnim, BattleAnim }` と
+  `App::wait_kind()`。AI ランナーはこれ 1 つで待つかどうかを決める。
+- `tick` は表示の補間・`Wait` タイマ・演出・AI ランナーの 4 段に分けた。
+
+残り:
+
+1. `tick` を「Wait 解除 → 継続」へ縮小（タイマ満了の再開を継続として表す）。
 2. `ai_runner` を `ResumeAiPhase` 継続 + Animation Wait で再表現
    （`animate_ai=false` は「Wait を即時解決する」モードとして同期テスト互換を維持）。
 

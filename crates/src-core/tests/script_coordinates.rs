@@ -2,16 +2,13 @@
 //! 内部の盤面は 0 始まりなので、スクリプト境界で ±1 されることを確かめる。
 //! (`MapSize` / `SetTile` / `Place` は本移植独自のデータ定義で内部座標のまま。)
 
+mod common;
+
 use src_core::data::event;
 use src_core::event_runtime;
 use src_core::App;
 
-fn run(src: &str) -> App {
-    let mut app = App::new();
-    let stmts = event::parse(src).expect("parse");
-    event_runtime::execute(&mut app, &stmts).expect("execute");
-    app
-}
+use common::run;
 
 fn pos_of(app: &App, pilot: &str) -> (u32, u32) {
     app.database()

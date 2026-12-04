@@ -21,8 +21,9 @@
 //! C# 移植 (SRC.Sharp) とは `\` / `Mod` の非整数オペランドの扱いが異なる
 //! (VB6 は整数へ丸めてから演算する。本実装は VB6 準拠)。
 //!
-//! ユーザ定義関数は `&mut App` を要するため、呼び出し側が事前に
-//! `preprocess_user_functions` で値へ畳み込んでおく。
+//! ユーザ定義関数 (同名のラベル) と関数 `Call(ラベル, …)` は、評価の途中でサブルーチンを
+//! 実行して `Return` の値を項の値にする (原典 `CallFunction`)。戻り値は値として扱い、
+//! 式として読み直さない。
 
 use super::*;
 use crate::util::number::round_half_to_even;
@@ -76,23 +77,23 @@ impl Val {
 }
 
 /// 式を文字列として評価する (原典 `GetValueAsString`)。
-pub(super) fn value_as_string(app: &App, expr: &str) -> String {
+pub(super) fn value_as_string(app: &mut App, expr: &str) -> String {
     eval_expr(app, expr, Ty::Str).s
 }
 
 /// 式を浮動小数点数として評価する (原典 `GetValueAsDouble`)。
-pub(super) fn value_as_double(app: &App, expr: &str) -> f64 {
+pub(super) fn value_as_double(app: &mut App, expr: &str) -> f64 {
     eval_expr(app, expr, Ty::Num).n
 }
 
 /// 式を整数として評価する (原典 `GetValueAsLong`)。原典は Double を Long へ代入するので
 /// VB の型変換どおり偶数丸めになる (`3.5` → 4、`2.5` → 2)。C# 移植は切り捨てで、原典と異なる。
-pub(super) fn value_as_long(app: &App, expr: &str) -> i64 {
+pub(super) fn value_as_long(app: &mut App, expr: &str) -> i64 {
     vb_clng(value_as_double(app, expr))
 }
 
 /// 1 項を整数として評価する (原典 `GetValueAsLong(expr, is_term: true)`)。
-pub(super) fn term_as_long(app: &App, term: &str) -> i64 {
+pub(super) fn term_as_long(app: &mut App, term: &str) -> i64 {
     vb_clng(eval_term(app, term, Ty::Num).n)
 }
 
@@ -101,7 +102,7 @@ pub(super) fn term_as_long(app: &App, term: &str) -> i64 {
 ///
 /// 本移植の拡張: 演算子を含まない複数項 (`Set 名前 山田 太郎` / `Set who Args(1) Args(2)`) は
 /// 各項の値を空白で連結する。原典では `Set` の引数過多エラーになる書き方。
-pub(super) fn assignment_value(app: &App, terms: &[String]) -> String {
+pub(super) fn assignment_value(app: &mut App, terms: &[String]) -> String {
     let v = match terms {
         [] => return String::new(),
         [t] => eval_term(app, t, Ty::Undefined),
@@ -162,7 +163,7 @@ fn arg_kind(raw: &str) -> ArgKind {
 }
 
 /// コマンド引数 (原文トークン) の文字列値 (原典 `CmdData.GetArgAsString`)。
-pub(super) fn arg_as_string(app: &App, raw: &str) -> String {
+pub(super) fn arg_as_string(app: &mut App, raw: &str) -> String {
     match arg_kind(raw) {
         ArgKind::Literal(s) => s,
         ArgKind::Number(n) => format_num(n),
@@ -178,7 +179,7 @@ pub(super) fn is_term_arg(raw: &str) -> bool {
 /// `Case` の値 1 つ (原典 `ExecSwitchCmd`)。構文解析で型の決まった引数 (文字列リテラル・
 /// 数値リテラル) は評価せず原文 (`GetArg`) を使うため、`Case 05` は `"05"` としか一致しない。
 /// それ以外は `GetArgAsString` で項として評価する。
-pub(super) fn case_value(app: &App, raw: &str) -> String {
+pub(super) fn case_value(app: &mut App, raw: &str) -> String {
     match arg_kind(raw) {
         ArgKind::Literal(s) => s,
         ArgKind::Number(_) => raw.to_string(),
@@ -187,7 +188,7 @@ pub(super) fn case_value(app: &App, raw: &str) -> String {
 }
 
 /// コマンド引数 (原文トークン) の整数値 (原典 `CmdData.GetArgAsLong`)。文字列リテラルは 0。
-pub(super) fn arg_as_long(app: &App, raw: &str) -> i64 {
+pub(super) fn arg_as_long(app: &mut App, raw: &str) -> i64 {
     match arg_kind(raw) {
         ArgKind::Literal(_) => 0,
         ArgKind::Number(n) => vb_clng(n),
@@ -196,7 +197,7 @@ pub(super) fn arg_as_long(app: &App, raw: &str) -> i64 {
 }
 
 /// コマンド引数 (原文トークン) の実数値 (原典 `CmdData.GetArgAsDouble`)。文字列リテラルは 0。
-pub(super) fn arg_as_double(app: &App, raw: &str) -> f64 {
+pub(super) fn arg_as_double(app: &mut App, raw: &str) -> f64 {
     match arg_kind(raw) {
         ArgKind::Literal(_) => 0.0,
         ArgKind::Number(n) => n,
@@ -234,7 +235,7 @@ pub(super) fn str_to_lng(s: &str) -> i64 {
 /// `Print #f, msg` の書き込み文字列 (原典 `ExecPrintCmd`)。`msg` はハンドルより後ろの原文
 /// (末尾の `;` は除去済み)。バッククォートで囲まれていればそのまま (`$(...)` も展開しない)。
 /// それ以外は、全体が `$(式)` ならその値、1 項ならその値を取り、最後に `$(...)` を展開する。
-pub(super) fn print_text(app: &App, msg: &str) -> String {
+pub(super) fn print_text(app: &mut App, msg: &str) -> String {
     if msg.len() >= 2 && msg.starts_with('`') && msg.ends_with('`') {
         return msg[1..msg.len() - 1].to_string();
     }
@@ -254,7 +255,7 @@ pub(super) fn print_text(app: &App, msg: &str) -> String {
 
 /// 関数の引数 1 つの値 (原典 `CallFunction` の `GetValueAsString(params(i), is_term(i))`)。
 /// 空白を含まない引数は項として、含む引数は式として評価する。
-pub(super) fn param_value(app: &App, param: &str) -> String {
+pub(super) fn param_value(app: &mut App, param: &str) -> String {
     match list_split(param) {
         Some(terms) if terms.len() == 1 => eval_term(app, param, Ty::Str).s,
         _ => value_as_string(app, param),
@@ -315,7 +316,7 @@ fn operator_of(t: &str) -> Option<(Op, u8, bool)> {
 }
 
 /// 式を評価する (原典 `EvalExpr`)。
-pub(super) fn eval_expr(app: &App, expr: &str, ety: Ty) -> Val {
+pub(super) fn eval_expr(app: &mut App, expr: &str, ety: Ty) -> Val {
     let Some(terms) = list_split(expr) else {
         // 括弧の対応が取れていない文字列
         return if ety == Ty::Num {
@@ -371,40 +372,58 @@ pub(super) fn eval_expr(app: &App, expr: &str, ety: Ty) -> Val {
     } else {
         (terms[op_idx + 1..].join(" "), false)
     };
-    let side = |s: &str, is_term: bool, t: Ty| {
+    // 左右の辺は必要になった時点で、左 → 右の順に評価する (`And` / `Or` の短絡を含む。
+    // 評価には副作用 (乱数・ユーザ定義関数) があるので順序を保つ)。
+    let side = |app: &mut App, s: &str, is_term: bool, t: Ty| {
         if is_term {
             eval_term(app, s, t)
         } else {
             eval_expr(app, s, t)
         }
     };
-    let lnum = || side(&lop, is_lop_term, Ty::Num).n;
-    let rnum = || side(&rop, is_rop_term, Ty::Num).n;
-    let lstr = || side(&lop, is_lop_term, Ty::Str).s;
-    let rstr = || side(&rop, is_rop_term, Ty::Str).s;
+    macro_rules! lnum {
+        () => {
+            side(app, &lop, is_lop_term, Ty::Num).n
+        };
+    }
+    macro_rules! rnum {
+        () => {
+            side(app, &rop, is_rop_term, Ty::Num).n
+        };
+    }
+    macro_rules! lstr {
+        () => {
+            side(app, &lop, is_lop_term, Ty::Str).s
+        };
+    }
+    macro_rules! rstr {
+        () => {
+            side(app, &rop, is_rop_term, Ty::Str).s
+        };
+    }
 
     match op_type {
-        Op::Plus => Val::num_as(lnum() + rnum(), ety),
-        Op::Minus => Val::num_as(lnum() - rnum(), ety),
-        Op::Mult => Val::num_as(lnum() * rnum(), ety),
+        Op::Plus => Val::num_as(lnum!() + rnum!(), ety),
+        Op::Minus => Val::num_as(lnum!() - rnum!(), ety),
+        Op::Mult => Val::num_as(lnum!() * rnum!(), ety),
         Op::Div => {
-            let (l, r) = (lnum(), rnum());
+            let (l, r) = (lnum!(), rnum!());
             Val::num_as(if r != 0.0 { l / r } else { 0.0 }, ety)
         }
         Op::IntDiv => {
             // VB6 `\`: 両辺を整数へ丸めて (偶数丸め) から整数除算する。
-            let (l, r) = (lnum(), rnum());
+            let (l, r) = (lnum!(), rnum!());
             let (l, r) = (vb_clng(l), vb_clng(r));
             Val::num_as(if r != 0 { (l / r) as f64 } else { 0.0 }, ety)
         }
         Op::Mod => {
             // VB6 `Mod`: 両辺を整数へ丸めて (偶数丸め) から剰余を取る (符号は左辺)。
-            let (l, r) = (vb_clng(lnum()), vb_clng(rnum()));
+            let (l, r) = (vb_clng(lnum!()), vb_clng(rnum!()));
             Val::num_as(if r != 0 { (l % r) as f64 } else { 0.0 }, ety)
         }
-        Op::Expo => Val::num_as(lnum().powf(rnum()), ety),
+        Op::Expo => Val::num_as(lnum!().powf(rnum!()), ety),
         Op::Cat => {
-            let s = lstr() + &rstr();
+            let s = lstr!() + &rstr!();
             if ety == Ty::Num {
                 Val::num(str_to_dbl(&s))
             } else {
@@ -413,35 +432,35 @@ pub(super) fn eval_expr(app: &App, expr: &str, ety: Ty) -> Val {
         }
         Op::Eq | Op::NotEq => {
             let equal = if is_number(&lop) || is_number(&rop) {
-                lnum() == rnum()
+                lnum!() == rnum!()
             } else {
-                lstr() == rstr()
+                lstr!() == rstr!()
             };
             Val::bool_as(equal == (op_type == Op::Eq), ety)
         }
-        Op::Lt => Val::bool_as(lnum() < rnum(), ety),
-        Op::LtEq => Val::bool_as(lnum() <= rnum(), ety),
-        Op::Gt => Val::bool_as(lnum() > rnum(), ety),
-        Op::GtEq => Val::bool_as(lnum() >= rnum(), ety),
-        Op::Like => Val::bool_as(like_match(&lstr(), &rstr()), ety),
-        Op::Not => Val::bool_as(rnum() == 0.0, ety),
+        Op::Lt => Val::bool_as(lnum!() < rnum!(), ety),
+        Op::LtEq => Val::bool_as(lnum!() <= rnum!(), ety),
+        Op::Gt => Val::bool_as(lnum!() > rnum!(), ety),
+        Op::GtEq => Val::bool_as(lnum!() >= rnum!(), ety),
+        Op::Like => Val::bool_as(like_match(&lstr!(), &rstr!()), ety),
+        Op::Not => Val::bool_as(rnum!() == 0.0, ety),
         Op::And => {
-            if lnum() == 0.0 {
+            if lnum!() == 0.0 {
                 return Val::bool_as(false, ety);
             }
-            Val::bool_as(rnum() != 0.0, ety)
+            Val::bool_as(rnum!() != 0.0, ety)
         }
         Op::Or => {
-            if lnum() != 0.0 {
+            if lnum!() != 0.0 {
                 return Val::bool_as(true, ety);
             }
-            Val::bool_as(rnum() != 0.0, ety)
+            Val::bool_as(rnum!() != 0.0, ety)
         }
     }
 }
 
 /// 1 項を評価する (原典 `EvalTerm`)。
-pub(super) fn eval_term(app: &App, expr: &str, ety: Ty) -> Val {
+pub(super) fn eval_term(app: &mut App, expr: &str, ety: Ty) -> Val {
     let Some(first) = expr.chars().next() else {
         return Val::default();
     };
@@ -511,7 +530,7 @@ pub(super) fn eval_term(app: &App, expr: &str, ety: Ty) -> Val {
 }
 
 /// `$(...)` を展開した文字列の項 (クォート文字列と同じ扱い)。
-fn sub_expr_term(app: &App, expr: &str, ety: Ty) -> Val {
+fn sub_expr_term(app: &mut App, expr: &str, ety: Ty) -> Val {
     let mut v = Val::str(replace_sub_expression(app, expr));
     if ety != Ty::Str {
         v.n = str_to_dbl(&v.s);
@@ -521,12 +540,29 @@ fn sub_expr_term(app: &App, expr: &str, ety: Ty) -> Val {
 
 /// 項 `expr` 全体が組み込み関数呼び出しなら評価する (原典 `CallFunction`)。
 /// 関数でなければ `None`。引数の評価は `eval_script_function` が行う。
-fn call_function(app: &App, expr: &str, ety: Ty) -> Option<Val> {
-    let (name, args, total) = take_function_call(expr, 0)?;
-    if total != expr.len() {
-        return None;
-    }
-    let s = eval_script_function(app, name, args)?;
+fn call_function(app: &mut App, expr: &str, ety: Ty) -> Option<Val> {
+    let (name, args) = split_call_term(expr)?;
+    // 先頭の文字で関数の種類を決める (原典 `CallFunction`)。英字ならシステム関数を
+    // 先に探し、無ければユーザ定義関数。`_` 始まりは必ずユーザ定義関数。それ以外は
+    // 括弧を含むユニット名等でなければユーザ定義関数。
+    let s = match name.chars().next()? {
+        c if c.is_ascii_alphabetic() => {
+            if name.eq_ignore_ascii_case("call") {
+                call_builtin(app, args)
+            } else if let Some(v) = eval_script_function(app, name, args) {
+                v
+            } else {
+                call_user_function(app, name, args)?
+            }
+        }
+        '_' => call_user_function(app, name, args)?,
+        _ => {
+            if is_defined_data_name(app, expr) {
+                return None;
+            }
+            call_user_function(app, name, args)?
+        }
+    };
     let mut v = Val::str(s);
     if ety != Ty::Str {
         v.n = str_to_dbl(&v.s);
@@ -534,9 +570,52 @@ fn call_function(app: &App, expr: &str, ety: Ty) -> Option<Val> {
     Some(v)
 }
 
+/// 項 `expr` が関数呼び出しの形 (`名前(引数)` が項全体で、`(` より前に空白が無い)
+/// なら (名前, 引数の原文) を返す。
+fn split_call_term(expr: &str) -> Option<(&str, &str)> {
+    if !expr.ends_with(')') {
+        return None;
+    }
+    let open = expr.find('(')?;
+    if open == 0 || expr[..open].contains([' ', '\t']) {
+        return None;
+    }
+    let close = find_matching_paren(expr, open)?;
+    (close == expr.len() - 1).then(|| (&expr[..open], &expr[open + 1..close]))
+}
+
+/// 関数 `Call(ラベル, 引数...)` (原典 `CallFunction` の `Case "call"`): サブルーチンを
+/// 呼んでその返り値を返す。ラベルはまず原文のまま、見つからなければ評価した値で探す。
+fn call_builtin(app: &mut App, args: &str) -> String {
+    let params = split_function_args(args);
+    let Some((first, rest)) = params.split_first() else {
+        return String::new();
+    };
+    let first = first.trim();
+    let label = if app.script_library().label_pc(first).is_some() {
+        first.to_string()
+    } else {
+        param_value(app, first)
+    };
+    let values: Vec<String> = rest.iter().map(|a| param_value(app, a.trim())).collect();
+    call_label_sync(app, &label, &values).unwrap_or_default()
+}
+
+/// ユーザ定義関数 (同名のラベル) を呼び、`Return` の値を返す。引数は呼ぶ前にすべて
+/// 評価する (原典: 「スタックに積みながら計算すると、引数での関数呼び出しで不正になる」)。
+/// ラベルが無ければ `None` (関数呼び出しではなかった)。
+fn call_user_function(app: &mut App, name: &str, args: &str) -> Option<String> {
+    app.script_library().label_pc(name)?;
+    let values: Vec<String> = split_function_args(args)
+        .iter()
+        .map(|a| param_value(app, a.trim()))
+        .collect();
+    call_label_sync(app, name, &values)
+}
+
 /// 変数を評価する (原典 `GetVariable`)。システム変数 → 配列要素 → スクリプト変数。
 /// 未定義なら文字列値は変数名そのもの (未定義の配列要素は空)・数値は 0。
-fn get_variable(app: &App, name: &str, ety: Ty) -> Val {
+fn get_variable(app: &mut App, name: &str, ety: Ty) -> Val {
     let with_num = |s: String| {
         let mut v = Val::str(s);
         if ety != Ty::Str {
@@ -568,7 +647,7 @@ fn get_variable(app: &App, name: &str, ety: Ty) -> Val {
 }
 
 /// 文字列中の `$(式)` を式の値で置き換える (原典 `ReplaceSubExpression`)。
-pub(super) fn replace_sub_expression(app: &App, s: &str) -> String {
+pub(super) fn replace_sub_expression(app: &mut App, s: &str) -> String {
     let mut out = s.to_string();
     let mut search_from = 0;
     while let Some(rel) = out[search_from..].find("$(") {
@@ -688,7 +767,7 @@ fn vb_clng(x: f64) -> i64 {
 /// - それ以外は式を整数として評価し、0 以外を真とする。
 ///
 /// 注: C# 移植 (SRC.Sharp) は項数を記録し忘れており、常に式として評価する。
-pub(super) fn if_condition(app: &App, expr: &str) -> bool {
+pub(super) fn if_condition(app: &mut App, expr: &str) -> bool {
     let terms = list_split(expr).unwrap_or_default();
     let is_expr_head = |t: &str| t.starts_with('$') || t.starts_with('(');
     match terms.as_slice() {
@@ -723,7 +802,7 @@ fn is_unit_predicate(t: &str) -> bool {
 
 /// `name` がパイロット名なら、そのパイロットのユニットが盤上にいるかを返す。
 /// パイロット名でなければ `None`。
-fn pilot_on_board(app: &App, name: &str) -> Option<bool> {
+fn pilot_on_board(app: &mut App, name: &str) -> Option<bool> {
     let db = app.database();
     let defined = db
         .pilot_instances
@@ -734,15 +813,4 @@ fn pilot_on_board(app: &App, name: &str) -> Option<bool> {
         return None;
     }
     Some(db.unit_instances.iter().any(|u| u.pilot_name == name))
-}
-
-/// `If` / `ElseIf` の条件を評価する。`Call(<label>)` があれば先にサブルーチンを実行して
-/// 返り値へ置き換える (`&mut App` が要るため評価器の外で行う)。
-pub(super) fn condition_with_calls(app: &mut App, text: &str) -> bool {
-    if text.to_ascii_lowercase().contains("call(") {
-        let processed = preprocess_call_expressions_in_condition(app, text);
-        if_condition(app, &processed)
-    } else {
-        if_condition(app, text)
-    }
 }

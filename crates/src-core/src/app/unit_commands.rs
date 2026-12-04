@@ -66,7 +66,7 @@ impl App {
         kind: crate::command_menu::SupportKind,
     ) {
         use crate::command_menu::ActionMode;
-        self.pending_dialog = None;
+        self.engine_menu = None;
         self.command_menu = None;
         self.action_mode = ActionMode::SupportTarget {
             caster: caster.to_string(),
@@ -178,11 +178,11 @@ impl App {
             return;
         }
         // 複数形態はサブメニューで選択させる。
-        self.pending_transform = Some(PendingTransform {
+        self.engine_modal = Some(EngineModal::Transform(PendingTransform {
             uid: uid.to_string(),
             forms: forms.clone(),
-        });
-        self.set_pending_dialog(crate::dialog::PendingDialog::Menu {
+        }));
+        self.set_engine_menu(crate::dialog::PendingDialog::Menu {
             prompt: format!("{nick} 変形先を選択"),
             options: forms,
             var_name: String::new(),
@@ -225,10 +225,10 @@ impl App {
     }
 
     pub(super) fn resolve_transform(&mut self, choice: u32) -> bool {
-        let Some(pt) = self.pending_transform.take() else {
+        let Some(pt) = take_engine_modal!(self, Transform) else {
             return false;
         };
-        self.pending_dialog = None;
+        self.engine_menu = None;
         let idx = choice as usize;
         if idx == 0 || idx > pt.forms.len() {
             self.reopen_unit_menu_for(&pt.uid);
@@ -403,11 +403,11 @@ impl App {
             options.push(format!("{}{name}", if usable { "" } else { "×" }));
             entries.push((idx, usable));
         }
-        self.pending_ability = Some(PendingAbility {
+        self.engine_modal = Some(EngineModal::Ability(PendingAbility {
             uid: uid.to_string(),
             entries,
-        });
-        self.set_pending_dialog(crate::dialog::PendingDialog::Menu {
+        }));
+        self.set_engine_menu(crate::dialog::PendingDialog::Menu {
             prompt: format!("{nick} アビリティ"),
             options,
             var_name: String::new(),
@@ -419,10 +419,10 @@ impl App {
 
     /// アビリティ一覧サブメニューの選択を解決する。`choice` は 1-based。
     pub(super) fn resolve_ability(&mut self, choice: u32) -> bool {
-        let Some(pa) = self.pending_ability.take() else {
+        let Some(pa) = take_engine_modal!(self, Ability) else {
             return false;
         };
-        self.pending_dialog = None;
+        self.engine_menu = None;
         let i = choice as usize;
         if i == 0 || i > pa.entries.len() {
             self.reopen_unit_menu_for(&pa.uid);
@@ -460,7 +460,7 @@ impl App {
     /// 射程≥1 アビリティの対象選択モードを開始する。
     pub(super) fn begin_ability_target(&mut self, caster: &str, ability_idx: usize) {
         use crate::command_menu::ActionMode;
-        self.pending_dialog = None;
+        self.engine_menu = None;
         self.command_menu = None;
         self.action_mode = ActionMode::AbilityTarget {
             caster: caster.to_string(),
@@ -903,11 +903,11 @@ impl App {
                     .unwrap_or_else(|| uid.clone())
             })
             .collect();
-        self.pending_launch = Some(PendingLaunch {
+        self.engine_modal = Some(EngineModal::Launch(PendingLaunch {
             carrier: carrier_uid.to_string(),
             stored,
-        });
-        self.set_pending_dialog(crate::dialog::PendingDialog::Menu {
+        }));
+        self.set_engine_menu(crate::dialog::PendingDialog::Menu {
             prompt: "発進させるユニットを選択".to_string(),
             options,
             var_name: String::new(),
@@ -919,10 +919,10 @@ impl App {
 
     /// 発進サブメニューの選択を解決する。`choice` は 1-based。発進は行動を消費しない。
     pub(super) fn resolve_launch(&mut self, choice: u32) -> bool {
-        let Some(pl) = self.pending_launch.take() else {
+        let Some(pl) = take_engine_modal!(self, Launch) else {
             return false;
         };
-        self.pending_dialog = None;
+        self.engine_menu = None;
         let i = choice as usize;
         if i == 0 || i > pl.stored.len() {
             self.reopen_unit_menu_for(&pl.carrier);
@@ -1027,11 +1027,15 @@ impl App {
     /// ユニットの移動範囲内 (Dijkstra) かつ空き (他ユニット不在) のマス。`source` が母艦で
     /// 占有されていても起点としては有効 (そこから移動して空きマスへ着地する)。
     pub(super) fn landing_candidates(&self, uid: &str, source: (u32, u32)) -> Vec<(u32, u32)> {
-        self.database
+        let mut tiles: Vec<(u32, u32)> = self
+            .database
             .unit_move_range_from(uid, source)
             .into_keys()
             .filter(|&(x, y)| self.database.uid_at(x, y).is_none())
-            .collect()
+            .collect();
+        // HashMap の走査順に依らない並び (セーブ内容も実行ごとに同じになる)。
+        tiles.sort_unstable();
+        tiles
     }
 
     /// 分離の構成ユニット `uid` を `(tx, ty)` へ盤上配置する (off_map 解除 + 状態リセット)。
@@ -1046,13 +1050,35 @@ impl App {
     }
 
     /// 分離の構成ユニット列 `units` を `source` (host 位置) 起点で順次着地選択させる。
-    /// 最初に着地候補のあるユニットで `LandingSelect` へ移行し残りを `landing_queue` へ積む。
-    /// 候補の無いユニットは隣接自動配置でスキップ。全機 auto-place / 候補皆無なら `false`
-    /// (対話に入らない＝呼出側が従来どおりメニュー再表示する)。
-    pub(super) fn begin_landing_queue(&mut self, units: Vec<String>, source: (u32, u32)) -> bool {
-        self.landing_source = Some(source);
-        let mut remaining: std::collections::VecDeque<String> = units.into();
-        while let Some(uid) = remaining.pop_front() {
+    /// 着地候補のあるユニットで `LandingSelect` へ移行する。候補の無いユニットは隣接自動
+    /// 配置でスキップ。全機 auto-place / 候補皆無なら `false` (対話に入らない＝呼出側が
+    /// 従来どおりメニュー再表示する)。
+    pub(super) fn begin_landing_queue(
+        &mut self,
+        units: Vec<String>,
+        source: (u32, u32),
+        host: &str,
+    ) -> bool {
+        self.separation = Some(SeparationLanding {
+            source,
+            pending: units.into(),
+            host: host.to_string(),
+        });
+        if self.next_landing() {
+            true
+        } else {
+            self.separation = None;
+            false
+        }
+    }
+
+    /// 次に着地点を選ばせるユニットへ進む。選ばせるユニットがあれば `LandingSelect` に
+    /// して `true`。候補の無いユニットは隣接自動配置で飛ばす。
+    fn next_landing(&mut self) -> bool {
+        let Some(source) = self.separation.as_ref().map(|s| s.source) else {
+            return false;
+        };
+        while let Some(uid) = self.separation.as_mut().and_then(|s| s.pending.pop_front()) {
             let candidates = self.landing_candidates(&uid, source);
             if candidates.is_empty() {
                 if let Some((tx, ty)) = self.find_empty_adjacent_tile(source) {
@@ -1060,7 +1086,6 @@ impl App {
                 }
                 continue;
             }
-            self.landing_queue = remaining.into_iter().collect();
             self.action_mode = crate::command_menu::ActionMode::LandingSelect {
                 uid,
                 candidates,
@@ -1068,40 +1093,38 @@ impl App {
             };
             return true;
         }
-        self.landing_source = None;
         false
     }
 
-    /// 分離キューの次のユニットへ進む。候補があれば `LandingSelect`、無ければ隣接自動で
-    /// スキップ。キューが尽きたら `finish_landing_queue` で Browse へ戻し host メニューを再表示。
+    /// 分離キューの次のユニットへ進む。尽きたら `finish_landing_queue` で Browse へ戻し
+    /// host メニューを再表示。
     pub(super) fn advance_landing_queue(&mut self) {
-        let source = self.landing_source.unwrap_or((0, 0));
-        while !self.landing_queue.is_empty() {
-            let uid = self.landing_queue.remove(0);
-            let candidates = self.landing_candidates(&uid, source);
-            if candidates.is_empty() {
-                if let Some((tx, ty)) = self.find_empty_adjacent_tile(source) {
-                    self.place_separated_unit_at(&uid, tx, ty);
-                }
-                continue;
-            }
-            self.action_mode = crate::command_menu::ActionMode::LandingSelect {
-                uid,
-                candidates,
-                carrier: None,
-            };
-            return;
+        if !self.next_landing() {
+            self.finish_landing_queue();
         }
-        self.finish_landing_queue();
     }
 
     /// 分離キュー完了: Browse へ戻し、host のユニットメニューを再表示する。
     pub(super) fn finish_landing_queue(&mut self) {
         self.action_mode = crate::command_menu::ActionMode::Browse;
-        self.landing_source = None;
-        if let Some(host) = self.landing_menu_uid.take() {
-            self.reopen_unit_menu_for(&host);
+        if let Some(sep) = self.separation.take() {
+            self.reopen_unit_menu_for(&sep.host);
         }
+    }
+
+    /// 着地点選択の取りやめ (分離): 分離自体は成立済なので、選択中の `uid` と残り全機を
+    /// 隣接自動配置で確定する。
+    pub(super) fn cancel_separation_landing(&mut self, uid: &str) {
+        if let Some(sep) = self.separation.as_mut() {
+            let source = sep.source;
+            let remaining = std::mem::take(&mut sep.pending);
+            for u in std::iter::once(uid.to_string()).chain(remaining) {
+                if let Some((tx, ty)) = self.find_empty_adjacent_tile(source) {
+                    self.place_separated_unit_at(&u, tx, ty);
+                }
+            }
+        }
+        self.finish_landing_queue();
     }
 
     /// `pos` の 8 近傍からユニットの居ない盤内マスを 1 つ返す。発進の着地点用。
@@ -1322,12 +1345,10 @@ impl App {
         // 候補があればキュー化し、完了後に host メニューを再表示。候補が無い (狭所/map 無し)
         // ときは begin_landing_queue 内で隣接自動配置し false を返すので従来どおりメニュー再表示。
         if let Some(hpos) = self.database.unit_by_uid(host_uid).map(|u| (u.x, u.y)) {
-            self.landing_menu_uid = Some(host_uid.to_string());
-            if self.begin_landing_queue(staged, hpos) {
+            if self.begin_landing_queue(staged, hpos, host_uid) {
                 return; // 対話配置中 (完了で finish_landing_queue がメニュー再表示)。
             }
         }
-        self.landing_menu_uid = None;
         // 分離は行動を消費しないのでメニューを再表示。
         self.reopen_unit_menu_for(host_uid);
     }

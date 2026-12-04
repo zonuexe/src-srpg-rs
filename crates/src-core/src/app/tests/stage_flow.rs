@@ -320,7 +320,7 @@ fn start_scenario_resets_state_and_enters_mapview() {
     assert_eq!(app.scene(), Scene::MapView);
     // 原典 SRC: Prologue → Start → Battle が自動進行する。
     // `Prologue` ラベルが script_library に未登録 (App::new() のまま) なので、
-    // start_scenario 後に auto_progress_stage_state_if_idle が走り Battle へ。
+    // start_scenario が積んだ AfterStageFileRun 継続が Battle へ進める。
     assert_eq!(app.stage_state(), crate::stage::StageState::Battle);
     assert_eq!(app.stage(), "テストステージ");
     assert_eq!(app.turn().number, 1);
@@ -1146,4 +1146,173 @@ fn counterattack_kill_fires_destruction_event() {
         "1",
         "反撃での撃破で 破壊 イベントが発火していない"
     );
+}
+
+/// 回帰: 戦闘開始時のスナップショットが前のスナップショットを入れ子で
+/// 抱えず、戦闘開始を繰り返してもセーブが肥大しない。
+#[test]
+fn restart_snapshot_does_not_nest_previous_snapshot() {
+    let mut app = App::new();
+    let mut sizes = Vec::new();
+    for _ in 0..6 {
+        app.set_stage_state(crate::stage::StageState::Sortie);
+        app.begin_battle();
+        sizes.push(app.to_save_json().unwrap().len());
+    }
+    let snap = app.script_var("__restart_save");
+    assert!(
+        !snap.contains("__restart_save"),
+        "スナップショットに前のスナップショットが入っている"
+    );
+    assert!(
+        sizes[5] < sizes[1] * 2,
+        "戦闘開始を繰り返してセーブが肥大した: {sizes:?}"
+    );
+}
+
+/// 回帰: ロードしても実行時設定 (演出・武器選択窓・自動反撃) が引き継がれる。
+#[test]
+fn load_save_keeps_runtime_prefs() {
+    let mut app = App::new();
+    app.set_animate_ai(true);
+    app.set_animate_battle(true);
+    app.toggle_auto_counter();
+    let before = app.runtime_prefs();
+    let json = app.to_save_json().unwrap();
+    app.load_save(&json, crate::LoadSource::SaveData).unwrap();
+    assert_eq!(app.runtime_prefs(), before);
+    assert!(app.weapon_window(), "武器選択窓が無効に戻った");
+}
+
+/// スナップショットからの再ロードは、ロード前のスナップショット変数を引き継ぐ
+/// (Restart を繰り返しても同じステージの開始へ戻る)。
+#[test]
+fn snapshot_reload_carries_current_snapshot_vars() {
+    let mut app = App::new();
+    app.set_stage_state(crate::stage::StageState::Sortie);
+    app.begin_battle();
+    let snap = app.script_var("__restart_save").to_string();
+    assert!(!snap.is_empty());
+    app.load_save(&snap, crate::LoadSource::Snapshot).unwrap();
+    assert_eq!(app.script_var("__restart_save"), snap);
+}
+
+/// 戦闘中のセーブをロードしたときだけ `再開` イベントを発火する。
+#[test]
+fn load_save_fires_resume_only_for_battle_saves() {
+    let src = "再開:\nSet resumed 1\nExit\n";
+    for (state, expect) in [
+        (crate::stage::StageState::Battle, "1"),
+        (crate::stage::StageState::Briefing, ""),
+    ] {
+        let mut app = App::new();
+        let stmts = crate::data::event::parse(src).unwrap();
+        app.script_library_mut().append_with_name(&stmts, "r.eve");
+        app.set_stage_state(state);
+        let json = app.to_save_json().unwrap();
+        app.load_save(&json, crate::LoadSource::SaveData).unwrap();
+        assert_eq!(app.script_var("resumed"), expect, "{state:?}");
+    }
+}
+
+/// `Vfs` を切り出してもセーブの形 (`virtual_files` が App の直下) は変わらない。
+#[test]
+fn vfs_split_keeps_save_format() {
+    let mut app = App::new();
+    let stmts = crate::data::event::parse("Open \"a.txt\" For 出力 As f\nPrint f \"x\"\nClose f\n")
+        .unwrap();
+    crate::event_runtime::execute(&mut app, &stmts).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&app.to_save_json().unwrap()).unwrap();
+    assert_eq!(v["virtual_files"]["a.txt"], serde_json::json!(["x"]));
+    let loaded = App::from_save_json(&v.to_string()).unwrap();
+    assert!(loaded.to_save_json().unwrap().contains("\"virtual_files\""));
+}
+
+/// スクリプト実行器の状態を `ScriptRuntime` に分けても、セーブデータの形 (変数・中断中の
+/// 実行位置・継続が最上位に並ぶ) は変わらず、中断中のセーブから再開できる。
+#[test]
+fn script_runtime_split_keeps_save_format() {
+    let mut app = App::new();
+    let stmts = crate::data::event::parse("Set x 1\nTalk A\nこんにちは\nEnd\nSet x 2\n").unwrap();
+    crate::event_runtime::execute(&mut app, &stmts).unwrap();
+    assert!(app.pending_dialog().is_some(), "Talk で中断しているはず");
+    let v: serde_json::Value = serde_json::from_str(&app.to_save_json().unwrap()).unwrap();
+    assert_eq!(v["script_vars"]["x"], serde_json::json!("1"));
+    assert!(
+        v["script_ctx"].is_object(),
+        "中断中の実行位置が最上位にある"
+    );
+    assert!(v.get("script").is_none(), "入れ子のキーは作らない");
+    let mut loaded = App::from_save_json(&v.to_string()).unwrap();
+    loaded.respond_dialog(0);
+    assert_eq!(loaded.script_var("x"), "2");
+}
+
+/// サブルーチンの中で中断したセーブは、コールフレーム (戻り先・呼び出し元の引数・
+/// `Local` の退避) ごと復元される。旧形式 (`script_call_stack` と
+/// `script_sublocal_stack` の 2 本) のセーブも同じように再開できる。
+#[test]
+fn call_frames_survive_save_including_legacy_format() {
+    let src = "Set a outer\nCall sub x y\nSet ra a\nSet rn ArgNum\nEnd\n\
+               sub:\nLocal a\nSet a inner\nTalk A\nhi\nEnd\nReturn\n";
+    let mut app = App::new();
+    let stmts = crate::data::event::parse(src).unwrap();
+    crate::event_runtime::execute(&mut app, &stmts).unwrap();
+    assert!(
+        app.pending_dialog().is_some(),
+        "サブルーチン内の Talk で中断"
+    );
+    let json = app.to_save_json().unwrap();
+
+    let resume = |json: &str| {
+        let mut loaded = App::from_save_json(json).unwrap();
+        loaded.respond_dialog(0);
+        let ra = loaded.script_var("ra").to_string();
+        let rn = loaded.script_var("rn").to_string();
+        (ra, rn)
+    };
+    // Return 後は Local 前の a と呼び出し元の ArgNum (0) が戻る。
+    let expected = ("outer".to_string(), "0".to_string());
+    assert_eq!(resume(&json), expected);
+
+    // 旧形式に書き換えたセーブ。
+    let mut v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let frames = v["script_call_frames"].as_array().unwrap().clone();
+    assert_eq!(frames.len(), 1);
+    let f = &frames[0];
+    let args = f["caller_args"].as_array().unwrap();
+    let mut saved = vec![
+        f["caller_upvar_level"].to_string(),
+        f["caller_upvar_base"].to_string(),
+        args.len().to_string(),
+    ];
+    saved.extend(args.iter().map(|a| a.as_str().unwrap().to_string()));
+    let obj = v.as_object_mut().unwrap();
+    obj.remove("script_call_frames");
+    obj.insert(
+        "script_call_stack".into(),
+        serde_json::json!([[f["return_pc"], saved]]),
+    );
+    obj.insert(
+        "script_sublocal_stack".into(),
+        serde_json::json!([f["sublocals"]]),
+    );
+    assert_eq!(resume(&v.to_string()), expected);
+}
+
+/// 実行コンテキストはライブラリの本体を `Rc` で共有する。中断中にライブラリへ
+/// 追記しても (共有中なので複製してから書く)、中断していたスクリプトは起動時点の
+/// 内容のまま続き、追記したラベルはライブラリから引ける。
+#[test]
+fn suspended_context_shares_library_and_survives_append() {
+    let mut app = App::new();
+    let stmts = crate::data::event::parse("Talk A\nhi\nEnd\nSet done 1\n").unwrap();
+    crate::event_runtime::execute(&mut app, &stmts).unwrap();
+    assert!(app.pending_dialog().is_some());
+    let more = crate::data::event::parse("later:\nSet later 1\n").unwrap();
+    crate::event_runtime::library_append(&mut app, &more);
+    app.respond_dialog(0);
+    assert_eq!(app.script_var("done"), "1");
+    assert!(crate::event_runtime::trigger_label(&mut app, "later"));
+    assert_eq!(app.script_var("later"), "1");
 }

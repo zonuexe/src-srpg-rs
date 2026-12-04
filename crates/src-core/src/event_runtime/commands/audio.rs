@@ -2,16 +2,13 @@
 
 use super::*;
 
-pub(super) fn exec(app: &mut App, c: &Cmd) -> Option<Result<usize, ScriptError>> {
-    Some(match c.lname.as_str() {
-        "startbgm" => exec_startbgm(app, c),
-        "stopbgm" => exec_stopbgm(app, c),
-        "keepbgm" => exec_keepbgm(app, c),
-        "playsound" => exec_playsound(app, c),
-        "playvoice" => exec_playvoice(app, c),
-        "playmidi" => exec_playmidi(app, c),
-        _ => return None,
-    })
+command_table! {
+    "startbgm" => exec_startbgm(app, c),
+    "stopbgm" => exec_stopbgm(app, c),
+    "keepbgm" => exec_keepbgm(app, c),
+    "playsound" => exec_playsound(app, c),
+    "playvoice" => exec_playvoice(app, c),
+    "playmidi" => exec_playmidi(app, c),
 }
 
 fn exec_startbgm(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {

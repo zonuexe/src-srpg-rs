@@ -17,6 +17,34 @@ use crate::data::unit::UnitData;
 use crate::pilot_instance::PilotInstance;
 use crate::unit_instance::UnitInstance;
 
+/// 実行時の値 (育成・改造・強化パーツ・状態異常・特殊能力) を反映したデータ。
+/// [`GameDatabase::effective_combat_data`] が返す。素のカタログデータ
+/// (`unit_by_name` / `pilot_by_name`) と取り違えないよう型を分ける。読み取りは
+/// `Deref` で元の型として使える。
+#[derive(Debug, Clone, PartialEq)]
+pub struct Effective<T>(T);
+
+impl<T> Effective<T> {
+    /// 中身を取り出す (実効値を元の型のまま書き換えて使う場合)。
+    pub fn into_inner(self) -> T {
+        self.0
+    }
+}
+
+impl<T> std::ops::Deref for Effective<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+/// 実効値に 1 回の攻撃だけの補正 (装甲の増減など) を重ねるために書き換えを許す。
+impl<T> std::ops::DerefMut for Effective<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.0
+    }
+}
+
 /// 盤面に置かれたユニット実体の並び。スライスとして参照・要素の変更はできるが、追加・
 /// 削除は [`GameDatabase`] のメソッド (`register_unit` / `remove_unit*` /
 /// `replace_unit_instances`) だけが行う。位置索引 (`pos_index`) を常に同期させるための型。
@@ -236,10 +264,40 @@ impl GameDatabase {
         self.pos_index.get(&(x, y)).map(String::as_str)
     }
 
+    /// 盤上の `(x, y)` にいるユニットの添字 (盤外・格納中のユニットは含まない。原典
+    /// `MapDataForUnit` と同じ)。
+    pub fn idx_at(&self, x: u32, y: u32) -> Option<usize> {
+        self.uid_at(x, y).and_then(|uid| self.idx_by_uid(uid))
+    }
+
+    /// 盤上の `(x, y)` にいるユニット ([`Self::idx_at`] の参照版)。
+    pub fn unit_at(&self, x: u32, y: u32) -> Option<&UnitInstance> {
+        self.idx_at(x, y).map(|i| &self.unit_instances[i])
+    }
+
     /// uid → `unit_instances` の現在インデックス。削除/並べ替えに強いよう
     /// 都度走査する (uid→idx の永続マップは持たない)。
     pub fn idx_by_uid(&self, uid: &str) -> Option<usize> {
         self.unit_instances.iter().position(|u| u.uid == uid)
+    }
+
+    /// `.eve` のユニット指定 ([`UnitInstance::matches_handle`]) に最初に一致するユニット。
+    pub fn unit_by_handle(&self, key: &str) -> Option<&UnitInstance> {
+        self.unit_instances.iter().find(|u| u.matches_handle(key))
+    }
+
+    /// [`Self::unit_by_handle`] の可変参照版。座標は `move_unit` で変えること。
+    pub fn unit_by_handle_mut(&mut self, key: &str) -> Option<&mut UnitInstance> {
+        self.unit_instances
+            .iter_mut()
+            .find(|u| u.matches_handle(key))
+    }
+
+    /// [`Self::unit_by_handle`] の添字版。
+    pub fn idx_by_handle(&self, key: &str) -> Option<usize> {
+        self.unit_instances
+            .iter()
+            .position(|u| u.matches_handle(key))
     }
 
     /// uid でユニット実体を引く (不変参照)。
@@ -429,6 +487,14 @@ impl GameDatabase {
         crate::data::terrain::lookup(id)
             .map(|t| t.damage_mod)
             .unwrap_or(0)
+    }
+
+    /// 地形名。シナリオ定義優先、無ければビルトイン、どちらにも無ければ `None`。
+    pub fn terrain_name(&self, id: u32) -> Option<String> {
+        if let Some(t) = self.terrain_by_id(id) {
+            return Some(t.name.clone());
+        }
+        crate::data::terrain::lookup(id).map(|t| t.name.to_string())
     }
 
     /// 表示用に「(日本語名, 英名候補リスト, color, glyph)」を返す。
@@ -1034,7 +1100,10 @@ impl GameDatabase {
     /// パイロットはレベル成長 (`PilotInstance` または `total_exp` 由来) + 技能/特殊能力/
     /// 状態異常ボーナス、ユニットは強化パーツ込みの armor / mobility / hp / en + 状態異常・
     /// 特殊能力の装甲補正。これにより改造・強化パーツ・育成・装甲低下デバフ等が戦闘に効く。
-    pub fn effective_combat_data(&self, idx: usize) -> Option<(PilotData, UnitData)> {
+    pub fn effective_combat_data(
+        &self,
+        idx: usize,
+    ) -> Option<(Effective<PilotData>, Effective<UnitData>)> {
         let inst = self.unit_instances.get(idx)?;
         let base_pilot = self.pilot_by_name(&inst.pilot_name)?;
         // パイロットのレベル成長は、当該インスタンス固有の PilotInstance を最優先で、
@@ -1106,7 +1175,7 @@ impl GameDatabase {
         pilot.hit += b.hit;
         pilot.dodge += b.dodge;
         unit.armor = (unit.armor + b.armor).max(0);
-        Some((pilot, unit))
+        Some((Effective(pilot), Effective(unit)))
     }
 }
 
@@ -1242,6 +1311,26 @@ pub fn grown_pilot(base: &PilotData, total_exp: i32) -> PilotData {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 地形名はシナリオの terrain.txt を優先し、無ければビルトイン (ステータスパネル用)。
+    #[test]
+    fn terrain_name_prefers_scenario_definition() {
+        let mut db = GameDatabase::new();
+        let builtin = crate::data::terrain::lookup(1).map(|t| t.name.to_string());
+        assert_eq!(db.terrain_name(1), builtin);
+        db.extend_terrains(vec![crate::data::terrain_file::TerrainEntry {
+            id: 1,
+            name: "月面".into(),
+            english: String::new(),
+            class: "宇宙".into(),
+            move_cost: 2,
+            hit_mod: 15,
+            damage_mod: 0,
+            features: vec![],
+        }]);
+        assert_eq!(db.terrain_name(1).as_deref(), Some("月面"));
+        assert_eq!(db.terrain_hit_mod(1), 15);
+    }
 
     /// 静的データを `Catalog` に分けても、セーブデータの形 (各リストが最上位に並ぶ) は
     /// 変わらない。分割前の形の JSON もそのまま読める。

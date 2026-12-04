@@ -2,12 +2,15 @@
 
 use super::*;
 
+/// 窓の行数とクリック座標から選択肢番号を返すヒットテスト。
+type ChoiceAt = fn(usize, i32, i32) -> Option<u32>;
+
 impl App {
     /// 入力を消費して状態を進める。redraw が必要なら `true` を返す。
     /// Consume an input. Returns `true` when a redraw is required.
     pub fn handle_input(&mut self, input: Input) -> bool {
         // 対話 UI が出ているうちは、それ以外の入力は喰わず dialog 操作のみ。
-        if self.pending_dialog.is_some() {
+        if self.pending_dialog().is_some() {
             return match input {
                 // Talk: 任意キーで進行。Confirm: Yes (0)。
                 Input::Advance | Input::DialogYes | Input::AttackTarget | Input::EndPhase => {
@@ -18,44 +21,30 @@ impl App {
                 // クリック処理: Hotpoint 付きの Menu はヒット判定で確定、
                 // それ以外 (Talk / Confirm / 普通の Menu) はクリックで Advance。
                 Input::ClickAt { x, y } => {
-                    // 反撃ウィンドウ表示中は専用ジオメトリで選択肢行をクリック判定する
+                    // 反撃ウィンドウ・武器選択窓は専用ジオメトリで行をクリック判定する
                     // (プレーン Menu とは別配置のため menu_choice_at は使えない)。
-                    if self.pending_reaction.is_some() {
-                        let n =
-                            if let Some(crate::dialog::PendingDialog::Menu { options, .. }) =
-                                &self.pending_dialog
-                            {
+                    let window_choice: Option<ChoiceAt> = match self.engine_modal_kind() {
+                        Some(crate::modal::EngineModalKind::Reaction) => {
+                            Some(crate::scene::reaction::reaction_choice_at)
+                        }
+                        Some(crate::modal::EngineModalKind::WeaponSelect) => {
+                            Some(crate::scene::weapon_select::weapon_select_choice_at)
+                        }
+                        _ => None,
+                    };
+                    if let Some(choice_at) = window_choice {
+                        let n = match self.pending_dialog() {
+                            Some(crate::dialog::PendingDialog::Menu { options, .. }) => {
                                 options.len()
-                            } else {
-                                0
-                            };
-                        return match crate::scene::reaction::reaction_choice_at(n, x, y) {
+                            }
+                            _ => 0,
+                        };
+                        return match choice_at(n, x, y) {
                             Some(c) => self.respond_dialog(c),
                             None => false,
                         };
                     }
-                    // 武器選択窓も専用ジオメトリで武器行をクリック判定する。
-                    if self.pending_weapon_select.is_some() {
-                        let n =
-                            if let Some(crate::dialog::PendingDialog::Menu { options, .. }) =
-                                &self.pending_dialog
-                            {
-                                options.len()
-                            } else {
-                                0
-                            };
-                        return match crate::scene::weapon_select::weapon_select_choice_at(n, x, y) {
-                            Some(c) => self.respond_dialog(c),
-                            None => false,
-                        };
-                    }
-                    let is_hotpoint_menu = matches!(
-                        self.pending_dialog,
-                        Some(crate::dialog::PendingDialog::Menu {
-                            store_value: true,
-                            ..
-                        })
-                    ) && !self.hotpoints.is_empty();
+                    let is_hotpoint_menu = self.awaits_hotpoint_click();
                     if is_hotpoint_menu {
                         // ヒットすれば確定、外したら無反応 (キャンセルではない)
                         self.try_hotpoint_click(x, y)
@@ -69,7 +58,7 @@ impl App {
                             prompt,
                             options,
                             ..
-                        }) = &self.pending_dialog
+                        }) = self.pending_dialog()
                         {
                             Some(crate::scene::dialog::menu_choice_at(
                                 prompt,
@@ -102,7 +91,7 @@ impl App {
                     if self.respond_dialog_right_click() {
                         true
                     } else if matches!(
-                        self.pending_dialog,
+                        self.pending_dialog(),
                         Some(crate::dialog::PendingDialog::Menu { .. })
                     ) {
                         self.respond_dialog(0)
@@ -279,18 +268,7 @@ impl App {
                     // 発進: 配置せず格納のまま、母艦メニューへ戻す。
                     self.reopen_unit_menu_for(&carrier);
                 } else {
-                    // 分離: 分離自体は成立済なので、残り全機を隣接自動配置で確定する。
-                    let source = self.landing_source.unwrap_or((0, 0));
-                    if let Some((tx, ty)) = self.find_empty_adjacent_tile(source) {
-                        self.place_separated_unit_at(&uid, tx, ty);
-                    }
-                    let remaining = std::mem::take(&mut self.landing_queue);
-                    for ru in remaining {
-                        if let Some((tx, ty)) = self.find_empty_adjacent_tile(source) {
-                            self.place_separated_unit_at(&ru, tx, ty);
-                        }
-                    }
-                    self.finish_landing_queue();
+                    self.cancel_separation_landing(&uid);
                 }
                 true
             }
@@ -323,75 +301,6 @@ impl App {
         true
     }
 
-    /// 武器が「移動後攻撃」で使用可能か。`post_move=false` なら常に true。
-    /// SRC: 移動後は近距離武器のみデフォルト可、遠距離 (max_range>1) は Ｐ 属性、
-    /// Ｑ 属性 (移動後使用不可) は除外。メニュー可否判定と攻撃実行で共有し、
-    /// 「攻撃を選べるが押しても無反応」の齟齬を防ぐ。
-    pub(super) fn weapon_usable_post_move(
-        w: &crate::data::unit::WeaponData,
-        post_move: bool,
-        totsugeki: bool,
-    ) -> bool {
-        if !post_move {
-            return true;
-        }
-        if w.max_range > 1 {
-            // 通常、長射程武器は移動後使用不可 (Ｐ 属性を除く)。精神「突撃」発動中は
-            // マップ攻撃 (Ｍ) 以外の長射程武器も移動後使用可能 (スペシャルパワー.md)。
-            w.class.contains('Ｐ') || (totsugeki && !w.class.contains('Ｍ'))
-        } else {
-            !w.class.contains('Ｑ')
-        }
-    }
-
-    /// 距離 `dist` の敵に対し使用する武器を選ぶ。`forced` 指定時はその武器が
-    /// 合法 (射程内・チャージ・移動後制限) なら採用、不可なら `None`。自動選択時は
-    /// 合法武器のうち威力最大 (移動後制限なしは従来の `best_weapon_in_range_with_charge`)。
-    #[allow(clippy::too_many_arguments)] // 武器選択の制約 (射程/チャージ/移動後/突撃/資源/必要技能) を素直に列挙。
-    pub(crate) fn pick_attack_weapon(
-        atk_unit: &crate::data::unit::UnitData,
-        dist: u32,
-        forced: Option<&crate::data::unit::WeaponData>,
-        charged: bool,
-        post_move: bool,
-        totsugeki: bool,
-        firable: impl Fn(&crate::data::unit::WeaponData) -> bool,
-        skill_ok: impl Fn(&crate::data::unit::WeaponData) -> bool,
-    ) -> Option<crate::data::unit::WeaponData> {
-        let legal = |w: &crate::data::unit::WeaponData| {
-            !combat::is_map_weapon(w)
-                && combat::weapon_in_range(w, dist)
-                && (charged || !combat::is_charge_weapon(w))
-                && Self::weapon_usable_post_move(w, post_move, totsugeki)
-                && firable(w)
-        };
-        match forced {
-            // 強制武器 (プレイヤーが武器選択した場合) は資源 (EN/弾/気力) を満たさなくても
-            // 発射を許す (UI 側で選択可否を制御する想定)。ただし必要技能/条件は資源ではなく
-            // 使用資格そのものなので強制でも必須 (満たさない武器は撃てない)。
-            Some(w) => (combat::weapon_in_range(w, dist)
-                && (charged || !combat::is_charge_weapon(w))
-                && Self::weapon_usable_post_move(w, post_move, totsugeki)
-                && skill_ok(w))
-            .then(|| w.clone()),
-            None => atk_unit
-                .weapons
-                .iter()
-                .filter(|w| legal(w))
-                .max_by_key(|w| w.power)
-                .cloned(),
-        }
-    }
-
-    /// カーソル上の自勢力ユニットで最寄りの敵対ユニットを攻撃。
-    /// `hit_chance` に対して PRNG を回し、命中時はダメージを加算。
-    /// 撃破時はマップから除去。HUD ログに結果を流す。
-    /// **AI / 内部専用**。プレイヤーのクリック攻撃は `attack_unit_at` (状態機械経由) を使う。
-    pub(super) fn attack_target(&mut self) -> bool {
-        // 自動 def_mode ("") = 防御側は自動反撃 (従来挙動)。
-        self.attack_resolve_and_run(None, false, "")
-    }
-
     /// `a` キー (Input::AttackTarget) のプレイヤー用挙動。旧来は最寄り敵を直接攻撃して
     /// メニュー状態機械を迂回していた (位置ずれ・選択不整合の原因)。現在はユニット
     /// コマンドメニューに「攻撃」があればそれを選択し、`AttackSelect` 状態へ遷移させる
@@ -420,12 +329,13 @@ impl App {
         atk_uid: &str,
         target: (u32, u32),
         post_move: bool,
+        opts: AttackOptions,
     ) -> bool {
         let Some((ax, ay)) = self.database.unit_by_uid(atk_uid).map(|u| (u.x, u.y)) else {
             return false;
         };
         self.map_cursor = Some((ax, ay));
-        self.attack_resolve_and_run(Some(target), post_move, "")
+        self.execute_attack(Some(target), post_move, "", opts)
     }
 
     pub(super) fn move_cursor(&mut self, dir: Direction) -> bool {
@@ -489,8 +399,8 @@ impl App {
     ///
     /// MapView では **何もしない**。原典 SRC にはステージ進行をユーザの Enter
     /// 押下でゲートする仕様が無く（[`スタートイベント.md`] 参照）、
-    /// `Briefing → Sortie → Battle` は [`Self::auto_progress_stage_state_if_idle`]
-    /// が idle 時に自動進行させる。`Victory` / `Defeat` も独自オーバーレイと
+    /// `Briefing → Sortie → Battle` はステージを起動した側が積む継続
+    /// (`FlowCont::AfterStageFileRun` / `AfterStartEvent`) が自動で進める。`Victory` / `Defeat` も独自オーバーレイと
     /// Enter→タイトルのゲートを持たず、勝利/敗北/Ending ラベルの発火に委ねる。
     pub(super) fn advance(&mut self) -> bool {
         match self.scene {
@@ -588,7 +498,7 @@ impl App {
     /// 等が Configuration 画面に重なって操作不能になる (クリックは pending_dialog に
     /// 吸われる) ため。
     pub fn enter_configuration(&mut self) {
-        if self.pending_dialog.is_some() || self.has_script_context() {
+        if self.pending_dialog().is_some() || self.has_script_context() {
             return;
         }
         self.scene = Scene::Configuration;
@@ -768,7 +678,7 @@ impl App {
                     && self.can_attack_target(&uid, target, post_move)
                 {
                     self.begin_weapon_select(uid.clone(), target, post_move);
-                } else if self.attack_unit_at(&uid, target, post_move) {
+                } else if self.attack_unit_at(&uid, target, post_move, AttackOptions::default()) {
                     // 攻撃したら行動終了 → has_acted、メニュー閉じる。
                     self.finish_player_attack(&uid);
                 }
@@ -787,25 +697,17 @@ impl App {
                 // クリックしたタイルのユニットを精神コマンドの対象に取る。
                 let clicked = self
                     .database
-                    .uid_at(target.0, target.1)
-                    .and_then(|uid| self.database.unit_by_uid(uid))
-                    .map(|u| (u.uid.clone(), u.party));
-                let caster_party = self.database.unit_by_uid(&caster).map(|u| u.party);
-                if let (Some((target_uid, tparty)), Some(cparty)) = (clicked, caster_party) {
-                    let valid = if target_enemy {
-                        cparty.is_hostile_to(tparty)
-                    } else {
-                        cparty.is_ally_of(tparty)
-                    };
-                    if valid {
-                        self.apply_spirit_to_target(&caster, &target_uid, &spirit, cost);
-                        self.action_mode = ActionMode::Browse;
-                        // 発動主体のメニューを再表示し連続発動 / 行動を可能にする。
-                        if let Some(pos) = self.database.unit_by_uid(&caster).map(|u| (u.x, u.y)) {
-                            self.open_unit_menu(pos);
-                        }
+                    .unit_at(target.0, target.1)
+                    .filter(|t| self.spirit_target_ok(&caster, t, target_enemy))
+                    .map(|t| t.uid.clone());
+                // 無効な対象 (陣営違い) のクリックは no-op で選択モード継続。
+                if let Some(target_uid) = clicked {
+                    self.apply_spirit_to_target(&caster, &target_uid, &spirit, cost);
+                    self.action_mode = ActionMode::Browse;
+                    // 発動主体のメニューを再表示し連続発動 / 行動を可能にする。
+                    if let Some(pos) = self.database.unit_by_uid(&caster).map(|u| (u.x, u.y)) {
+                        self.open_unit_menu(pos);
                     }
-                    // 無効な対象 (陣営違い) のクリックは no-op で選択モード継続。
                 }
                 true
             }
@@ -882,13 +784,7 @@ impl App {
     /// ユニットコマンドメニューを開く（指定タイルにユニットがあること前提）。
     pub(super) fn open_unit_menu(&mut self, pos: (u32, u32)) {
         use crate::command_menu::{CommandMenu, UnitAction, UnitMenuItem};
-        let Some(u) = self
-            .database
-            .unit_instances
-            .iter()
-            .find(|u| u.x == pos.0 && u.y == pos.1)
-            .cloned()
-        else {
+        let Some(u) = self.database.unit_at(pos.0, pos.1).cloned() else {
             return;
         };
         let post_move = u.has_moved;
@@ -1300,7 +1196,7 @@ impl App {
                         // 現在の状態を JSON 化して script_var `__quicksave` に
                         // 保存。フロントエンド (src-web) は同 var を localStorage
                         // に永続化する責務を持つ。
-                        if let Ok(json) = self.to_save_json() {
+                        if let Ok(json) = self.snapshot_json() {
                             self.set_script_var("__quicksave".to_string(), json);
                             self.push_message("【クイックセーブ】".to_string());
                         }
@@ -1309,7 +1205,7 @@ impl App {
                     MapAction::QuickLoad => {
                         // 直前のクイックセーブを復元。本実装は self を置換できない
                         // ため、フロントエンドが `script_var("__quicksave")` から
-                        // JSON を取り出し `App::from_save_json` で復元 + `fire_resume_event`
+                        // JSON を取り出し `App::load_save` で復元
                         // を呼ぶ責務を持つ。ここでは表示のみ。
                         if !self.script_var("__quicksave").is_empty() {
                             self.push_message("【クイックロード要求】".to_string());
@@ -1327,11 +1223,7 @@ impl App {
     /// 条件: 同マス (`from` -> `to`) で別、from にユニット、to にユニットなし、
     /// to が from から MP 内、ユニットの所属が現フェーズと一致。
     pub(super) fn try_move_unit_to(&mut self, from: (u32, u32), to: (u32, u32)) -> bool {
-        let unit_idx = self
-            .database
-            .unit_instances
-            .iter()
-            .position(|u| u.x == from.0 && u.y == from.1);
+        let unit_idx = self.database.idx_at(from.0, from.1);
         let Some(idx) = unit_idx else {
             return false;
         };
@@ -1342,12 +1234,7 @@ impl App {
         }
 
         // to に既に別ユニットがいるなら移動不可
-        let occupied = self
-            .database
-            .unit_instances
-            .iter()
-            .enumerate()
-            .any(|(i, u)| i != idx && u.x == to.0 && u.y == to.1);
+        let occupied = self.database.idx_at(to.0, to.1).is_some_and(|i| i != idx);
         if occupied {
             return false;
         }

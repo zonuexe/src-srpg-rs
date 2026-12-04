@@ -59,8 +59,8 @@ fn main() {
         let s = app.script_var("__s").to_string();
         let a = app.script_var("__a").to_string();
         let c = u8::from(event_runtime::evaluate_command_condition(&mut app, Some(p)));
-        let v = event_runtime::eval_expression(&app, p);
-        let w = u8::from(event_runtime::eval_if_condition(&app, p));
+        let v = event_runtime::eval_expression(&mut app, p);
+        let w = u8::from(event_runtime::eval_if_condition(&mut app, p));
         let _ = writeln!(out, "{e}\t{s}\t{a}\t{c}\t{v}\t{w}");
         // 次の probe に前の値が残らないよう消す。
         run(&mut app, "UnSet __e\nUnSet __s\nUnSet __a\n");

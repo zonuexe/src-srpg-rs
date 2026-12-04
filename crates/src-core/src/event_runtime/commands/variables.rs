@@ -2,19 +2,16 @@
 
 use super::*;
 
-pub(super) fn exec(app: &mut App, c: &Cmd) -> Option<Result<usize, ScriptError>> {
-    Some(match c.lname.as_str() {
-        "set" | "local" | "__assign" => exec_set(app, c),
-        "incr" => exec_incr(app, c),
-        "unset" => exec_unset(app, c),
-        "sort" => exec_sort(app, c),
-        "array" => exec_array(app, c),
-        "swap" => exec_swap(app, c),
-        "copyarray" => exec_copyarray(app, c),
-        "global" => exec_global(app, c),
-        "upvar" => exec_upvar(app, c),
-        _ => return None,
-    })
+command_table! {
+    "set" | "local" | "__assign" => exec_set(app, c),
+    "incr" => exec_incr(app, c),
+    "unset" => exec_unset(app, c),
+    "sort" => exec_sort(app, c),
+    "array" => exec_array(app, c),
+    "swap" => exec_swap(app, c),
+    "copyarray" => exec_copyarray(app, c),
+    "global" => exec_global(app, c),
+    "upvar" => exec_upvar(app, c),
 }
 
 fn exec_set(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
@@ -65,7 +62,10 @@ fn exec_set(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     // 動的 LHS `Set Eval(x) value` は括弧内を式として評価した値を変数名とする
     // (原典 `SetVariable` の `Case "eval"`: `GetValueAsString(括弧内)`)。
     let var = match eval_lhs_target(&args[0]) {
-        Some(name_expr) => resolve_lhs_name(app, &eval::value_as_string(app, name_expr)),
+        Some(name_expr) => {
+            let name = eval::value_as_string(app, name_expr);
+            resolve_lhs_name(app, &name)
+        }
         None => resolve_lhs_name(app, &args[0]),
     };
     // 値は原文トークンを統一評価器で評価する (原典 `ExecSetCmd`: 1 項なら項として、
@@ -420,14 +420,9 @@ fn exec_upvar(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     // 必要な祖先フレームが存在する場合のみマージ
     if depth >= upvar_level {
         let ancestor_idx = depth - upvar_level;
-        if let Some(saved) = app.call_stack_saved_args(ancestor_idx) {
-            let saved = saved.clone(); // 借用解除のためコピー
-                                       // layout: [upvar_level, upvar_base_argnum, ArgNum, Args(1)..]
-            let parent_argnum = saved
-                .get(2)
-                .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(0)
-                .min(MAX_CALL_ARGS);
+        if let Some(frame) = app.call_frame(ancestor_idx) {
+            let parent_args = frame.caller_args.clone(); // 借用解除のためコピー
+            let parent_argnum = parent_args.len();
 
             // 祖先の Args(1..parent_argnum) を base の直後から設定。
             // まず base+1 以降をクリア (前回の UpVar 分を上書き)。
@@ -435,8 +430,7 @@ fn exec_upvar(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
             for k in (base + 1)..=cur.max(base + parent_argnum) {
                 app.set_script_var(format!("Args({k})"), String::new());
             }
-            for i in 0..parent_argnum {
-                let val = saved.get(3 + i).cloned().unwrap_or_default();
+            for (i, val) in parent_args.into_iter().enumerate() {
                 app.set_script_var(format!("Args({})", base + i + 1), val);
             }
             // ArgNum を更新

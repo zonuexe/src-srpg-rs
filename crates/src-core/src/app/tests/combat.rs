@@ -1929,7 +1929,7 @@ fn combat_kill_fires_destruction_and_annihilation() {
         .unit_by_uid_mut(&hero)
         .unwrap()
         .add_condition(Condition::new("必中", 1));
-    assert!(app.attack_resolve_and_run(Some((6, 6)), false, ""));
+    assert!(app.execute_attack(Some((6, 6)), false, "", AttackOptions::default()));
     // 戦闘での撃破が 破壊 <name> と (敵全滅で) 全滅 敵 を発火する (回帰)。
     assert_eq!(
         app.script_var("破壊発火"),
@@ -2564,7 +2564,7 @@ fn battle_anim_queued_on_attack_and_cleared_by_tick() {
     app.set_map_cursor(5, 6);
 
     assert!(
-        app.attack_resolve_and_run(Some((6, 6)), false, ""),
+        app.execute_attack(Some((6, 6)), false, "", AttackOptions::default()),
         "攻撃が解決しなかった"
     );
     let anim = app.battle_anim().expect("戦闘演出が積まれていない");
@@ -2592,7 +2592,7 @@ fn battle_anim_not_queued_when_disabled() {
     app.set_stage_state(crate::stage::StageState::Battle);
     app.set_map_cursor(5, 6);
 
-    assert!(app.attack_resolve_and_run(Some((6, 6)), false, ""));
+    assert!(app.execute_attack(Some((6, 6)), false, "", AttackOptions::default()));
     assert!(
         app.battle_anim().is_none(),
         "animate_battle 無効でも演出が積まれている"
@@ -2626,7 +2626,7 @@ Return
 
     app.set_animate_battle(true);
     app.set_map_cursor(5, 6);
-    assert!(app.attack_resolve_and_run(Some((6, 6)), false, ""));
+    assert!(app.execute_attack(Some((6, 6)), false, "", AttackOptions::default()));
 
     // スクリプト再生が起動し Wait で中断している。
     assert!(
@@ -2688,7 +2688,7 @@ Return
 
     app.set_animate_battle(true);
     app.set_map_cursor(5, 6);
-    assert!(app.attack_resolve_and_run(Some((6, 6)), false, ""));
+    assert!(app.execute_attack(Some((6, 6)), false, "", AttackOptions::default()));
 
     // 1 フレーム目の Wait で中断。フレームの PaintPicture が overlay に残っている。
     assert!(
@@ -2729,7 +2729,7 @@ fn battle_animation_falls_back_to_native_without_data() {
     app.set_stage_state(crate::stage::StageState::Battle);
     app.set_animate_battle(true);
     app.set_map_cursor(5, 6);
-    assert!(app.attack_resolve_and_run(Some((6, 6)), false, ""));
+    assert!(app.execute_attack(Some((6, 6)), false, "", AttackOptions::default()));
     assert!(
         !app.has_script_context(),
         "戦闘アニメデータ無しで script 起動"
@@ -2768,7 +2768,7 @@ fn counterattack_suppressed_when_defender_action_disabled() {
         }
         app.set_stage_state(crate::stage::StageState::Battle);
         app.set_map_cursor(5, 6);
-        assert!(app.attack_resolve_and_run(Some((6, 6)), false, ""));
+        assert!(app.execute_attack(Some((6, 6)), false, "", AttackOptions::default()));
         let hero_dmg = app
             .database()
             .unit_instances
@@ -2936,7 +2936,7 @@ fn support_guard_uses_effective_max_hp() {
 fn support_guard_applies_regardless_of_reaction_choice() {
     for def_mode in ["", "反撃", "防御"] {
         let (mut app, foe, guard) = setup_support_guard(0, false, None);
-        assert!(app.attack_resolve_and_run(Some((6, 6)), false, def_mode));
+        assert!(app.execute_attack(Some((6, 6)), false, def_mode, AttackOptions::default()));
         let db = app.database();
         assert_eq!(
             db.unit_by_uid(&foe).unwrap().damage,
@@ -2949,8 +2949,11 @@ fn support_guard_applies_regardless_of_reaction_choice() {
         );
     }
     let (mut app, foe, guard) = setup_support_guard(0, false, None);
-    app.support_guard_declined = true;
-    assert!(app.attack_resolve_and_run(Some((6, 6)), false, "防御"));
+    let opts = AttackOptions {
+        decline_support_guard: true,
+        ..AttackOptions::default()
+    };
+    assert!(app.execute_attack(Some((6, 6)), false, "防御", opts));
     let db = app.database();
     assert!(
         db.unit_by_uid(&foe).unwrap().damage > 0,
@@ -3121,7 +3124,7 @@ fn support_attack_follows_counter_and_needs_attacker_alive() {
     let run = |hero_hp: i64| -> Vec<String> {
         let (mut app, ..) = setup_support_attack(hero_hp, 1_000_000, 3000);
         app.map_cursor = Some((5, 6));
-        assert!(app.attack_resolve_and_run(Some((6, 6)), false, ""));
+        assert!(app.execute_attack(Some((6, 6)), false, "", AttackOptions::default()));
         app.messages().to_vec()
     };
     let pos = |msgs: &[String], pat: &str| msgs.iter().position(|m| m.contains(pat));
@@ -3150,7 +3153,7 @@ fn leadership_turns_support_attack_into_sync_attack() {
         .unwrap()
         .add_condition(crate::Condition::new("統率", -1));
     app.map_cursor = Some((5, 6));
-    assert!(app.attack_resolve_and_run(Some((6, 6)), false, ""));
+    assert!(app.execute_attack(Some((6, 6)), false, "", AttackOptions::default()));
     let msgs = app.messages().to_vec();
     let find = |pat: &str| {
         msgs.iter()
@@ -3203,11 +3206,15 @@ fn support_attack_kill_rewards_main_attacker() {
 /// 「使用しない」にして攻撃すると援護攻撃しない。
 #[test]
 fn weapon_select_offers_support_attack_toggle() {
-    let last_option = |app: &App| match &app.pending_dialog {
+    let last_option = |app: &App| match app.pending_dialog() {
         Some(crate::dialog::PendingDialog::Menu { options, .. }) => options.last().cloned(),
         _ => None,
     };
-    let toggle = |app: &App| app.weapon_select_window_data().unwrap().support_attack;
+    let toggle = |app: &App| {
+        crate::scene::weapon_select::weapon_select_window_data(app)
+            .unwrap()
+            .support_attack
+    };
     let (mut app, hero, sup, _) = setup_support_attack(1_000_000, 1_000_000, 0);
     app.begin_weapon_select(hero, (6, 6), false);
     assert_eq!(last_option(&app).as_deref(), Some("援護攻撃：使用する"));
@@ -3218,7 +3225,7 @@ fn weapon_select_offers_support_attack_toggle() {
     assert_eq!(toggle(&app), Some(false));
     assert!(app.respond_dialog(1));
     assert!(
-        app.pending_weapon_select.is_none(),
+        app.pending_weapon_select().is_none(),
         "武器を選んでも攻撃していない"
     );
     assert!(
@@ -3349,7 +3356,7 @@ fn critical_hit_multiplies_damage_by_one_point_five() {
         .damage
     };
 
-    assert!(app.attack_resolve_and_run(Some((6, 6)), false, ""));
+    assert!(app.execute_attack(Some((6, 6)), false, "", AttackOptions::default()));
     let dealt = app.database().unit_by_uid(&euid).map(|u| u.damage).unwrap();
     assert_eq!(
         dealt,
@@ -3453,7 +3460,7 @@ fn special_effect_weapon_does_not_crit_but_procs() {
         .damage
     };
 
-    assert!(app.attack_resolve_and_run(Some((6, 6)), false, ""));
+    assert!(app.execute_attack(Some((6, 6)), false, "", AttackOptions::default()));
     let dealt = app.database().unit_by_uid(&euid).map(|u| u.damage).unwrap();
     assert_eq!(
         dealt, base,
@@ -3490,7 +3497,7 @@ fn defend_halves_critical_rate() {
             // 撃破されないよう毎回ダメージをリセット (同じタイルを攻撃し続ける)。
             app.database_mut().unit_by_uid_mut(&euid).unwrap().damage = 0;
             let before = app.messages().len();
-            app.attack_resolve_and_run(Some((6, 6)), false, def_mode);
+            app.execute_attack(Some((6, 6)), false, def_mode, AttackOptions::default());
             if app.messages()[before..]
                 .iter()
                 .any(|m| m.contains("クリティカル"))
@@ -4500,7 +4507,7 @@ fn support_guard_recomputes_damage_against_guard() {
         "前提: ガード役への予測 {vs_guard} が防御側 {vs_foe} より十分大きい"
     );
 
-    assert!(app.attack_resolve_and_run(Some((6, 6)), false, ""));
+    assert!(app.execute_attack(Some((6, 6)), false, "", AttackOptions::default()));
     let db = app.database();
     let taken = db.unit_by_uid(&guard).unwrap().damage;
     assert_eq!(db.unit_by_uid(&foe).unwrap().damage, 0, "防御側が被弾した");
@@ -4550,7 +4557,7 @@ fn support_guard_damage_uses_defender_tile() {
     set_terrain(&mut app, 6, 5, 0);
     set_terrain(&mut app, 6, 6, 5);
 
-    assert!(app.attack_resolve_and_run(Some((6, 6)), false, ""));
+    assert!(app.execute_attack(Some((6, 6)), false, "", AttackOptions::default()));
     let db = app.database();
     let taken = db.unit_by_uid(&guard).unwrap().damage;
     assert_eq!(db.unit_by_uid(&foe).unwrap().damage, 0, "防御側が被弾した");
@@ -4564,7 +4571,7 @@ fn support_guard_damage_uses_defender_tile() {
 #[test]
 fn support_guard_parries_as_the_guard() {
     let (mut app, foe, guard) = setup_support_guard(0, true, Some("Guard"));
-    assert!(app.attack_resolve_and_run(Some((6, 6)), false, ""));
+    assert!(app.execute_attack(Some((6, 6)), false, "", AttackOptions::default()));
     let db = app.database();
     assert_eq!(
         db.unit_by_uid(&guard).unwrap().damage,
@@ -4580,7 +4587,7 @@ fn support_guard_parries_as_the_guard() {
 
     // かばわれた防御側の切り払いは判定されず、ガード役が被弾する。
     let (mut app, foe, guard) = setup_support_guard(0, true, Some("Foe"));
-    assert!(app.attack_resolve_and_run(Some((6, 6)), false, ""));
+    assert!(app.execute_attack(Some((6, 6)), false, "", AttackOptions::default()));
     let db = app.database();
     assert!(
         db.unit_by_uid(&guard).unwrap().damage > 0,
@@ -4809,7 +4816,7 @@ fn reattack_comes_before_counter_and_support_attack() {
         .unwrap()
         .add_condition(crate::Condition::new("再攻撃", -1));
     app.map_cursor = Some((5, 6));
-    assert!(app.attack_resolve_and_run(Some((6, 6)), false, ""));
+    assert!(app.execute_attack(Some((6, 6)), false, "", AttackOptions::default()));
     let msgs = app.messages().to_vec();
     let pos = |pat: &str| msgs.iter().position(|m| m.contains(pat));
     let reattack = pos("の再攻撃！").expect("再攻撃していない");
@@ -4830,7 +4837,7 @@ fn counter_attack_can_reattack() {
         .unwrap()
         .add_condition(crate::Condition::new("再攻撃", -1));
     app.map_cursor = Some((5, 6));
-    assert!(app.attack_resolve_and_run(Some((6, 6)), false, ""));
+    assert!(app.execute_attack(Some((6, 6)), false, "", AttackOptions::default()));
     let msgs = app.messages().to_vec();
     let counters: Vec<usize> = msgs
         .iter()
@@ -4868,7 +4875,7 @@ fn pilot_messages_follow_battle_flow() {
          FOE\nダメージ小, 効かんな！\n攻撃(反撃), 返すぞ！\n回避, 遅い！\n",
     );
     app.map_cursor = Some((5, 6));
-    assert!(app.attack_resolve_and_run(Some((6, 6)), false, ""));
+    assert!(app.execute_attack(Some((6, 6)), false, "", AttackOptions::default()));
     let msgs = app.messages().to_vec();
     let pos = |pat: &str| {
         msgs.iter()
@@ -4910,7 +4917,7 @@ fn silenced_pilot_says_nothing_but_dots() {
             .unwrap()
             .add_condition(crate::Condition::new(condition, -1));
         app.map_cursor = Some((5, 6));
-        app.attack_resolve_and_run(Some((6, 6)), false, "");
+        app.execute_attack(Some((6, 6)), false, "", AttackOptions::default());
         app.messages()
             .iter()
             .filter(|m| m.starts_with("P「"))
@@ -4942,7 +4949,7 @@ fn pilot_dialog_comes_before_messages() {
             crate::scenario::ingest_data_file(&mut app, name, text).expect("データファイル");
         }
         app.map_cursor = Some((5, 6));
-        app.attack_resolve_and_run(Some((6, 6)), false, "");
+        app.execute_attack(Some((6, 6)), false, "", AttackOptions::default());
         app.messages().to_vec()
     };
     let msgs =
@@ -4974,7 +4981,7 @@ fn ally_with_relation_and_line_protects_defender() {
         let buddy = spawn_party(&mut app, "Foe", crate::Party::Enemy, 7, 6);
         app.set_script_var("__rel_PILOT_FOE".to_string(), relation.to_string());
         app.map_cursor = Some((5, 6));
-        app.attack_resolve_and_run(Some((6, 6)), false, "");
+        app.execute_attack(Some((6, 6)), false, "", AttackOptions::default());
         let dmg = |uid: &str| app.database().unit_by_uid(uid).unwrap().damage;
         (dmg(&foe), dmg(&buddy), app.messages().to_vec())
     };
@@ -5048,7 +5055,7 @@ fn combination_attack_needs_partner_next_to_target() {
         .append_with_name(&stmts, "test_combo.eve");
     app.selected_weapon_idx = 2;
     app.map_cursor = Some((5, 6));
-    assert!(app.attack_resolve_and_run(Some((6, 6)), false, ""));
+    assert!(app.execute_attack(Some((6, 6)), false, "", AttackOptions::default()));
     let msgs = app.messages().to_vec();
     assert!(
         msgs.iter()
@@ -5103,7 +5110,7 @@ fn combination_dialog_follows_partner() {
     .expect("pilot_dialog.txt はデータファイル");
     app.selected_weapon_idx = 2;
     app.map_cursor = Some((5, 6));
-    assert!(app.attack_resolve_and_run(Some((6, 6)), false, ""));
+    assert!(app.execute_attack(Some((6, 6)), false, "", AttackOptions::default()));
     let msgs = app.messages().to_vec();
     let pos = |pat: &str| msgs.iter().position(|m| m == pat);
     let (Some(buddy), Some(hero)) = (pos("BUDDY「任せろ！」"), pos("P「行くぞ！」"))
@@ -5158,7 +5165,7 @@ fn weapon_use_pays_self_costs() {
     let morale = app.database().unit_instances[idx].morale;
     app.selected_weapon_idx = 2;
     app.map_cursor = Some((5, 6));
-    assert!(app.attack_resolve_and_run(Some((6, 6)), false, ""));
+    assert!(app.execute_attack(Some((6, 6)), false, "", AttackOptions::default()));
     let u = app.database().unit_by_uid(&hero).unwrap();
     assert!(u.has_condition("消耗"));
     assert!(u.attack_disabled());
@@ -5174,7 +5181,7 @@ fn self_destruct_weapon_destroys_attacker() {
     hero_weapon(&mut app, "格自", 0);
     app.selected_weapon_idx = 2;
     app.map_cursor = Some((5, 6));
-    assert!(app.attack_resolve_and_run(Some((6, 6)), false, ""));
+    assert!(app.execute_attack(Some((6, 6)), false, "", AttackOptions::default()));
     assert!(app.database().unit_by_uid(&hero).is_none());
     assert!(app.database().unit_by_uid(&foe).unwrap().damage > 0);
     let msgs = app.messages().to_vec();
@@ -5190,7 +5197,7 @@ fn auto_charge_weapon_waits_turns() {
     assert!(app.weapon_firable(idx, &burst));
     app.selected_weapon_idx = 2;
     app.map_cursor = Some((5, 6));
-    assert!(app.attack_resolve_and_run(Some((6, 6)), false, ""));
+    assert!(app.execute_attack(Some((6, 6)), false, "", AttackOptions::default()));
     let idx = app.database().idx_by_uid(&hero).unwrap();
     let u = &app.database().unit_instances[idx];
     assert!(u
@@ -5264,6 +5271,100 @@ fn combination_partner_pays_weapon_penalties() {
     let morale = app.database().unit_by_uid(&sup).unwrap().morale;
     app.selected_weapon_idx = 2;
     app.map_cursor = Some((5, 6));
-    assert!(app.attack_resolve_and_run(Some((6, 6)), false, ""));
+    assert!(app.execute_attack(Some((6, 6)), false, "", AttackOptions::default()));
     assert_eq!(app.database().unit_by_uid(&sup).unwrap().morale, morale - 5);
+}
+
+/// 回帰: `.eve Attack` で撃破しても、精神「復活」は効く (原典は `Unit.Attack` の中で
+/// `is_event` に関係なく判定する)。
+#[test]
+fn attack_command_respects_revive() {
+    // 切り払いは身代わり (Sub) 側に持たせ、Caster は持たない。
+    let (mut app, caster, _sub) = setup_migawari_parry("Sub");
+    let hero = first_player_uid(&app);
+    {
+        let db = app.database_mut();
+        let idx = db.idx_by_uid(&hero).unwrap();
+        db.unit_instances[idx].add_condition(crate::Condition::new("必中", -1));
+        // みがわり を外し、Caster が直接受けるようにする。
+        let ci = db.idx_by_uid(&caster).unwrap();
+        db.unit_instances[ci].remove_condition("みがわり");
+        db.unit_instances[ci].add_condition(crate::Condition::new("復活", -1));
+    }
+    let max_hp = {
+        let db = app.database();
+        db.effective_max_hp(db.unit_by_uid(&caster).unwrap())
+    };
+    let ci = app.database().idx_by_uid(&caster).unwrap();
+    app.database_mut().unit_instances[ci].damage = max_hp - 1;
+    let script =
+        crate::data::event::parse(&format!("Attack {hero} テスト砲 {caster} 無抵抗\n")).unwrap();
+    crate::event_runtime::execute(&mut app, &script).unwrap();
+    let u = app
+        .database()
+        .unit_by_uid(&caster)
+        .expect("復活したユニットが盤面から消えた");
+    assert_eq!(u.damage, 0, "復活で全快していない: {:?}", app.messages());
+    assert!(!u.has_condition("復活"), "復活は 1 回で消費される");
+}
+
+/// 回帰: 吸収 (負のダメージ) で損傷が 0 未満 (HP が最大値超え) にならない
+/// (原典 `Unit.HP` は 0..=MaxHP に丸める)。
+#[test]
+fn apply_damage_never_goes_below_zero() {
+    let mut app = App::new();
+    enter_mapview_with_demo_map(&mut app);
+    place_player_unit(&mut app, "Hero", 2, 6);
+    let idx = 0;
+    app.database_mut().unit_instances[idx].damage = 10;
+    let out = app.apply_damage(idx, 100, -50);
+    assert_eq!(app.database().unit_instances[idx].damage, 0);
+    assert!(matches!(
+        out,
+        super::super::battle::DamageOutcome::Survived { .. }
+    ));
+}
+
+/// 回帰: 同じ座標に盤外 (格納中など) のユニットがいても、攻撃するのは盤上のユニット
+/// (原典 `MapDataForUnit` は盤上だけを見る)。
+#[test]
+fn attacker_lookup_ignores_off_map_unit_on_same_tile() {
+    let mut app = App::new();
+    enter_mapview_with_demo_map(&mut app);
+    // 盤外のユニットを先に登録しておく (武器なし)。
+    place_player_unit(&mut app, "Stored", 5, 6);
+    let stored = first_player_uid(&app);
+    app.database_mut().set_off_map(&stored, true);
+    place_player_unit(&mut app, "Hero", 5, 6);
+    add_weapon(&mut app, "Hero", 3000, 1);
+    let hero = app
+        .database()
+        .unit_instances
+        .iter()
+        .find(|u| u.unit_data_name == "Hero")
+        .unwrap()
+        .uid
+        .clone();
+    app.database_mut()
+        .unit_by_uid_mut(&hero)
+        .unwrap()
+        .add_condition(crate::Condition::new("必中", -1));
+    register_enemy_data(&mut app, "Foe");
+    let foe = app.database_mut().register_unit(crate::UnitInstance::new(
+        "Foe",
+        "PILOT",
+        crate::Party::Enemy,
+        6,
+        6,
+    ));
+    app.set_stage_state(crate::stage::StageState::Battle);
+    let ok = app.attack_unit_at(&hero, (6, 6), false, AttackOptions::default());
+    assert!(ok, "攻撃できなかった: {:?}", app.messages());
+    assert!(
+        app.database()
+            .unit_by_uid(&foe)
+            .is_none_or(|u| u.damage > 0),
+        "盤上の Hero で攻撃していない: {:?}",
+        app.messages()
+    );
 }

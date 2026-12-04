@@ -3,18 +3,24 @@
 use super::*;
 
 impl App {
-    /// 表示中の対話 UI（`Talk` / `Confirm`）。
+    /// 表示中の対話窓。エンジンのサブメニューが開いていればそれ
+    /// ([`Self::respond_dialog`] が先に回す側)、無ければスクリプトの対話。
     pub fn pending_dialog(&self) -> Option<&crate::dialog::PendingDialog> {
-        self.pending_dialog.as_ref()
+        self.engine_menu.as_ref().or(self.pending_dialog.as_ref())
     }
 
-    pub fn set_pending_dialog(&mut self, d: crate::dialog::PendingDialog) {
+    pub(crate) fn set_pending_dialog(&mut self, d: crate::dialog::PendingDialog) {
         self.pending_dialog = Some(d);
+    }
+
+    /// エンジンのサブメニューの窓を出す (`engine_modal` と対で使う)。
+    pub(super) fn set_engine_menu(&mut self, d: crate::dialog::PendingDialog) {
+        self.engine_menu = Some(d);
     }
 
     /// Talk の段階表示 (`:`) の残りページを設定する。`speaker` は継続ページ共通の
     /// 話者名。先頭ページは別途 `set_pending_dialog` で出す想定。
-    pub fn set_talk_pages(&mut self, speaker: String, pages: Vec<String>) {
+    pub(crate) fn set_talk_pages(&mut self, speaker: String, pages: Vec<String>) {
         self.talk_pages_speaker = speaker;
         self.talk_pages = pages;
     }
@@ -23,8 +29,22 @@ impl App {
     /// SRC `Cancel` コマンドや、シナリオ強制中断時に使う。`respond_dialog` と
     /// 違い script_var への結果代入は行わない。戻り値はキャンセル対象が
     /// 存在したか。
-    pub fn cancel_pending_dialog(&mut self) -> bool {
+    pub(crate) fn cancel_pending_dialog(&mut self) -> bool {
         self.pending_dialog.take().is_some()
+    }
+
+    /// 開いているエンジン側のサブメニューの種類。応答をどこへ回すかはここで決める。
+    pub(crate) fn engine_modal_kind(&self) -> Option<crate::modal::EngineModalKind> {
+        use crate::modal::EngineModalKind;
+        Some(match self.engine_modal.as_ref()? {
+            EngineModal::Spirit(_) => EngineModalKind::Spirit,
+            EngineModal::Transform(_) => EngineModalKind::Transform,
+            EngineModal::Ability(_) => EngineModalKind::Ability,
+            EngineModal::Launch(_) => EngineModalKind::Launch,
+            EngineModal::MapWeapon(_) => EngineModalKind::MapWeapon,
+            EngineModal::Reaction(_) => EngineModalKind::Reaction,
+            EngineModal::WeaponSelect(_) => EngineModalKind::WeaponSelect,
+        })
     }
 
     /// 対話 UI に応答してスクリプトを再開する。
@@ -34,33 +54,19 @@ impl App {
     ///
     /// 戻り値: 応答した dialog がある場合 true。
     pub fn respond_dialog(&mut self, choice: u32) -> bool {
-        // 精神コマンドのサブメニューは SP 消費 / condition 付与へ委譲。
-        if self.pending_spirit.is_some() {
-            return self.resolve_spirit(choice);
-        }
-        // 変形先サブメニューは形態変更へ委譲。
-        if self.pending_transform.is_some() {
-            return self.resolve_transform(choice);
-        }
-        // アビリティ一覧サブメニューは効果適用へ委譲。
-        if self.pending_ability.is_some() {
-            return self.resolve_ability(choice);
-        }
-        // 発進サブメニューは格納ユニットの出撃へ委譲。
-        if self.pending_launch.is_some() {
-            return self.resolve_launch(choice);
-        }
-        // マップ兵器一覧サブメニューは目標地点選択へ委譲。
-        if self.pending_map_weapon.is_some() {
-            return self.resolve_map_weapon(choice);
-        }
-        // 反撃モードのメニューは戦闘解決へ委譲 (script_var ではなく攻撃を実行)。
-        if self.pending_reaction.is_some() {
-            return self.resolve_reaction(choice);
-        }
-        // 武器選択メニューは選んだ武器で攻撃解決へ委譲。
-        if self.pending_weapon_select.is_some() {
-            return self.resolve_weapon_select(choice);
+        // エンジン自身のサブメニューは、それぞれの処理へ委譲する
+        // (script_var への代入ではなく SP 消費・攻撃解決などを行う)。
+        if let Some(kind) = self.engine_modal_kind() {
+            use crate::modal::EngineModalKind;
+            return match kind {
+                EngineModalKind::Spirit => self.resolve_spirit(choice),
+                EngineModalKind::Transform => self.resolve_transform(choice),
+                EngineModalKind::Ability => self.resolve_ability(choice),
+                EngineModalKind::Launch => self.resolve_launch(choice),
+                EngineModalKind::MapWeapon => self.resolve_map_weapon(choice),
+                EngineModalKind::Reaction => self.resolve_reaction(choice),
+                EngineModalKind::WeaponSelect => self.resolve_weapon_select(choice),
+            };
         }
         let Some(d) = self.pending_dialog.take() else {
             return false;
@@ -131,10 +137,7 @@ impl App {
         }
         // スクリプト再開（失敗しても無視: シナリオ次第）。完了していれば
         // run_loop が `on_script_completed` で flow 継続を消化する。
-        let _ = crate::event_runtime::resume(self);
-        self.on_script_completed();
-        self.return_from_intermission_subcommand_if_idle();
-        self.auto_progress_stage_state_if_idle();
+        self.resume_after_modal();
         true
     }
 
@@ -152,13 +155,7 @@ impl App {
         // 対象は Hotpoint 付き `Wait Click` (store_value Menu + hotpoints) と、
         // 描画なしの `WaitClick` のみ。Talk / Confirm / Ask / Input は右クリックを
         // 無視する (左クリック判定 `is_hotpoint_menu` と同じ条件で線引き)。
-        let is_hotpoint_menu = matches!(
-            self.pending_dialog,
-            Some(crate::dialog::PendingDialog::Menu {
-                store_value: true,
-                ..
-            })
-        ) && !self.hotpoints.is_empty();
+        let is_hotpoint_menu = self.awaits_hotpoint_click();
         let is_wait_click = matches!(
             self.pending_dialog,
             Some(crate::dialog::PendingDialog::WaitClick)
@@ -175,10 +172,7 @@ impl App {
         }
         // KeyState(2) (右ボタン) を立てる。スクリプト再開後に評価される。
         self.set_wait_click_right(true);
-        let _ = crate::event_runtime::resume(self);
-        self.on_script_completed();
-        self.return_from_intermission_subcommand_if_idle();
-        self.auto_progress_stage_state_if_idle();
+        self.resume_after_modal();
         true
     }
 
@@ -198,10 +192,7 @@ impl App {
                 return false;
             }
         }
-        let _ = crate::event_runtime::resume(self);
-        self.on_script_completed();
-        self.return_from_intermission_subcommand_if_idle();
-        self.auto_progress_stage_state_if_idle();
+        self.resume_after_modal();
         true
     }
 }

@@ -5,11 +5,11 @@
 
 use web_sys::CanvasRenderingContext2d;
 
-use src_core::data::terrain;
 use src_core::scene::configuration::{
     ConfigurationLayout, LabelledControl, CAPTION as CFG_CAPTION, CONFIG_HEIGHT, CONFIG_WIDTH,
     TITLE_BAR_HEIGHT,
 };
+use src_core::scene::frame::FrameView;
 use src_core::scene::map_view::{
     MAP_VIEW_HEIGHT, MAP_VIEW_WIDTH, STATUS_PANEL_H, STATUS_PANEL_WIDTH, STATUS_PANEL_X,
     STATUS_PANEL_Y, TILE_SIZE, VIEW_TILES_X, VIEW_TILES_Y,
@@ -36,34 +36,35 @@ use crate::assets::Assets;
 
 const JP_SANS: &str = "'ＭＳ Ｐゴシック', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI', sans-serif";
 
-#[allow(clippy::too_many_arguments)]
-pub fn draw_scene(
-    ctx: &CanvasRenderingContext2d,
-    scene: Scene,
-    assets: &Assets,
-    settings: &Settings,
-    database: &GameDatabase,
-    cursor: Option<(u32, u32)>,
-    turn: Turn,
-    scroll: (u32, u32),
-    stage: &str,
-    last_message: Option<&str>,
-    selected_weapon_idx: usize,
-    pending_dialog: Option<&src_core::PendingDialog>,
-    script_overlay: &src_core::ScriptOverlay,
-    command_menu: Option<&src_core::CommandMenu>,
-    action_mode: src_core::ActionMode,
-    hotpoints: &[src_core::event_runtime::HotpointEntry],
-    intermission_items: &[String],
-    intermission_cursor: usize,
-    battle_anim: Option<&src_core::BattleAnim>,
-    move_anim: Option<&src_core::MoveAnim>,
-    unit_detail: Option<&StatusDetail>,
-    reaction_data: Option<&src_core::scene::reaction::ReactionWindowData>,
-    weapon_select_data: Option<&src_core::scene::weapon_select::WeaponSelectWindowData>,
-    status_panel: Option<&src_core::scene::map_view::StatusPanelView>,
-    map_attack_tiles: Option<&src_core::scene::map_view::MapAttackTiles>,
-) {
+/// 1 フレームを描く。入力は core が組み立てた [`FrameView`] だけ。
+pub fn draw_scene(ctx: &CanvasRenderingContext2d, assets: &Assets, frame: &FrameView) {
+    let FrameView {
+        scene,
+        settings,
+        database,
+        cursor,
+        turn,
+        scroll,
+        stage,
+        last_message,
+        selected_weapon_idx,
+        dialog: pending_dialog,
+        script_overlay,
+        command_menu,
+        hotpoints,
+        intermission_cursor,
+        battle_anim,
+        move_anim,
+        ..
+    } = *frame;
+    let action_mode = frame.action_mode.clone();
+    let intermission_items = frame.intermission_items.as_slice();
+    let unit_detail = frame.unit_detail.as_ref();
+    let reaction_data = frame.reaction.as_ref();
+    let weapon_select_data = frame.weapon_select.as_ref();
+    let status_panel = frame.status_panel.as_ref();
+    let map_attack_tiles = frame.map_attack_tiles.as_ref();
+    let target_tiles = frame.target_tiles.as_ref();
     clear(ctx, "#2a2a30"); // 周囲のレターボックスは暗色
     match scene {
         Scene::Title => draw_title(ctx, assets),
@@ -100,7 +101,14 @@ pub fn draw_scene(
                     status_panel,
                 );
                 // 行動済みユニットのグレーアウト + ActionMode 範囲オーバーレイ
-                draw_action_overlays(ctx, database, scroll, action_mode, map_attack_tiles);
+                draw_action_overlays(
+                    ctx,
+                    database,
+                    scroll,
+                    action_mode,
+                    map_attack_tiles,
+                    target_tiles,
+                );
                 // .eve スクリプトの蓄積描画コマンドは MapView のみで表示。
                 // 設定画面 / タイトルへの透過を防ぐ。
                 draw_script_overlay(ctx, script_overlay, assets);
@@ -136,13 +144,8 @@ pub fn draw_scene(
         // Wait Click + Hotpoint 経由で生成された Menu (`store_value=true`) は、
         // ユーザがキャンバス上の Hotpoint を直接クリックして選ぶ前提なので、
         // ダイアログオーバーレイを描画しないでおく。
-        if let src_core::PendingDialog::Menu {
-            store_value: true, ..
-        } = d
-        {
-            if !hotpoints.is_empty() {
-                return;
-            }
+        if d.awaits_hotpoint(hotpoints) {
+            return;
         }
         draw_dialog_overlay(ctx, d, assets, database);
     }
@@ -156,10 +159,11 @@ fn draw_action_overlays(
     scroll: (u32, u32),
     action_mode: src_core::ActionMode,
     map_attack_tiles: Option<&src_core::scene::map_view::MapAttackTiles>,
+    target_tiles: Option<&src_core::scene::map_view::TargetTiles>,
 ) {
-    let Some(map) = database.map.as_ref() else {
+    if database.map.is_none() {
         return;
-    };
+    }
     let (sx, sy) = scroll;
     // draw_map_view と同じオフセット計算 (canvas 中央寄せ)
     let ox = (i64::from(CANVAS_WIDTH) - i64::from(MAP_VIEW_WIDTH)) / 2;
@@ -210,127 +214,22 @@ fn draw_action_overlays(
                 );
             }
         }
-        ActionMode::AttackSelect { uid, .. } => {
-            // 武器射程範囲を簡易ハイライト（uid で実体解決、任意武器の min/max マンハッタン）
-            if let Some(u) = database.unit_by_uid(&uid) {
-                let unit_pos = (u.x, u.y);
-                if let Some(def) = database.unit_by_name(&u.unit_data_name) {
-                    let max_range = def.weapons.iter().map(|w| w.max_range).max().unwrap_or(0);
-                    for dy in -max_range..=max_range {
-                        for dx in -max_range..=max_range {
-                            let d = dx.abs() + dy.abs();
-                            if d == 0 || d > max_range {
-                                continue;
-                            }
-                            // 少なくとも 1 武器の射程内？
-                            let any = def
-                                .weapons
-                                .iter()
-                                .any(|w| d >= w.min_range && d <= w.max_range);
-                            if !any {
-                                continue;
-                            }
-                            let nx = unit_pos.0 as i32 + dx;
-                            let ny = unit_pos.1 as i32 + dy;
-                            if nx < 0 || ny < 0 {
-                                continue;
-                            }
-                            let (rx, ry) = (nx as u32, ny as u32);
-                            if rx >= map.width || ry >= map.height || !in_view(rx, ry) {
-                                continue;
-                            }
-                            let (px, py) = to_screen(rx, ry);
-                            ctx.set_fill_style_str("rgba(229,57,53,0.40)");
-                            ctx.fill_rect(
-                                px as f64,
-                                py as f64,
-                                f64::from(TILE_SIZE),
-                                f64::from(TILE_SIZE),
-                            );
-                        }
-                    }
-                }
-            }
-        }
-        ActionMode::SpiritTarget {
-            caster,
-            target_enemy,
-            ..
-        } => {
-            // 精神コマンドの対象候補をハイライト (味方=緑 / 敵=赤)。
-            if let Some(cp) = database.unit_by_uid(&caster).map(|u| u.party) {
-                let color = if target_enemy {
-                    "rgba(229,57,53,0.40)"
-                } else {
-                    "rgba(76,175,80,0.45)"
-                };
-                for u in &database.unit_instances {
-                    let valid = if target_enemy {
-                        cp.is_hostile_to(u.party)
-                    } else {
-                        cp.is_ally_of(u.party)
-                    };
-                    if !valid || !in_view(u.x, u.y) {
+        ActionMode::AttackSelect { .. }
+        | ActionMode::SpiritTarget { .. }
+        | ActionMode::SupportTarget { .. }
+        | ActionMode::AbilityTarget { .. } => {
+            // 対象選択: core が受付と同じ判定で求めたマスを塗る (敵対象=赤 / 味方対象=緑)。
+            if let Some(t) = target_tiles {
+                use src_core::scene::map_view::TargetTint;
+                ctx.set_fill_style_str(match t.tint {
+                    TargetTint::Hostile => "rgba(229,57,53,0.40)",
+                    TargetTint::Friendly => "rgba(76,175,80,0.45)",
+                });
+                for &(rx, ry) in &t.tiles {
+                    if !in_view(rx, ry) {
                         continue;
                     }
-                    let (px, py) = to_screen(u.x, u.y);
-                    ctx.set_fill_style_str(color);
-                    ctx.fill_rect(
-                        px as f64,
-                        py as f64,
-                        f64::from(TILE_SIZE),
-                        f64::from(TILE_SIZE),
-                    );
-                }
-            }
-        }
-        ActionMode::SupportTarget { caster, .. } => {
-            // 修理 / 補給 の対象候補 (隣接する味方ユニット) を緑でハイライト。
-            if let Some(c) = database.unit_by_uid(&caster) {
-                let cparty = c.party;
-                let (cx, cy) = (c.x as i32, c.y as i32);
-                for u in &database.unit_instances {
-                    if u.off_map || u.uid == caster {
-                        continue;
-                    }
-                    let d = (u.x as i32 - cx).abs() + (u.y as i32 - cy).abs();
-                    if d != 1 || !cparty.is_ally_of(u.party) || !in_view(u.x, u.y) {
-                        continue;
-                    }
-                    let (px, py) = to_screen(u.x, u.y);
-                    ctx.set_fill_style_str("rgba(76,175,80,0.45)");
-                    ctx.fill_rect(
-                        px as f64,
-                        py as f64,
-                        f64::from(TILE_SIZE),
-                        f64::from(TILE_SIZE),
-                    );
-                }
-            }
-        }
-        ActionMode::AbilityTarget {
-            caster,
-            ability_idx,
-        } => {
-            // アビリティの対象候補 (射程内の味方ユニット) を緑でハイライト。
-            if let Some(c) = database.unit_by_uid(&caster) {
-                let range = database
-                    .unit_by_name(&c.unit_data_name)
-                    .and_then(|d| d.abilities.get(ability_idx))
-                    .map(|a| a.range)
-                    .unwrap_or(0);
-                let cparty = c.party;
-                let (cx, cy) = (c.x as i32, c.y as i32);
-                for u in &database.unit_instances {
-                    if u.off_map {
-                        continue;
-                    }
-                    let d = (u.x as i32 - cx).abs() + (u.y as i32 - cy).abs();
-                    if d > range || !cparty.is_ally_of(u.party) || !in_view(u.x, u.y) {
-                        continue;
-                    }
-                    let (px, py) = to_screen(u.x, u.y);
-                    ctx.set_fill_style_str("rgba(76,175,80,0.45)");
+                    let (px, py) = to_screen(rx, ry);
                     ctx.fill_rect(
                         px as f64,
                         py as f64,
@@ -2550,16 +2449,11 @@ fn draw_status_panel(
         // ユニットがいないマス: 地形のみ表示。
         if let Some(map) = database.map.as_ref() {
             if cx < map.width && cy < map.height {
-                if let Some(t) = terrain::lookup(map.cell(cx, cy).terrain_id) {
+                // シナリオの terrain.txt を優先する (命中・移動の判定と同じ値)。
+                let tid = map.cell(cx, cy).terrain_id;
+                if let Some(name) = database.terrain_name(tid) {
                     ctx.set_font(&format!("11px {JP_SANS}"));
-                    lv(
-                        ctx,
-                        pad_x,
-                        y,
-                        "地形",
-                        34.0,
-                        &format!("{} ({},{})", t.name, cx, cy),
-                    );
+                    lv(ctx, pad_x, y, "地形", 34.0, &format!("{name} ({cx},{cy})"));
                     y += 16.0;
                     lv(
                         ctx,
@@ -2567,7 +2461,11 @@ fn draw_status_panel(
                         y,
                         "移動",
                         34.0,
-                        &format!("{}  回避 {:+}%", t.move_cost, t.hit_mod),
+                        &format!(
+                            "{}  回避 {:+}%",
+                            database.terrain_move_cost(tid),
+                            database.terrain_hit_mod(tid)
+                        ),
                     );
                 }
             }
@@ -2708,7 +2606,7 @@ fn draw_status_panel(
         if let Some(map) = database.map.as_ref() {
             if cx < map.width && cy < map.height {
                 let tid = map.cell(cx, cy).terrain_id;
-                if let Some(t) = terrain::lookup(tid) {
+                if let Some(name) = database.terrain_name(tid) {
                     let hit = database.terrain_hit_mod(tid);
                     let eff = if hit != 0 {
                         format!("  回避{hit:+}%")
@@ -2717,7 +2615,7 @@ fn draw_status_panel(
                     };
                     ctx.set_fill_style_str(LABEL);
                     ctx.set_font(&format!("10px {JP_SANS}"));
-                    let _ = ctx.fill_text(&format!("{}{}", t.name, eff), pad_x, y);
+                    let _ = ctx.fill_text(&format!("{name}{eff}"), pad_x, y);
                     y += 13.0;
                 }
             }
@@ -2809,7 +2707,7 @@ fn draw_status_panel(
 
     // ===== 武器ブロック (攻撃 / 射程 を右寄せ 2 カラム) =====
     // 戦闘予測行はパネル末尾に出すので、表示される場合のみ 1 行ぶん確保する。
-    // 戦闘予測は src-core が実際の攻撃と同じ組み立てで求める (`App::status_panel_view`)。
+    // 戦闘予測は src-core が実際の攻撃と同じ組み立てで求める (`scene::map_view::status_panel_view`)。
     // 160px パネル幅に収まる短縮形 (相手愛称・命中率・与ダメージ)。
     let preview = view.and_then(|v| v.forecast.as_ref()).map(|f| {
         format!(

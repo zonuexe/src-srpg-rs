@@ -2,53 +2,50 @@
 
 use super::*;
 
-pub(super) fn exec(app: &mut App, c: &Cmd) -> Option<Result<usize, ScriptError>> {
-    Some(match c.lname.as_str() {
-        "effect" => exec_effect(app, c),
-        "sepia" | "monotone" | "colorfilter" => exec_sepia(app, c),
-        "whiteout" => exec_whiteout(app, c),
-        "whitein" => exec_whitein(app, c),
-        "showimage" => exec_showimage(app, c),
-        "show" => exec_show(app, c),
-        "hide" => exec_hide(app, c),
-        "refresh" => exec_refresh(app, c),
-        "hotpointstring" => exec_hotpointstring(app, c),
-        "hotpoint" => exec_hotpoint(app, c),
-        "clearpicture" => exec_clearpicture(app, c),
-        "clearobj" => exec_clearobj(app, c),
-        "font" => exec_font(app, c),
-        "paintstring" | "paintstringr" | "paintsysstring" => exec_paintstring(app, c),
-        "paintpicture" => exec_paintpicture(app, c),
-        "color" => exec_color(app, c),
-        "drawwidth" => exec_drawwidth(app, c),
-        "cls" => exec_cls(app, c),
-        "savescreen" => exec_savescreen(app, c),
-        "loadscreen" => exec_loadscreen(app, c),
-        "playflash" => exec_playflash(app, c),
-        "stopflash" | "clearflash" => exec_stopflash(app, c),
-        "sunset" => exec_sunset(app, c),
-        "noon" => exec_noon(app, c),
-        "night" => exec_night(app, c),
-        "changeunitbitmap" => exec_changeunitbitmap(app, c),
-        "changepilotbitmap" => exec_changepilotbitmap(app, c),
-        "renameterm" => exec_renameterm(app, c),
-        "setwindowframewidth" => exec_setwindowframewidth(app, c),
-        "setwindowcolor" => exec_setwindowcolor(app, c),
-        "setstatusstringcolor" => exec_setstatusstringcolor(app, c),
-        "fillstyle" => exec_fillstyle(app, c),
-        "background" | "drawoption" | "renametitle" | "renamebgm" | "freememory" | "exec"
-        | "make" | "playmovie" | "redraw" | "setbackground" => exec_background(app, c),
-        "line" => exec_line(app, c),
-        "pset" => exec_pset(app, c),
-        "circle" => exec_circle(app, c),
-        "oval" => exec_oval(app, c),
-        "arc" => exec_arc(app, c),
-        "polygon" => exec_polygon(app, c),
-        "fillcolor" => exec_fillcolor(app, c),
-        "fadeout" => exec_fadeout(app, c),
-        "fadein" => exec_fadein(app, c),
-        _ => return None,
-    })
+command_table! {
+    "effect" => exec_effect(app, c),
+    "sepia" | "monotone" | "colorfilter" => exec_sepia(app, c),
+    "whiteout" => exec_whiteout(app, c),
+    "whitein" => exec_whitein(app, c),
+    "showimage" => exec_showimage(app, c),
+    "show" => exec_show(app, c),
+    "hide" => exec_hide(app, c),
+    "refresh" => exec_refresh(app, c),
+    "hotpointstring" => exec_hotpointstring(app, c),
+    "hotpoint" => exec_hotpoint(app, c),
+    "clearpicture" => exec_clearpicture(app, c),
+    "clearobj" => exec_clearobj(app, c),
+    "font" => exec_font(app, c),
+    "paintstring" | "paintstringr" | "paintsysstring" => exec_paintstring(app, c),
+    "paintpicture" => exec_paintpicture(app, c),
+    "color" => exec_color(app, c),
+    "drawwidth" => exec_drawwidth(app, c),
+    "cls" => exec_cls(app, c),
+    "savescreen" => exec_savescreen(app, c),
+    "loadscreen" => exec_loadscreen(app, c),
+    "playflash" => exec_playflash(app, c),
+    "stopflash" | "clearflash" => exec_stopflash(app, c),
+    "sunset" => exec_sunset(app, c),
+    "noon" => exec_noon(app, c),
+    "night" => exec_night(app, c),
+    "changeunitbitmap" => exec_changeunitbitmap(app, c),
+    "changepilotbitmap" => exec_changepilotbitmap(app, c),
+    "renameterm" => exec_renameterm(app, c),
+    "setwindowframewidth" => exec_setwindowframewidth(app, c),
+    "setwindowcolor" => exec_setwindowcolor(app, c),
+    "setstatusstringcolor" => exec_setstatusstringcolor(app, c),
+    "fillstyle" => exec_fillstyle(app, c),
+    "background" | "drawoption" | "renametitle" | "renamebgm" | "freememory" | "exec"
+    | "make" | "playmovie" | "redraw" | "setbackground" => exec_background(app, c),
+    "line" => exec_line(app, c),
+    "pset" => exec_pset(app, c),
+    "circle" => exec_circle(app, c),
+    "oval" => exec_oval(app, c),
+    "arc" => exec_arc(app, c),
+    "polygon" => exec_polygon(app, c),
+    "fillcolor" => exec_fillcolor(app, c),
+    "fadeout" => exec_fadeout(app, c),
+    "fadein" => exec_fadein(app, c),
 }
 
 fn exec_effect(_app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
@@ -214,7 +211,7 @@ fn exec_hotpoint(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     }
     let name = xargs[0].clone();
     // 座標 / サイズは原典どおり `GetArgAsLong`。
-    let num = |i: usize| c.long(app, i).unwrap_or(0) as i32;
+    let mut num = |i: usize| c.long(app, i).unwrap_or(0) as i32;
     let (x, y, w, h) = (num(1), num(2), num(3), num(4));
     let invisible = xargs
         .get(5)
@@ -244,7 +241,7 @@ fn exec_clearpicture(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     // `ClearPicture x1 y1 x2 y2` (原典 `ExecClearPictureCmd` の 4 引数形。座標は
     // `GetArgAsLong`) は矩形の内側だけを消す。
     if c.xargs.len() == 4 {
-        let n = |i: usize| c.long(app, i).unwrap_or(0) as f64;
+        let mut n = |i: usize| c.long(app, i).unwrap_or(0) as f64;
         let (x1, y1, x2, y2) = (n(0), n(1), n(2), n(3));
         app.script_overlay_mut()
             .push(crate::script_overlay::DrawCmd::ClearRect { x1, y1, x2, y2 });
@@ -640,12 +637,7 @@ fn exec_changeunitbitmap(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     } else {
         (app.selected_unit_for_event().to_string(), xargs[0].clone())
     };
-    if let Some(u) = app
-        .database_mut()
-        .unit_instances
-        .iter_mut()
-        .find(|u| matches_unit_handle(u, &unit_key))
-    {
+    if let Some(u) = app.database_mut().unit_by_handle_mut(&unit_key) {
         match bitmap.as_str() {
             "非表示" => u.is_bitmap_hidden = true,
             "非表示解除" => u.is_bitmap_hidden = false,

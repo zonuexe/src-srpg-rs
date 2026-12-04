@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(super) fn eval(app: &App, c: &FnCall) -> Option<Option<String>> {
+pub(super) fn eval(app: &mut App, c: &FnCall) -> Option<Option<String>> {
     Some(match c.canon.as_str() {
         "HP" => fn_hp(app, c),
         "MaxHP" => fn_max_hp(app, c),
@@ -51,7 +51,7 @@ pub(super) fn eval(app: &App, c: &FnCall) -> Option<Option<String>> {
 // unit が解決できなければ **数値 0 (= "0")** を返す (literal を残さない)。
 // 旧実装は `find_unit().map(...)` で None フォールスルーしていたため、
 // 未解決 unit で式が展開されず literal が残る問題があった。
-fn fn_hp(app: &App, c: &FnCall) -> Option<String> {
+fn fn_hp(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     Some(
         find_unit(app, args.first().copied().unwrap_or(""))
@@ -63,7 +63,7 @@ fn fn_hp(app: &App, c: &FnCall) -> Option<String> {
     )
 }
 
-fn fn_max_hp(app: &App, c: &FnCall) -> Option<String> {
+fn fn_max_hp(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     Some(
         find_unit(app, args.first().copied().unwrap_or(""))
@@ -72,7 +72,7 @@ fn fn_max_hp(app: &App, c: &FnCall) -> Option<String> {
     )
 }
 
-fn fn_en(app: &App, c: &FnCall) -> Option<String> {
+fn fn_en(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     Some(
         find_unit(app, args.first().copied().unwrap_or(""))
@@ -84,7 +84,7 @@ fn fn_en(app: &App, c: &FnCall) -> Option<String> {
     )
 }
 
-fn fn_max_en(app: &App, c: &FnCall) -> Option<String> {
+fn fn_max_en(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     Some(
         find_unit(app, args.first().copied().unwrap_or(""))
@@ -93,7 +93,7 @@ fn fn_max_en(app: &App, c: &FnCall) -> Option<String> {
     )
 }
 
-fn fn_armor(app: &App, c: &FnCall) -> Option<String> {
+fn fn_armor(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     Some(
         find_unit(app, args.first().copied().unwrap_or(""))
@@ -102,7 +102,7 @@ fn fn_armor(app: &App, c: &FnCall) -> Option<String> {
     )
 }
 
-fn fn_mobility(app: &App, c: &FnCall) -> Option<String> {
+fn fn_mobility(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     Some(
         find_unit(app, args.first().copied().unwrap_or(""))
@@ -111,7 +111,7 @@ fn fn_mobility(app: &App, c: &FnCall) -> Option<String> {
     )
 }
 
-fn fn_speed(app: &App, c: &FnCall) -> Option<String> {
+fn fn_speed(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     Some(
         find_unit(app, args.first().copied().unwrap_or(""))
@@ -120,7 +120,7 @@ fn fn_speed(app: &App, c: &FnCall) -> Option<String> {
     )
 }
 
-fn fn_action(app: &App, c: &FnCall) -> Option<String> {
+fn fn_action(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `Action(unit)` — 残り行動数。`has_acted` で 0/1 判定。
     // SRC.Sharp は二回行動等を考慮するが、本実装は最大 1 で十分。
@@ -132,7 +132,7 @@ fn fn_action(app: &App, c: &FnCall) -> Option<String> {
     Some(n.to_string())
 }
 
-fn fn_damage(app: &App, c: &FnCall) -> Option<String> {
+fn fn_damage(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `Damage(unit)` — 損傷率 %  = damage * 100 / max_hp。
     // 0 = 無傷、100 = 破壊済。未解決 unit は 0。
@@ -150,7 +150,7 @@ fn fn_damage(app: &App, c: &FnCall) -> Option<String> {
     Some(pct.to_string())
 }
 
-fn fn_condition(app: &App, c: &FnCall) -> Option<String> {
+fn fn_condition(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `Condition(unit, status)` — unit が status の影響下なら 1。
     // status は精神/状態異常名 (`熱血` / `麻痺` 等)。`HasStatus` の
@@ -167,7 +167,7 @@ fn fn_condition(app: &App, c: &FnCall) -> Option<String> {
     Some(if has { "1" } else { "0" }.to_string())
 }
 
-fn fn_status(app: &App, c: &FnCall) -> Option<String> {
+fn fn_status(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `Status(unit)` — ユニットの状態文字列 (SRC `ユニット情報関数.md`):
     //   - `出撃` ─ マップ上に存在
@@ -187,7 +187,7 @@ fn fn_status(app: &App, c: &FnCall) -> Option<String> {
     })
 }
 
-fn fn_bullet(app: &App, c: &FnCall) -> Option<String> {
+fn fn_bullet(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `Bullet(unit, weapon)` — 残弾数。-1 (無限弾) の武器は -1 を返す。
     // 未解決 unit / 武器名不一致は 0。
@@ -217,7 +217,7 @@ fn fn_bullet(app: &App, c: &FnCall) -> Option<String> {
     Some(n.to_string())
 }
 
-fn fn_max_bullet(app: &App, c: &FnCall) -> Option<String> {
+fn fn_max_bullet(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `MaxBullet(unit, weapon)` — 武器の最大弾数。データ参照のみ。
     if args.len() < 2 {
@@ -237,7 +237,7 @@ fn fn_max_bullet(app: &App, c: &FnCall) -> Option<String> {
     Some(n.to_string())
 }
 
-fn fn_has_item(app: &App, c: &FnCall) -> Option<String> {
+fn fn_has_item(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     if args.len() < 2 {
         return None;
@@ -248,7 +248,7 @@ fn fn_has_item(app: &App, c: &FnCall) -> Option<String> {
     Some(if has { "1" } else { "0" }.to_string())
 }
 
-fn fn_has_status(app: &App, c: &FnCall) -> Option<String> {
+fn fn_has_status(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     if args.len() < 2 {
         return None;
@@ -259,7 +259,7 @@ fn fn_has_status(app: &App, c: &FnCall) -> Option<String> {
     Some(if has { "1" } else { "0" }.to_string())
 }
 
-fn fn_terrain_id(app: &App, c: &FnCall) -> Option<String> {
+fn fn_terrain_id(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // 範囲外 / 引数不正 / マップ未定義 はすべて "0" を返す
     // (literal `TerrainId(...)` を残さない)。SRC.Sharp 同等の
@@ -282,7 +282,7 @@ fn fn_terrain_id(app: &App, c: &FnCall) -> Option<String> {
     Some(m.cell(x, y).terrain_id.to_string())
 }
 
-fn fn_rank(app: &App, c: &FnCall) -> Option<String> {
+fn fn_rank(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `Rank(unit)` — SRC ユニットランク (`RankUpコマンド` / `BossRankコマンド`
     // で `__rank_<unit>` に蓄積)。未設定なら 0。
@@ -297,7 +297,7 @@ fn fn_rank(app: &App, c: &FnCall) -> Option<String> {
     })
 }
 
-fn fn_partner(app: &App, c: &FnCall) -> Option<String> {
+fn fn_partner(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `Partner(num)` (原典 `Expression.bas`): 0 はイベントの対象ユニット、1 以上は攻撃中の
     // 合体技の num 番目のパートナーの ID。いなければ空文字。
@@ -311,13 +311,13 @@ fn fn_partner(app: &App, c: &FnCall) -> Option<String> {
     Some(partner.cloned().unwrap_or_default())
 }
 
-fn fn_count_partner(app: &App, c: &FnCall) -> Option<String> {
+fn fn_count_partner(app: &mut App, c: &FnCall) -> Option<String> {
     let _ = c;
     // `CountPartner()`: 攻撃中の合体技のパートナーの数。
     Some(app.selected_partners().len().to_string())
 }
 
-fn fn_is_equiped(app: &App, c: &FnCall) -> Option<String> {
+fn fn_is_equiped(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `IsEquiped(unit, item)` — 指定アイテム装備中なら 1、未装備なら 0。
     // 既存の `HasItem` と同様だが、IsEquiped は SRC.NET 正典名。
@@ -331,7 +331,7 @@ fn fn_is_equiped(app: &App, c: &FnCall) -> Option<String> {
     Some(if has { "1" } else { "0" }.to_string())
 }
 
-fn fn_special_power(app: &App, c: &FnCall) -> Option<String> {
+fn fn_special_power(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `SpecialPower(unit, sp_name)` / `Mind(unit, sp_name)` — unit が指定 SP の影響下にあれば 1。
     // 本実装は SP buff を `conditions` テーブルに格納しているため、
@@ -347,7 +347,7 @@ fn fn_special_power(app: &App, c: &FnCall) -> Option<String> {
     Some(if has { "1" } else { "0" }.to_string())
 }
 
-fn fn_count_item(app: &App, c: &FnCall) -> Option<String> {
+fn fn_count_item(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `CountItem(unit)` — unit が装備しているアイテム総数。
     // 未解決 unit は 0。SRC.Sharp `Unit/Unit.cs::CountItem` 同等。
@@ -367,7 +367,7 @@ fn fn_count_item(app: &App, c: &FnCall) -> Option<String> {
     Some(n.to_string())
 }
 
-fn fn_wx(app: &App, c: &FnCall) -> Option<String> {
+fn fn_wx(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { name, args, .. } = *c;
     // `WX(unit_or_x)` / `WY(unit_or_y)` — マップウィンドウ上の表示座標。
     // 1 タイル = 32 px (本実装の `render.rs` 基準。SRC.NET は 24~32 可変
@@ -395,7 +395,7 @@ fn fn_wx(app: &App, c: &FnCall) -> Option<String> {
     Some("0".to_string())
 }
 
-fn fn_unit_id(app: &App, c: &FnCall) -> Option<String> {
+fn fn_unit_id(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `UnitID(name)` — SRC.Sharp `Unit/Unit.cs::UnitID` 同等:
     // unit を解決して unit の一意 ID を返す。uid が未設定なら
@@ -411,7 +411,7 @@ fn fn_unit_id(app: &App, c: &FnCall) -> Option<String> {
     Some(key)
 }
 
-fn fn_item(app: &App, c: &FnCall) -> Option<String> {
+fn fn_item(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `未装備` 指定で未装備在庫の num 番目のアイテム名を返す。
     let key = args.first()?.to_string();
@@ -434,7 +434,7 @@ fn fn_item(app: &App, c: &FnCall) -> Option<String> {
     }
 }
 
-fn fn_item_id(app: &App, c: &FnCall) -> Option<String> {
+fn fn_item_id(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `ItemID(unit, num)` — SRC `ユニット情報関数.md`:
     // ユニットが装備している num 番目のアイテムの ID を返す。
@@ -469,7 +469,7 @@ fn fn_item_id(app: &App, c: &FnCall) -> Option<String> {
 // (SRC の numeric passthrough 挙動)。本移植では真化前後・入手済みを区別する
 // 別テーブルを持たないため、3 系統とも同一のアイテム DB (`database().catalog.items`)
 // を引く。未登録名なら "0" を返す。
-fn fn_item_index(app: &App, c: &FnCall) -> Option<String> {
+fn fn_item_index(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     let name = args.first()?.to_string();
     let name = name.trim().trim_matches('"');
@@ -488,7 +488,7 @@ fn fn_item_index(app: &App, c: &FnCall) -> Option<String> {
     Some(idx.to_string())
 }
 
-fn fn_unit(app: &App, c: &FnCall) -> Option<String> {
+fn fn_unit(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `Unit(pilot_name_or_unit_id)` — SRC `ユニット情報関数.md`:
     // 指定パイロット (またはユニット ID) が乗っているユニットの名称を返す。
@@ -500,7 +500,7 @@ fn fn_unit(app: &App, c: &FnCall) -> Option<String> {
     Some(inst.unit_data_name.clone())
 }
 
-fn fn_party(app: &App, c: &FnCall) -> Option<String> {
+fn fn_party(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `Party(unit_or_pilot)` — 当該ユニット (パイロット名 / ユニット名 /
     // 変数経由) の所属勢力ラベル ("味方"/"友軍"/"敵"/"中立") を返す。
@@ -520,7 +520,7 @@ fn fn_party(app: &App, c: &FnCall) -> Option<String> {
     )
 }
 
-fn fn_morale(app: &App, c: &FnCall) -> Option<String> {
+fn fn_morale(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     let key = (args.first().copied().unwrap_or("")).to_string();
     let key = key.trim().trim_matches('"');
@@ -541,7 +541,7 @@ fn fn_morale(app: &App, c: &FnCall) -> Option<String> {
     Some("0".to_string())
 }
 
-fn fn_relation(app: &App, c: &FnCall) -> Option<String> {
+fn fn_relation(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `Relation(pilot_a, pilot_b)` — 2 パイロット間の好感度。
     // `SetRelation` で `__rel_<a>_<b>` に保存された値を読み出す。
@@ -560,19 +560,19 @@ fn fn_relation(app: &App, c: &FnCall) -> Option<String> {
     })
 }
 
-fn fn_x(app: &App, c: &FnCall) -> Option<String> {
+fn fn_x(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     Some(unit_or_point_coord(app, args.first().copied().unwrap_or(""), |(x, _)| x).to_string())
 }
 
-fn fn_y(app: &App, c: &FnCall) -> Option<String> {
+fn fn_y(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     Some(unit_or_point_coord(app, args.first().copied().unwrap_or(""), |(_, y)| y).to_string())
 }
 
 /// `X(arg)` / `Y(arg)` の値 (1 始まり)。`目標地点` は原典 `SelectedX` / `SelectedY`
 /// (未設定なら 0)、それ以外はユニットの位置 (見つからなければ 0)。
-fn unit_or_point_coord(app: &App, arg: &str, axis: impl Fn((u32, u32)) -> u32) -> i64 {
+fn unit_or_point_coord(app: &mut App, arg: &str, axis: impl Fn((u32, u32)) -> u32) -> i64 {
     if arg == "目標地点" {
         return app
             .selected_point()
@@ -581,7 +581,7 @@ fn unit_or_point_coord(app: &App, arg: &str, axis: impl Fn((u32, u32)) -> u32) -
     find_unit(app, arg).map_or(0, |u| coord::to_script(axis((u.x, u.y))))
 }
 
-fn fn_area(app: &App, c: &FnCall) -> Option<String> {
+fn fn_area(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `Area(unit)` — SRC 仕様: "地上"/"空中"/"水上"/"水中"/"宇宙" を返す。
     // SRC.Sharp `Expressions/Functions/Unit/Unit.cs::Area` 同等。
@@ -590,7 +590,7 @@ fn fn_area(app: &App, c: &FnCall) -> Option<String> {
     Some(app.database().unit_area(u))
 }
 
-fn fn_distance(app: &App, c: &FnCall) -> Option<String> {
+fn fn_distance(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `Distance(unitA, unitB)` — マンハッタン距離。いずれかが
     // 未解決の場合は 0 を返す (SRC.Sharp 同等)。
@@ -607,7 +607,7 @@ fn fn_distance(app: &App, c: &FnCall) -> Option<String> {
     Some(d.to_string())
 }
 
-fn fn_count(app: &App, c: &FnCall) -> Option<String> {
+fn fn_count(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `Count(prefix)` — 配列変数 `prefix[*]` の要素数を返す。
     // SRC.Sharp `Other.cs::Count` (line 6-83) 同等: 名前が
@@ -647,7 +647,7 @@ fn fn_count(app: &App, c: &FnCall) -> Option<String> {
     Some("0".to_string())
 }
 
-fn fn_exists(app: &App, c: &FnCall) -> Option<String> {
+fn fn_exists(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     let key = args.first()?;
     Some(
@@ -660,7 +660,7 @@ fn fn_exists(app: &App, c: &FnCall) -> Option<String> {
     )
 }
 
-fn fn_is_available(app: &App, c: &FnCall) -> Option<String> {
+fn fn_is_available(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `IsAvailable(unit, feature)` — unit が指定の特殊能力 (feature)
     // を持っているか。SRC.Sharp `Unit/Unit.cs::IsAvailable` 同等。
@@ -697,7 +697,7 @@ fn fn_is_available(app: &App, c: &FnCall) -> Option<String> {
     Some(if has { "1" } else { "0" }.to_string())
 }
 
-fn fn_is_defined(app: &App, c: &FnCall) -> Option<String> {
+fn fn_is_defined(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `IsDefined(name [, kind])` — SRC.Sharp
     // `Expressions/Functions/Other/Other.cs::IsDefined` 同等。

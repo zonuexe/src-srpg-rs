@@ -45,8 +45,8 @@ use crate::data::unit::{Size, UnitData};
 use crate::item_slot::SlotType;
 use crate::util::number::{format_num, format_with_pattern};
 use crate::util::text::{
-    fold_fullwidth_ascii, like_match, sjis_byte_len, sjis_instr, sjis_instrrev, sjis_left,
-    sjis_mid, sjis_right, str_display_width, to_fullwidth,
+    like_match, sjis_byte_len, sjis_instr, sjis_instrrev, sjis_left, sjis_mid, sjis_right,
+    str_display_width, to_fullwidth,
 };
 use crate::App;
 use crate::{Condition, Party, UnitInstance};
@@ -82,8 +82,9 @@ const MAX_CALL_ARGS: usize = 256;
 /// ユーザ応答時に `resume(app)` で続行する。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ScriptContext {
-    pub statements: Vec<EventStatement>,
-    pub labels: HashMap<String, usize>,
+    /// 起動時点のライブラリの全文 (`ScriptLibrary::statements` と `Rc` で共有)。
+    pub statements: std::rc::Rc<Vec<EventStatement>>,
+    pub labels: std::rc::Rc<HashMap<String, usize>>,
     pub pc: usize,
 }
 
@@ -101,6 +102,47 @@ pub struct HotpointEntry {
     /// `非表示` 修飾子付きで登録されたか（debug 表示用ヒント）。
     #[serde(default)]
     pub invisible: bool,
+}
+
+/// `Call` (とユーザ定義関数・暗黙の Call) で積むコールフレーム。`Return` で
+/// 呼び出し元の状態へ戻すための退避情報をまとめて持つ。
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CallFrame {
+    /// `Return` 後に実行を続ける pc。
+    pub return_pc: usize,
+    /// 呼び出し元の `Args(1)..Args(ArgNum)` (長さが呼び出し元の `ArgNum`)。
+    pub caller_args: Vec<String>,
+    /// 呼び出し元の `UpVar` 呼び出し回数。
+    pub caller_upvar_level: usize,
+    /// 呼び出し元で最初の `UpVar` を呼ぶ直前の `ArgNum`。
+    pub caller_upvar_base: usize,
+    /// このフレームで `Local` 宣言した変数と、宣言前の値 (`None` = 未定義)。
+    /// `Return` で逆順に巻き戻す。原典は `VarStack` + `VarIndex` で、`Return` が
+    /// `VarIndex` を戻すことで破棄する (`CmdData.cls::ExecLocalCmd`)。
+    pub sublocals: Vec<(String, Option<String>)>,
+}
+
+impl CallFrame {
+    /// 旧形式のセーブ (`script_call_stack` の `(return_pc, saved)` と
+    /// `script_sublocal_stack` の 1 要素) から復元する。`saved` の並びは
+    /// `[upvar_level, upvar_base_argnum, ArgNum, Args(1), ..., Args(ArgNum)]`。
+    pub(crate) fn from_legacy(
+        return_pc: usize,
+        saved: &[String],
+        sublocals: Vec<(String, Option<String>)>,
+    ) -> Self {
+        let num = |i: usize| saved.get(i).and_then(|s| s.parse::<usize>().ok());
+        let argnum = num(2).unwrap_or(0).min(MAX_CALL_ARGS);
+        Self {
+            return_pc,
+            caller_args: (0..argnum)
+                .map(|k| saved.get(3 + k).cloned().unwrap_or_default())
+                .collect(),
+            caller_upvar_level: num(0).unwrap_or(0),
+            caller_upvar_base: num(1).unwrap_or(0),
+            sublocals,
+        }
+    }
 }
 
 /// ループフレーム。`For var = start To end` / `ForEach var collection` を
@@ -199,14 +241,14 @@ pub fn library_append(app: &mut App, statements: &[EventStatement]) -> usize {
 
 /// `.eve` の式を文字列として評価する (原典 `GetValueAsString`)。
 /// 差分オラクル (`tools/oracle-diff`) と外部ツール向けの入口。
-pub fn eval_expression(app: &App, expr: &str) -> String {
+pub fn eval_expression(app: &mut App, expr: &str) -> String {
     eval::value_as_string(app, expr)
 }
 
 /// 1 行のコマンドを構文解析し、各引数の (文字列値, 整数値, 実数値の `FormatNum`) を返す (原典
 /// `GetArgAsString` / `GetArgAsLong` / `GetArgAsDouble`)。数値はコマンドと同じく評価済みの
 /// 文字列値から求める (`Cmd::long` / `Cmd::double`)。差分オラクル (`oracle_args`) 向けの入口。
-pub fn eval_command_args(app: &App, line: &str) -> Vec<(String, i64, String)> {
+pub fn eval_command_args(app: &mut App, line: &str) -> Vec<(String, i64, String)> {
     let Ok(stmts) = crate::data::event::parse(line) else {
         return Vec::new();
     };
@@ -225,7 +267,7 @@ pub fn eval_command_args(app: &App, line: &str) -> Vec<(String, i64, String)> {
 }
 
 /// `.eve` の `If` 条件式を評価する (原典 `AIfCmd.Evaluate`)。
-pub fn eval_if_condition(app: &App, expr: &str) -> bool {
+pub fn eval_if_condition(app: &mut App, expr: &str) -> bool {
     eval::if_condition(app, expr)
 }
 
@@ -249,50 +291,9 @@ pub fn evaluate_command_condition(app: &mut App, condition: Option<&str>) -> boo
     if cond.is_empty() {
         return true;
     }
-    // `Call(<label>)` サブ式を事前にサブルーチン同期実行で置換する。
-    // `.eve` 内の `Call(label)` 形式の条件式 (e.g. `Call(乗せ換え確認)`) を
-    // `call_label_sync_for_condition` で評価して返り値文字列に置換する。
-    let processed = if cond.to_ascii_lowercase().contains("call(") {
-        preprocess_call_expressions_in_condition(app, cond)
-    } else {
-        cond.to_string()
-    };
-    let processed = preprocess_user_functions(app, &processed);
-    // 原典 `Command.bas`: `GetValueAsLong(.Para(4)) <> 0`。
-    eval::value_as_long(app, &processed) != 0
-}
-
-/// 条件式文字列中の `Call(<label>)` パターンを検出し、
-/// `call_label_sync_for_condition` で同期実行して返り値に置換する。
-///
-/// 例: `"Call(乗せ換え確認)"` → `"1"` または `"0"`
-/// 例: `"(Call(確認) > 0)"` → `"(1 > 0)"`
-///
-/// `Call()` が引数なしや多引数の場合は非対応 (実用シナリオ外)。
-fn preprocess_call_expressions_in_condition(app: &mut App, src: &str) -> String {
-    let mut result = String::new();
-    let mut i = 0;
-    let src_bytes = src.as_bytes();
-    while i < src_bytes.len() {
-        // Case-insensitive で "call(" を探す (5 bytes: c-a-l-l-()。
-        // 文字列スライス `src[i..i+5]` は i+5 がマルチバイト文字の途中に
-        // 落ちると panic するため、バイト列で比較する
-        // (例: `Call(版権ＢＧＭ確認) = あり` の `あ` を跨ぐケース)。
-        if i + 5 <= src_bytes.len() && src_bytes[i..i + 5].eq_ignore_ascii_case(b"call(") {
-            // find_matching_paren は src[i+4] が '(' であることを期待
-            if let Some(close) = find_matching_paren(src, i + 4) {
-                let label_name = src[i + 5..close].trim();
-                let ret_val = call_label_sync(app, label_name, &[]).unwrap_or_default();
-                result.push_str(&ret_val);
-                i = close + 1;
-                continue;
-            }
-        }
-        let ch_end = next_char_end(src, i);
-        result.push_str(&src[i..ch_end]);
-        i = ch_end;
-    }
-    result
+    // 原典 `Command.bas`: `GetValueAsLong(.Para(4)) <> 0`。`Call(ラベル)` やユーザ定義関数は
+    // 評価の途中で呼ぶ。
+    eval::value_as_long(app, cond) != 0
 }
 
 /// 引数を自前で (原文トークンから) 評価するコマンドか。`exec_command_pc` はこれらの
@@ -320,17 +321,6 @@ fn raw_arg_position(lname: &str, i: usize) -> bool {
     }
 }
 
-/// `raw` (原文トークン) が `"..."` / `` `...` `` で囲まれていれば、前処理済みの
-/// `arg` を同じクォートで包んで返す。囲まれていなければ `arg` をそのまま返す。
-fn requote_like(raw: &str, arg: &str) -> String {
-    for q in ['"', '`'] {
-        if raw.len() >= 2 && raw.starts_with(q) && raw.ends_with(q) {
-            return format!("{q}{arg}{q}");
-        }
-    }
-    arg.to_string()
-}
-
 /// ユーザ定義関数の再帰段数上限。相互再帰の暴走を防ぐ番人。
 const MAX_USER_FUNC_DEPTH: u32 = 32;
 
@@ -340,30 +330,9 @@ const MAX_USER_FUNC_DEPTH: u32 = 32;
 /// なる (実測: 100,000 ステップ × 32 段でハングした)。系列全体で共有する。
 const MAX_USER_FUNC_TOTAL_STEPS: usize = 200_000;
 
-thread_local! {
-    /// 実行中のユーザ定義関数のネスト段数。
-    static USER_FUNC_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-    /// ネスト全体で共有するステップ予算の消費量。最外段の開始時に 0 へ戻す。
-    static USER_FUNC_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// スクリプト本体 / ラベル表のスナップショット。
-    ///
-    /// `exec_command_pc` は `&mut App` と `&[EventStatement]` を同時に要求する
-    /// ため、実行には本体のコピーが要る。ユーザ定義関数は式のたびに呼ばれるので
-    /// 呼び出しごとに clone すると破綻する (実測で約 110 倍の減速)。
-    /// `Rc` で共有し、登録内容が変わったときだけ作り直す。
-    static USER_FUNC_SNAPSHOT: std::cell::RefCell<Option<ScriptSnapshot>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-/// [`USER_FUNC_SNAPSHOT`] の中身。`len` の組を版数代わりの妥当性判定に使う。
-type ScriptSnapshot = (
-    usize,
-    usize,
-    std::rc::Rc<Vec<EventStatement>>,
-    std::rc::Rc<HashMap<String, usize>>,
-);
-
-/// スクリプト本体 / ラベル表の共有スナップショットを得る。
+/// スクリプト本体 / ラベル表の共有参照を得る。`exec_command_pc` は `&mut App` と
+/// `&[EventStatement]` を同時に要求するので、ライブラリの `Rc` を複製して持つ
+/// (ユーザ定義関数は式のたびに呼ばれるので、本体を毎回複製すると破綻する)。
 fn user_func_snapshot(
     app: &App,
 ) -> (
@@ -371,29 +340,10 @@ fn user_func_snapshot(
     std::rc::Rc<HashMap<String, usize>>,
 ) {
     let lib = app.script_library();
-    let (n_stmts, n_labels) = (lib.statements.len(), lib.labels.len());
-    USER_FUNC_SNAPSHOT.with(|cell| {
-        let mut slot = cell.borrow_mut();
-        if let Some((cs, cl, stmts, labels)) = slot.as_ref() {
-            if *cs == n_stmts && *cl == n_labels {
-                return (std::rc::Rc::clone(stmts), std::rc::Rc::clone(labels));
-            }
-        }
-        let stmts = std::rc::Rc::new(lib.statements.clone());
-        let labels = std::rc::Rc::new(lib.labels.clone());
-        *slot = Some((
-            n_stmts,
-            n_labels,
-            std::rc::Rc::clone(&stmts),
-            std::rc::Rc::clone(&labels),
-        ));
-        (stmts, labels)
-    })
-}
-
-/// ラベルがユーザ定義関数として呼び出せるか (script_library に定義済みか)。
-fn is_user_function(app: &App, name: &str) -> bool {
-    !name.is_empty() && app.script_library().label_pc(name).is_some()
+    (
+        std::rc::Rc::clone(&lib.statements),
+        std::rc::Rc::clone(&lib.labels),
+    )
 }
 
 /// ユーザ定義関数 / サブルーチンを **同期実行** し、`Return <value>` の値を返す。
@@ -408,21 +358,21 @@ fn is_user_function(app: &App, name: &str) -> bool {
 /// 同期実行なので `Talk` / `Confirm` 等のダイアログや `Wait` タイマが発生した
 /// 場合は中断して、そこまでの返り値を返す。関数用サブルーチンでこれらを使うのは
 /// 原典でも想定外。
-fn call_label_sync(app: &mut App, label_name: &str, args: &[String]) -> Option<String> {
+pub(super) fn call_label_sync(app: &mut App, label_name: &str, args: &[String]) -> Option<String> {
     let lib = app.script_library();
     let pc = lib.label_pc(label_name)?;
     // 再帰段数の番人。超えたら空文字を返して打ち切る。
-    let depth = USER_FUNC_DEPTH.with(|d| d.get());
+    let depth = app.user_func_depth();
     if depth >= MAX_USER_FUNC_DEPTH {
         return Some(String::new());
     }
     if depth == 0 {
         // 最外段でのみ予算をリセットする。
-        USER_FUNC_STEPS.with(|c| c.set(0));
+        app.set_user_func_steps(0);
     }
-    USER_FUNC_DEPTH.with(|d| d.set(depth + 1));
+    app.set_user_func_depth(depth + 1);
     let result = call_label_sync_inner(app, pc, args);
-    USER_FUNC_DEPTH.with(|d| d.set(depth));
+    app.set_user_func_depth(depth);
     Some(result)
 }
 
@@ -433,20 +383,19 @@ fn call_label_sync_inner(app: &mut App, pc: usize, args: &[String]) -> String {
 
     // 戻り値フィールドをクリアしてフレームをセットアップ
     app.set_last_return_value(String::new());
-    let saved = enter_call_args(app, args);
     // 番兵 PC: stmts.len() を使うと Return 後のループ終了判定に便利
-    app.push_call_return(stmts.len(), saved);
+    enter_call(app, args, stmts.len());
     let call_depth_before = app.call_stack_depth();
     let for_depth_before = app.for_stack_len();
 
     let mut curr_pc = pc + 1; // ラベル行の次から実行
     loop {
         // ネスト全体で共有する予算。使い切ったら打ち切る。
-        let used = USER_FUNC_STEPS.with(|c| c.get());
+        let used = app.user_func_steps();
         if used >= MAX_USER_FUNC_TOTAL_STEPS {
             break;
         }
-        USER_FUNC_STEPS.with(|c| c.set(used + 1));
+        app.set_user_func_steps(used + 1);
         if curr_pc >= stmts.len() {
             break;
         }
@@ -488,9 +437,7 @@ fn call_label_sync_inner(app: &mut App, pc: usize, args: &[String]) -> String {
     // コールスタックにフレームが残っていればクリーンアップ
     // (通常は Return でポップされているはず)
     while app.call_stack_depth() >= call_depth_before {
-        if let Some((_, s)) = app.pop_call_return() {
-            restore_call_args(app, s);
-        } else {
+        if leave_call(app).is_none() {
             break;
         }
     }
@@ -500,143 +447,12 @@ fn call_label_sync_inner(app: &mut App, pc: usize, args: &[String]) -> String {
     app.take_last_return_value()
 }
 
-/// 式文字列中の **ユーザ定義関数呼び出し** を実行し、返り値へ置換する前処理。
-///
-/// 原典 SRC は式の評価中に未知の関数名をラベルとして解決し、その場で
-/// サブルーチンを呼ぶ (`Expression.function.cs`)。本実装の式展開
-/// (`eval`) は `&App` (不変) しか持たずサブルーチンを
-/// 実行できないため、`&mut App` を持つ地点で先に解決して文字列へ畳み込む。
-/// 条件式の `Call(<label>)` を先に潰す既存の前処理と同じ方式。
-///
-/// 解決するのは **script_library にラベルが定義されている名前だけ**。
-/// 組込み関数名やユニット名などは対象外なので、通常の式評価に素通しする。
-/// 引数は内側から順に解決される (再帰)。
-fn preprocess_user_functions(app: &mut App, src: &str) -> String {
-    // 早期リターン: `(` を含まない式にユーザ定義関数呼び出しは有り得ない。
-    if !src.contains('(') {
-        return src.to_string();
-    }
-    let mut out = String::new();
-    let mut i = 0usize;
-    let mut in_quote = false;
-    while i < src.len() {
-        let ch_end = next_char_end(src, i);
-        let ch = &src[i..ch_end];
-        if ch == "\"" {
-            in_quote = !in_quote;
-            out.push_str(ch);
-            i = ch_end;
-            continue;
-        }
-        if in_quote {
-            out.push_str(ch);
-            i = ch_end;
-            continue;
-        }
-        if let Some((name, args_str, total)) = take_user_function_call(app, src, i) {
-            // 引数は内側のユーザ定義関数を先に解決してから渡す。
-            let inner = preprocess_user_functions(app, args_str);
-            let args: Vec<String> = split_function_args(&inner)
-                .into_iter()
-                .map(|a| eval::param_value(app, a.trim()))
-                .collect();
-            match call_label_sync(app, &name, &args) {
-                Some(v) => out.push_str(&v),
-                // ラベルが消えている等で呼べなければ元のトークンを温存。
-                None => out.push_str(&src[i..i + total]),
-            }
-            i += total;
-            continue;
-        }
-        out.push_str(ch);
-        i = ch_end;
-    }
-    out
-}
-
-/// `i` の位置から `<ラベル名>(<引数>)` 形式のユーザ定義関数呼び出しを取り出す。
-///
-/// `take_function_call` と違い **ASCII 始まりに限定しない**。原典は
-/// 「先頭がアルファベットでなければ必ずユーザー定義関数」と扱っており
-/// (`Expression.function.cs`)、実シナリオでも `シールド判定(Args(1))` の
-/// ような日本語名の関数が多用される。
-///
-/// 名前として認めるのは、区切り文字・演算子・空白を含まない連続した文字列。
-/// script_library に同名ラベルがあるときだけ Some を返す。
-fn take_user_function_call<'a>(
-    app: &App,
-    src: &'a str,
-    i: usize,
-) -> Option<(String, &'a str, usize)> {
-    // 直前が識別子構成文字なら、より長い名前の途中なので開始位置ではない。
-    if i > 0 {
-        let prev = src[..i].chars().next_back()?;
-        if !is_expr_delimiter(prev) {
-            return None;
-        }
-    }
-    // 名前部分を読む。
-    let mut j = i;
-    for (off, c) in src[i..].char_indices() {
-        if c == '(' {
-            j = i + off;
-            break;
-        }
-        if is_expr_delimiter(c) {
-            return None;
-        }
-        j = i + off + c.len_utf8();
-    }
-    if j >= src.len() || src.as_bytes()[j] != b'(' {
-        return None;
-    }
-    let name = &src[i..j];
-    if name.is_empty() || !is_user_function(app, name) {
-        return None;
-    }
-    let close = find_matching_paren(src, j)?;
-    // 原典 `Expression.function.cs` は「括弧を含むユニット名等である場合が
-    // あるため」、ユーザ定義関数と見なす前にトークン **全体** が
-    // ユニット / パイロット / アイテムとして定義済みでないか確かめる。
-    // 実サンプルの `Upgrade キャリバーン キャリバーン(不完全)` が該当し、
-    // これを関数呼び出しと誤認すると機体名が空文字に化ける。
-    let whole = &src[i..close + 1];
-    if is_defined_data_name(app, whole) {
-        return None;
-    }
-    Some((name.to_string(), &src[j + 1..close], close + 1 - i))
-}
-
 /// トークンがデータベース上のユニット / パイロット / アイテム名か。
-fn is_defined_data_name(app: &App, name: &str) -> bool {
+pub(super) fn is_defined_data_name(app: &App, name: &str) -> bool {
     let db = app.database();
     db.unit_by_name(name).is_some()
         || db.pilot_by_name(name).is_some()
         || db.item_by_name(name).is_some()
-}
-
-/// 式中で識別子を区切る文字か。
-fn is_expr_delimiter(c: char) -> bool {
-    c.is_whitespace()
-        || matches!(
-            c,
-            '(' | ')'
-                | ','
-                | '"'
-                | '+'
-                | '-'
-                | '*'
-                | '/'
-                | '\\'
-                | '='
-                | '<'
-                | '>'
-                | '&'
-                | '$'
-                | '['
-                | ']'
-                | '!'
-        )
 }
 
 pub fn run_from_pc(app: &mut App, pc: usize) -> Result<(), ScriptError> {
@@ -645,8 +461,8 @@ pub fn run_from_pc(app: &mut App, pc: usize) -> Result<(), ScriptError> {
     }
     let lib = app.script_library();
     let ctx = ScriptContext {
-        statements: lib.statements.clone(),
-        labels: lib.labels.clone(),
+        statements: std::rc::Rc::clone(&lib.statements),
+        labels: std::rc::Rc::clone(&lib.labels),
         pc,
     };
     run_loop(app, ctx)
@@ -663,8 +479,8 @@ pub fn trigger_label(app: &mut App, name: &str) -> bool {
         return false;
     };
     let ctx = ScriptContext {
-        statements: lib.statements.clone(),
-        labels: lib.labels.clone(),
+        statements: std::rc::Rc::clone(&lib.statements),
+        labels: std::rc::Rc::clone(&lib.labels),
         pc,
     };
     // 引数無し `ClearEvent` が「いま実行中のイベントラベル」を消せるよう pc を記録。
@@ -690,8 +506,8 @@ pub fn trigger_label_in_file(app: &mut App, file_path: &str, label: &str) -> boo
         return false;
     };
     let ctx = ScriptContext {
-        statements: lib.statements.clone(),
-        labels: lib.labels.clone(),
+        statements: std::rc::Rc::clone(&lib.statements),
+        labels: std::rc::Rc::clone(&lib.labels),
         pc,
     };
     // 引数無し `ClearEvent` 用に実行中イベントラベルの pc を記録。
@@ -923,22 +739,11 @@ fn exec_command_pc(
             labels,
         );
     }
-    // 各引数を $(var) / Args(N) / 関数呼出 / インデックス変数で展開後、
-    // `&` 連結演算子を畳み込む（`"abc" & x & ".bmp"` → "abcvalue.bmp"）。
-    // 式展開の前にユーザ定義関数呼び出しを解決して値へ畳み込む
-    // (評価器は `&App` しか持たずサブルーチンを実行できないため)。
-    let args: Vec<String> = args
-        .iter()
-        .map(|a| preprocess_user_functions(app, a))
-        .collect();
-    // 原文トークンは、クォートで囲まれていたものだけ前処理済みの引数をクォートで
-    // 包み直す (ユーザ定義関数を 2 度実行しないため)。並びが合わなければ引数で代用。
+    // 原文トークン (式評価器に渡す)。並びが合わなければ引数で代用する。
+    // ユーザ定義関数は評価器が評価の途中で呼ぶ (`eval::call_function`)。
+    let args: Vec<String> = args.to_vec();
     let raw_args: Vec<String> = if raw_args.len() == args.len() {
-        raw_args
-            .iter()
-            .zip(&args)
-            .map(|(raw, a)| requote_like(raw, a))
-            .collect()
+        raw_args.to_vec()
     } else {
         args.clone()
     };
@@ -979,255 +784,31 @@ fn exec_command_pc(
         return r;
     }
 
-    // 既存コマンド（CamelCase 一致のもの）。変数展開後の xargs を渡す。
-    match name {
-        "Stage" => {
-            let v = expect_arg(&xargs, 0, line, "Stage <name>")?;
-            app.set_stage(v.to_string());
-        }
-        "Message" => {
-            let v = expect_arg(&xargs, 0, line, "Message <text>")?;
-            app.push_message(v.to_string());
-        }
-        "MapSize" => {
-            let w = parse_u32(&xargs, 0, line)?;
-            let h = parse_u32(&xargs, 1, line)?;
-            app.database_mut().replace_map(MapData::new(w, h));
-        }
-        "SetTile" => {
-            if xargs.len() < 3 {
-                return Err(err(line, "SetTile 命令は 3 引数必要 (x y terrain_id)。"));
-            }
-            // 座標/地形 ID は式評価 (`For y .../For x ... SetTile x y t` のループ変数対応)。
-            let x = eval_coord_u32(&xargs, 0);
-            let y = eval_coord_u32(&xargs, 1);
-            let tid = eval_coord_u32(&xargs, 2);
-            let Some(map) = app.database_mut().map.as_mut() else {
-                return Err(err(line, "SetTile より前に MapSize が必要。"));
-            };
-            if x >= map.width || y >= map.height {
-                return Err(err(line, "SetTile 座標がマップ外。"));
-            }
-            map.set_cell(
-                x,
-                y,
-                MapCell {
-                    terrain_id: tid,
-                    bitmap_no: 0,
-                },
-            );
-        }
-        "Pilot" => {
-            // SRC `Pilotコマンド.md` のイベント命令本来の書式は
-            //   Pilot name level [ID]
-            // ロード済みデータから name を level (味方) で作成する。`Unit name
-            // [rank]` と対になる隊列構築イディオム (Unit / Pilot / Ride)。
-            // 12 引数以上のときだけ旧来のデータ定義形式 (PilotData push) として
-            // 後方互換で扱う (実シナリオではほぼ出現しない)。
-            if xargs.len() >= 12 {
-                let pilot = PilotData {
-                    spirit_commands: Vec::new(),
-                    name: xargs[0].clone(),
-                    nickname: xargs[1].clone(),
-                    kana_name: xargs[1].clone(),
-                    sex: Sex::parse(&xargs[2]).unwrap_or(Sex::Unspecified),
-                    class: xargs[3].clone(),
-                    adaption: Adaption::parse(&xargs[4])
-                        .ok_or_else(|| err(line, "Pilot.Adaption は 4 文字 ASCII。"))?,
-                    exp_value: parse_i32_at(&xargs[5], line)?,
-                    infight: parse_i32_at(&xargs[6], line)?,
-                    shooting: parse_i32_at(&xargs[7], line)?,
-                    hit: parse_i32_at(&xargs[8], line)?,
-                    dodge: parse_i32_at(&xargs[9], line)?,
-                    intuition: parse_i32_at(&xargs[10], line)?,
-                    technique: parse_i32_at(&xargs[11], line)?,
-                    personality: None,
-                    sp: None,
-                    bgm: None,
-                    bitmap: None,
-                    features: Vec::new(),
-                };
-                app.database_mut().catalog.pilots.push(pilot);
-                return Ok(pc + 1);
-            }
-            // インスタンス書式: Pilot name level [ID]
-            if xargs.is_empty() {
-                return Err(err(line, "Pilot 命令は name level が必要。"));
-            }
-            let name = xargs[0].to_string();
-            // レベルは原典どおり `GetArgAsLong`。
-            let level = c.long(app, 1).map_or(1, |n| n as i32);
-            // データ名 / 通称から PilotData を解決して runtime インスタンスを作成。
-            let data_name = app
-                .database()
-                .catalog
-                .pilots
-                .iter()
-                .find(|p| p.name == name || p.nickname == name)
-                .map(|p| p.name.clone());
-            if let Some(dn) = data_name {
-                if !app
-                    .database()
-                    .pilot_instances
-                    .iter()
-                    .any(|p| p.pilot_data_name == dn)
-                {
-                    app.database_mut().create_pilot_instance(&dn, &dn);
-                }
-                if let Some(pi) = app
-                    .database_mut()
-                    .pilot_instances
-                    .iter_mut()
-                    .find(|p| p.pilot_data_name == dn)
-                {
-                    pi.level = level.clamp(1, 999);
-                }
-            }
-        }
-        "Unit" => {
-            // `Unit` には 2 つの書式がある:
-            //  1. データ定義形式 (14+ 引数):
-            //     Unit Name Class PilotNum ItemNum Trans Speed Size Value Exp HP EN Armor Mob Adaption
-            //  2. インスタンス化形式 (`Unit name [level]` — 1〜2 引数):
-            //     既存ユニットデータをカレントユニットとして生成し、後続の
-            //     `Pilot` / `Ride` で搭乗員を組み立てる SRC の隊列構築イディオム。
-            //
-            // 短い形式 (`Unit <name> [rank]`) は既存ユニットデータを 1 体
-            // インスタンス化して **カレントユニット** に設定する。SRC の
-            // `UList.Add(uname, rank, "味方")` + `Event.SelectedUnitForEvent = u`
-            // に対応。生成ユニットは未配置 (off_map) の Player ユニットで、
-            // 後続の `Ride <pilot>` (unit 省略形) がここに搭乗員を載せる。
-            // スパロボ戦記 の `乗せ換え処理` 等が `Unit 仮ユニット 0` を使う。
-            if xargs.len() < 14 {
-                if let Some(name_arg) = xargs.first() {
-                    let unit_data_name = name_arg.to_string();
-                    let mut inst =
-                        UnitInstance::new(unit_data_name, String::new(), Party::Player, 0, 0);
-                    inst.off_map = true;
-                    // ランク (改造段階) は原典どおり `GetArgAsLong`。特殊能力・アビリティの
-                    // 実行時状態は他の生成経路と同じく初期化する。
-                    inst.upgrade_level = c.long(app, 1).unwrap_or(0).max(0) as i32;
-                    populate_active_features(&mut inst, app);
-                    let uid = app.database_mut().register_unit(inst);
-                    app.set_selected_unit_for_event(uid);
-                }
-                return Ok(pc + 1);
-            }
-            let size =
-                Size::parse(&xargs[6]).ok_or_else(|| err(line, "Unit.Size は XL/LL/L/M/S/SS。"))?;
-            let unit = UnitData {
-                abilities: Vec::new(),
-                name: xargs[0].clone(),
-                kana_name: xargs[0].clone(),
-                nickname: xargs[0].clone(),
-                class: xargs[1].clone(),
-                pilot_num: parse_i32_at(&xargs[2], line)?,
-                item_num: parse_i32_at(&xargs[3], line)?,
-                transportation: xargs[4].clone(),
-                speed: parse_i32_at(&xargs[5], line)?,
-                size,
-                value: parse_i64_at(&xargs[7], line)?,
-                exp_value: parse_i32_at(&xargs[8], line)?,
-                hp: parse_i64_at(&xargs[9], line)?,
-                en: parse_i32_at(&xargs[10], line)?,
-                armor: parse_i64_at(&xargs[11], line)?,
-                mobility: parse_i32_at(&xargs[12], line)?,
-                adaption: Adaption::parse(&xargs[13])
-                    .ok_or_else(|| err(line, "Unit.Adaption は 4 文字 ASCII。"))?,
-                bitmap: String::new(),
-                weapons: Vec::new(),
-                features: Vec::new(),
-            };
-            app.database_mut().catalog.units.push(unit);
-        }
-        "Weapon" => {
-            // Weapon UnitName WeaponName Power MinRange MaxRange Precision Bullet
-            if xargs.len() < 7 {
-                return Err(err(line, "Weapon 命令は 7 引数必要。"));
-            }
-            let wd = crate::data::unit::WeaponData {
-                name: xargs[1].clone(),
-                power: parse_i64_at(&xargs[2], line)?,
-                min_range: parse_i32_at(&xargs[3], line)?,
-                max_range: parse_i32_at(&xargs[4], line)?,
-                precision: parse_i32_at(&xargs[5], line)?,
-                bullet: parse_i32_at(&xargs[6], line)?,
-                en_consumption: 0,
-                necessary_morale: 0,
-                adaption: String::new(),
-                critical: 0,
-                class: String::new(),
-                extras: Vec::new(),
-            };
-            let unit_name = &xargs[0];
-            let pos = app
-                .database()
-                .catalog
-                .units
-                .iter()
-                .position(|u| u.name == *unit_name)
-                .ok_or_else(|| err(line, "Weapon: 対象 Unit が未定義。"))?;
-            app.database_mut().catalog.units[pos].weapons.push(wd);
-        }
-        "Place" => {
-            // Place UnitName PilotName Party X Y
-            if xargs.len() < 5 {
-                return Err(err(line, "Place 命令は 5 引数必要。"));
-            }
-            let unit_data_name = xargs[0].clone();
-            let party = parse_party(&xargs[2], line)?;
-            // 座標は式評価 (ループ変数/算術式対応)。
-            let x = eval_coord_u32(&xargs, 3);
-            let y = eval_coord_u32(&xargs, 4);
-            let mut inst = UnitInstance::new(unit_data_name.clone(), xargs[1].clone(), party, x, y);
-            populate_active_features(&mut inst, app);
-            app.database_mut().register_unit(inst);
-        }
-        "Turn" => {
-            let n = parse_u32(&xargs, 0, line)?;
-            app.set_turn_number(n);
-        }
-        "Briefing" => {
-            let v = expect_arg(&xargs, 0, line, "Briefing <text>")?;
-            app.set_briefing(v.to_string());
-        }
-        "Start" => {
-            // Briefing/Sortie を飛ばして Battle に直行する .eve コマンド。
-            // シナリオによってはブリーフィングを使わず即戦闘に入る場合用。
-            app.set_stage_state(crate::stage::StageState::Battle);
-        }
-        _ => {
-            // dispatcher の match に届かなかったコマンド。
-            //
-            // 1) `name` が script_library のラベルとして登録されているなら
-            //    SRC 互換の **implicit Call** として扱う。real シナリオは
-            //    `Call sub args` の `Call` を省略してラベル名直書きで呼び出す
-            //    記法 (`wPaintString 25 70 hello` 等) を多用するので、これを
-            //    catch しないと dispatcher は無反応になる。
-            if app.script_library().label_pc(name).is_some() {
-                // 戻りアドレスは現命令の次。Args(1).. をシナリオ変数として
-                // 束縛 (`call` arm と同じセマンティクス)。
-                let saved = enter_call_args(app, &xargs);
-                app.push_call_return(pc + 1, saved);
-                return jump_to(app, pc, name, line);
-            }
-            // 2) ラベルでもないなら catalog 問い合わせて Stub なら silent OK、
-            //    未登録 / Implemented 表明だが届かないなら warning。
-            crate::command_catalog::handle_unrecognized(name, line);
-        }
+    // 本移植独自のテスト用 DSL と、原典 `Pilot` / `Unit` のインスタンス化書式 (CamelCase 一致)。
+    if let Some(r) = commands::port_ext::exec(app, &c, name) {
+        return r;
     }
+    // dispatcher の match に届かなかったコマンド。
+    //
+    // 1) `name` が script_library のラベルとして登録されているなら
+    //    SRC 互換の **implicit Call** として扱う。real シナリオは
+    //    `Call sub args` の `Call` を省略してラベル名直書きで呼び出す
+    //    記法 (`wPaintString 25 70 hello` 等) を多用するので、これを
+    //    catch しないと dispatcher は無反応になる。
+    if app.script_library().label_pc(name).is_some() {
+        // 戻りアドレスは現命令の次。Args(1).. をシナリオ変数として
+        // 束縛 (`call` arm と同じセマンティクス)。
+        enter_call(app, &xargs, pc + 1);
+        return jump_to(app, pc, name, line);
+    }
+    // 2) ラベルでもないなら catalog 問い合わせて Stub なら silent OK、
+    //    未登録 / Implemented 表明だが届かないなら warning。
+    crate::command_catalog::handle_unrecognized(name, line);
     Ok(pc + 1)
 }
 
 fn matches_unit_handle(u: &UnitInstance, key: &str) -> bool {
-    if (!u.uid.is_empty() && u.uid == key) || u.unit_data_name == key || u.pilot_name == key {
-        return true;
-    }
-    // SRC 互換: 全角/半角を同一視して再照合（例: ハンドル `バ5` ↔ 参照 `バ５`）。
-    let k = fold_fullwidth_ascii(key);
-    (!u.uid.is_empty() && fold_fullwidth_ascii(&u.uid) == k)
-        || fold_fullwidth_ascii(&u.unit_data_name) == k
-        || fold_fullwidth_ascii(&u.pilot_name) == k
+    u.matches_handle(key)
 }
 
 /// 与えた名前のユニットが生存しているか。
@@ -1245,13 +826,7 @@ fn unit_alive(app: &App, key: &str) -> bool {
 ///  - 2 引数: `ability target` (SelectedUnitForEvent が ability を持つ) / `unit ability`
 ///  - 3 引数: `unit ability target`
 fn resolve_data_ability(app: &App, xargs: &[String]) -> Option<(String, usize, String, String)> {
-    let uid_of = |key: &str| {
-        app.database()
-            .unit_instances
-            .iter()
-            .find(|u| matches_unit_handle(u, key))
-            .map(|u| u.uid.clone())
-    };
+    let uid_of = |key: &str| app.database().unit_by_handle(key).map(|u| u.uid.clone());
     let selected = uid_of(app.selected_unit_for_event());
     let (caster, name, target) = match xargs {
         [] => return None,
@@ -1509,34 +1084,11 @@ fn populate_active_features(inst: &mut UnitInstance, app: &App) {
 
 fn find_unit<'a>(app: &'a App, key: &str) -> Option<&'a UnitInstance> {
     let key = key.trim().trim_matches('"');
-    app.database()
-        .unit_instances
-        .iter()
-        .find(|u| matches_unit_handle(u, key))
+    app.database().unit_by_handle(key)
 }
 
 fn parse_party_label(s: &str) -> Option<crate::Party> {
-    match s {
-        "Player" | "味方" => Some(crate::Party::Player),
-        "Enemy" | "敵" => Some(crate::Party::Enemy),
-        "Neutral" | "中立" => Some(crate::Party::Neutral),
-        // SRC 正準は "ＮＰＣ"。"友軍"/"Allied" は旧移植の後方互換エイリアス。
-        "NPC" | "ＮＰＣ" | "Allied" | "友軍" => Some(crate::Party::Npc),
-        _ => None,
-    }
-}
-
-/// 簡易 PRNG (splitmix64 of script_vars + unit count)。決定論的だが、
-/// 同 App 内でステップごとに変化する程度の擬似乱数。
-fn pseudo_random(app: &App) -> u32 {
-    let seed = (app.script_vars().len() as u64)
-        .wrapping_add(app.database().unit_instances.len() as u64)
-        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
-        .wrapping_add(app.messages().len() as u64);
-    let mut z = seed;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    (z ^ (z >> 31)) as u32
+    crate::Party::from_label(s)
 }
 
 /// `PaintString` の引数を解析して (x, y, text) を返す。
@@ -1647,15 +1199,6 @@ fn apply_required_file(app: &mut App, path: &str) {
     }
 }
 
-/// `src` の byte index `i` から、その位置の文字終端 byte index を返す。
-fn next_char_end(src: &str, i: usize) -> usize {
-    src[i..]
-        .char_indices()
-        .nth(1)
-        .map(|(off, _)| i + off)
-        .unwrap_or(src.len())
-}
-
 fn expect_arg<'a>(
     args: &'a [String],
     i: usize,
@@ -1758,16 +1301,7 @@ fn parse_i64_at(s: &str, line: usize) -> Result<i64, ScriptError> {
 /// 引数は評価済み (`GetArgAsString`) で渡る。未定義の名前は名前自身になるので、
 /// `Create 味方 …` のような定数指定は影響を受けない。
 fn parse_party(s: &str, line: usize) -> Result<Party, ScriptError> {
-    let resolved = s.to_string();
-    match resolved.as_str() {
-        "Player" | "味方" => Ok(Party::Player),
-        // ＮＰＣ はコンピューター操作のプレイヤー側陣営。SRC 正準名は "ＮＰＣ"。
-        // "友軍"/"Allied" は旧移植の後方互換エイリアス。
-        "NPC" | "ＮＰＣ" | "Allied" | "友軍" => Ok(Party::Npc),
-        "Enemy" | "敵" => Ok(Party::Enemy),
-        "Neutral" | "中立" => Ok(Party::Neutral),
-        _ => Err(err(line, &format!("Party 値が不正: {resolved:?}"))),
-    }
+    Party::from_label(s).ok_or_else(|| err(line, &format!("Party 値が不正: {s:?}")))
 }
 
 fn err(line_num: usize, message: &str) -> ScriptError {
@@ -1781,7 +1315,6 @@ mod blocks;
 mod commands;
 pub mod coord;
 mod eval;
-use eval::condition_with_calls;
 mod expression;
 mod functions;
 mod info;

@@ -92,82 +92,74 @@ pub struct PanelForecast {
     pub damage: i64,
 }
 
-impl crate::App {
-    /// マップカーソル上のユニットのステータスパネル用判定 (武器の使用可否と戦闘予測)。
-    /// カーソル上にユニットが居なければ `None`。
-    pub fn status_panel_view(&self) -> Option<StatusPanelView> {
-        let (cx, cy) = self.map_cursor()?;
-        let db = self.database();
-        let idx = db
-            .unit_instances
-            .iter()
-            .position(|u| !u.off_map && (u.x, u.y) == (cx, cy))?;
-        let weapon_firable = db
-            .unit_by_name(&db.unit_instances[idx].unit_data_name)
-            .map(|d| {
-                d.weapons
-                    .iter()
-                    .map(|w| self.weapon_firable(idx, w))
-                    .collect()
-            })
-            .unwrap_or_default();
-        Some(StatusPanelView {
-            weapon_firable,
-            forecast: self.panel_forecast(idx),
+/// マップカーソル上のユニットのステータスパネル用判定 (武器の使用可否と戦闘予測)。
+/// カーソル上にユニットが居なければ `None`。
+pub fn status_panel_view(app: &crate::App) -> Option<StatusPanelView> {
+    let (cx, cy) = app.map_cursor()?;
+    let db = app.database();
+    let idx = db
+        .unit_instances
+        .iter()
+        .position(|u| !u.off_map && (u.x, u.y) == (cx, cy))?;
+    let weapon_firable = db
+        .unit_by_name(&db.unit_instances[idx].unit_data_name)
+        .map(|d| {
+            d.weapons
+                .iter()
+                .map(|w| app.weapon_firable(idx, w))
+                .collect()
         })
-    }
+        .unwrap_or_default();
+    Some(StatusPanelView {
+        weapon_firable,
+        forecast: panel_forecast(app, idx),
+    })
+}
 
-    /// `atk_idx` が、いまの位置から攻撃できる最も近い敵対ユニットへの戦闘予測 (同距離なら
-    /// 威力の高い武器)。武器の選び方と予測は実際の攻撃と同じ
-    /// (`pick_attack_weapon` / `forecast_strike`)。
-    fn panel_forecast(&self, atk_idx: usize) -> Option<PanelForecast> {
-        let db = self.database();
-        let (_, atk_unit) = db.effective_combat_data(atk_idx)?;
-        let a = &db.unit_instances[atk_idx];
-        let mut best: Option<(u32, usize, crate::data::unit::WeaponData)> = None;
-        for (def_idx, d) in db.unit_instances.iter().enumerate() {
-            if d.off_map || !d.party.is_hostile_to(a.party) {
-                continue;
-            }
-            let dist = crate::combat::manhattan((a.x, a.y), (d.x, d.y));
-            let Some(w) = Self::pick_attack_weapon(
-                &atk_unit,
-                dist,
-                None,
-                a.charged,
-                false,
-                a.has_condition("突撃"),
-                |w| {
-                    self.weapon_firable(atk_idx, w)
-                        && self.combination_ok_vs(atk_idx, w, (d.x, d.y))
-                },
-                |w| {
-                    self.weapon_skill_ok(atk_idx, w)
-                        && self.combination_ok_vs(atk_idx, w, (d.x, d.y))
-                },
-            ) else {
-                continue;
-            };
-            let take = match &best {
-                None => true,
-                Some((bd, _, bw)) => dist < *bd || (dist == *bd && w.power > bw.power),
-            };
-            if take {
-                best = Some((dist, def_idx, w));
-            }
+/// `atk_idx` が、いまの位置から攻撃できる最も近い敵対ユニットへの戦闘予測 (同距離なら
+/// 威力の高い武器)。武器の選び方と予測は実際の攻撃と同じ
+/// (`pick_attack_weapon` / `forecast_strike`)。
+fn panel_forecast(app: &crate::App, atk_idx: usize) -> Option<PanelForecast> {
+    let db = app.database();
+    let (_, atk_unit) = db.effective_combat_data(atk_idx)?;
+    let a = &db.unit_instances[atk_idx];
+    let mut best: Option<(u32, usize, crate::data::unit::WeaponData)> = None;
+    for (def_idx, d) in db.unit_instances.iter().enumerate() {
+        if d.off_map || !d.party.is_hostile_to(a.party) {
+            continue;
         }
-        let (_, def_idx, weapon) = best?;
-        let p = self.forecast_strike(atk_idx, def_idx, &weapon)?;
-        let d = &db.unit_instances[def_idx];
-        let target = db
-            .pilot_by_name(&d.pilot_name)
-            .map_or_else(|| d.pilot_name.clone(), |p| p.nickname.clone());
-        Some(PanelForecast {
-            target,
-            hit_pct: p.hit_chance.clamp(0, 100),
-            damage: p.damage,
-        })
+        let dist = crate::combat::manhattan((a.x, a.y), (d.x, d.y));
+        let Some(w) = crate::App::pick_attack_weapon(
+            &atk_unit,
+            dist,
+            None,
+            a.charged,
+            false,
+            a.has_condition("突撃"),
+            |w| app.weapon_firable(atk_idx, w) && app.combination_ok_vs(atk_idx, w, (d.x, d.y)),
+            |w| app.weapon_skill_ok(atk_idx, w) && app.combination_ok_vs(atk_idx, w, (d.x, d.y)),
+        ) else {
+            continue;
+        };
+        let take = match &best {
+            None => true,
+            Some((bd, _, bw)) => dist < *bd || (dist == *bd && w.power > bw.power),
+        };
+        if take {
+            best = Some((dist, def_idx, w));
+        }
     }
+    let (_, def_idx, weapon) = best?;
+    let p = app.forecast_strike(atk_idx, def_idx, &weapon)?;
+    let d = &db.unit_instances[def_idx];
+    let target = db
+        .pilot_by_name(&d.pilot_name)
+        .map_or_else(|| d.pilot_name.clone(), |p| p.nickname.clone());
+    Some(PanelForecast {
+        target,
+        hit_pct: p.hit_chance.clamp(0, 100),
+        damage: p.damage,
+    })
 }
 
 #[cfg(test)]
@@ -259,4 +251,21 @@ pub struct MapAttackTiles {
     pub targets: Vec<(u32, u32)>,
     /// 仮決めした目標地点 (無ければカーソル位置が選べるマスならそこ) を狙ったときの効果範囲。
     pub area: Vec<(u32, u32)>,
+}
+
+/// 対象選択中 (攻撃 / 精神 / 修理・補給 / アビリティ) に光らせるマス
+/// (`App::target_select_tiles`)。クリックを受け付けるマスと一致する。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TargetTiles {
+    pub tiles: Vec<(u32, u32)>,
+    pub tint: TargetTint,
+}
+
+/// 対象マスの色分け。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetTint {
+    /// 敵を対象に取る (攻撃 / 敵対象の精神・アビリティ)。
+    Hostile,
+    /// 味方を対象に取る。
+    Friendly,
 }

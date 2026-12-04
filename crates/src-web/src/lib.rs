@@ -941,7 +941,7 @@ fn quick_save_to_local_storage(app: &SharedApp) {
 }
 
 /// クイックセーブ地点から復元する (原典「クイックロード」相当)。
-/// ロード後は `再開` ラベルを発火して PaintPicture 等の画面描画を復元する。
+/// 戦闘中のセーブなら `再開` ラベルを発火して PaintPicture 等の画面描画を復元する。
 fn quick_load_from_local_storage(app: &SharedApp) -> bool {
     let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) else {
         return false;
@@ -954,14 +954,13 @@ fn quick_load_from_local_storage(app: &SharedApp) -> bool {
             return true;
         }
     };
-    match src_core::App::from_save_json(&json) {
-        Ok(loaded) => {
-            {
-                let mut a = app.borrow_mut();
-                *a = loaded;
-                a.fire_resume_event();
-                a.push_message("クイックロード完了".to_string());
-            }
+    let result = app
+        .borrow_mut()
+        .load_save(&json, src_core::LoadSource::SaveData);
+    match result {
+        Ok(()) => {
+            app.borrow_mut()
+                .push_message("クイックロード完了".to_string());
             true
         }
         Err(e) => {
@@ -974,19 +973,20 @@ fn quick_load_from_local_storage(app: &SharedApp) -> bool {
 
 /// スクリプト (`Quickload` / `Restart` / ゲームオーバー コンティニュー) が要求した
 /// 再ロードを処理する。`App::take_pending_reload` が `Some(json)` を返したら
-/// `from_save_json` で App 全体を置換し、`再開` ラベルを発火して画面を復元する。
+/// `App::load_save` で App 全体を置換し、`再開` ラベルを発火して画面を復元する。
 /// 置換した場合 `true` (呼び出し側で再描画する)。
 fn perform_pending_reload(app: &SharedApp) -> bool {
     let json = app.borrow_mut().take_pending_reload();
     let Some(json) = json else {
         return false;
     };
-    match src_core::App::from_save_json(&json) {
-        Ok(loaded) => {
-            let mut a = app.borrow_mut();
-            *a = loaded;
-            a.fire_resume_event();
-            a.push_message("コンティニュー: ステージを再開".to_string());
+    let result = app
+        .borrow_mut()
+        .load_save(&json, src_core::LoadSource::Snapshot);
+    match result {
+        Ok(()) => {
+            app.borrow_mut()
+                .push_message("コンティニュー: ステージを再開".to_string());
             true
         }
         Err(e) => {
@@ -1318,11 +1318,13 @@ fn load_from_local_storage(app: &SharedApp) -> bool {
             return true;
         }
     };
-    match src_core::App::from_save_json(&json) {
-        Ok(loaded) => {
-            *app.borrow_mut() = loaded;
-            let mut a = app.borrow_mut();
-            a.push_message(format!("ロード完了: slot {slot}"));
+    let result = app
+        .borrow_mut()
+        .load_save(&json, src_core::LoadSource::SaveData);
+    match result {
+        Ok(()) => {
+            app.borrow_mut()
+                .push_message(format!("ロード完了: slot {slot}"));
             true
         }
         Err(e) => {
@@ -1359,47 +1361,6 @@ fn copy_to_clipboard(text: &str) {
 
 fn redraw(ctx: &SharedCtx, app: &SharedApp, assets: &SharedAssets) {
     let app_ref = app.borrow();
-    let last_msg = app_ref.messages().last().map(|s| s.as_str());
-    let intermission_items: Vec<String> = (0..app_ref.intermission_item_count())
-        .filter_map(|i| app_ref.intermission_item_label(i))
-        .collect();
-    // 単機ステータス詳細のビューモデル (UnitDetail シーン時のみ構築)。
-    let unit_detail = if app_ref.scene() == src_core::Scene::UnitDetail {
-        app_ref.build_status_detail(app_ref.status_detail_index())
-    } else {
-        None
-    };
-    // 反撃手段選択中なら戦闘窓ビューモデルを構築。
-    let reaction_data = app_ref.reaction_window_data();
-    // 武器選択中なら武器窓ビューモデルを構築。
-    let weapon_select_data = app_ref.weapon_select_window_data();
-    // マップ攻撃の目標地点選択中なら (選べるマス, 効果範囲)。
-    let map_attack_tiles = app_ref.map_attack_select_tiles();
-    render::draw_scene(
-        ctx,
-        app_ref.scene(),
-        &assets.borrow(),
-        app_ref.settings(),
-        app_ref.database(),
-        app_ref.map_cursor(),
-        app_ref.turn(),
-        app_ref.map_scroll(),
-        app_ref.stage(),
-        last_msg,
-        app_ref.selected_weapon_idx(),
-        app_ref.pending_dialog(),
-        app_ref.script_overlay(),
-        app_ref.command_menu(),
-        app_ref.action_mode(),
-        app_ref.hotpoints(),
-        &intermission_items,
-        app_ref.intermission_cursor(),
-        app_ref.battle_anim(),
-        app_ref.move_anim(),
-        unit_detail.as_ref(),
-        reaction_data.as_ref(),
-        weapon_select_data.as_ref(),
-        app_ref.status_panel_view().as_ref(),
-        map_attack_tiles.as_ref(),
-    );
+    let frame = src_core::scene::frame::FrameView::build(&app_ref);
+    render::draw_scene(ctx, &assets.borrow(), &frame);
 }

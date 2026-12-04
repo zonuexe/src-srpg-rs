@@ -2,39 +2,36 @@
 
 use super::*;
 
-pub(super) fn exec(app: &mut App, c: &Cmd) -> Option<Result<usize, ScriptError>> {
-    Some(match c.lname.as_str() {
-        "makepilotlist" => exec_makepilotlist(app, c),
-        "makeunitlist" => exec_makeunitlist(app, c),
-        "transform" => exec_transform(app, c),
-        "combine" => exec_combine(app, c),
-        "split" => exec_split(app, c),
-        "stow" => exec_stow(app, c),
-        "changearea" => exec_changearea(app, c),
-        "join" => exec_join(app, c),
-        "ride" => exec_ride(app, c),
+command_table! {
+    "makepilotlist" => exec_makepilotlist(app, c),
+    "makeunitlist" => exec_makeunitlist(app, c),
+    "transform" => exec_transform(app, c),
+    "combine" => exec_combine(app, c),
+    "split" => exec_split(app, c),
+    "stow" => exec_stow(app, c),
+    "changearea" => exec_changearea(app, c),
+    "join" => exec_join(app, c),
+    "ride" => exec_ride(app, c),
         "land" | "air" | "water" | "sea" | "cosmos" | "diving" | "地上" | "空中" | "水中"
-        | "水上" | "宇宙" | "地中" => exec_land(app, c),
-        "launch" => exec_launch(app, c),
-        "getoff" => exec_getoff(app, c),
-        "leave" => exec_leave(app, c),
-        "setrelation" => exec_setrelation(app, c),
-        "changeparty" => exec_changeparty(app, c),
-        "replacepilot" => exec_replacepilot(app, c),
-        "escape" => exec_escape(app, c),
-        "showunitstatus" => exec_showunitstatus(app, c),
-        "center" => exec_center(app, c),
-        "changeunitclass" => exec_changeunitclass(app, c),
-        "select" => exec_select(app, c),
-        "selecttarget" => exec_selecttarget(app, c),
-        "movunit" | "moveunit" => exec_movunit(app, c),
-        "move" => exec_move(app, c),
-        "kill" | "destroy" => exec_kill(app, c),
-        "create" => exec_create(app, c),
-        "removeunit" => exec_removeunit(app, c),
-        "removepilot" => exec_removepilot(app, c),
-        _ => return None,
-    })
+    | "水上" | "宇宙" | "地中" => exec_land(app, c),
+    "launch" => exec_launch(app, c),
+    "getoff" => exec_getoff(app, c),
+    "leave" => exec_leave(app, c),
+    "setrelation" => exec_setrelation(app, c),
+    "changeparty" => exec_changeparty(app, c),
+    "replacepilot" => exec_replacepilot(app, c),
+    "escape" => exec_escape(app, c),
+    "showunitstatus" => exec_showunitstatus(app, c),
+    "center" => exec_center(app, c),
+    "changeunitclass" => exec_changeunitclass(app, c),
+    "select" => exec_select(app, c),
+    "selecttarget" => exec_selecttarget(app, c),
+    "movunit" | "moveunit" => exec_movunit(app, c),
+    "move" => exec_move(app, c),
+    "kill" | "destroy" => exec_kill(app, c),
+    "create" => exec_create(app, c),
+    "removeunit" => exec_removeunit(app, c),
+    "removepilot" => exec_removepilot(app, c),
 }
 
 fn exec_makepilotlist(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
@@ -168,9 +165,7 @@ fn exec_transform(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     };
     let found = app
         .database()
-        .unit_instances
-        .iter()
-        .find(|u| matches_unit_handle(u, &target))
+        .unit_by_handle(&target)
         .map(|u| (u.uid.clone(), u.unit_data_name != new_form));
     let Some((uid, true)) = found else {
         return Ok(pc + 1);
@@ -213,10 +208,7 @@ fn exec_combine(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
         None
     };
     let target_idx = if let Some(k) = target_key {
-        app.database()
-            .unit_instances
-            .iter()
-            .position(|u| matches_unit_handle(u, &k))
+        app.database().idx_by_handle(&k)
     } else {
         app.database()
             .unit_instances
@@ -324,10 +316,7 @@ fn exec_split(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     // unit 省略時は Player 勢力の任意のユニット。
     let target_key = xargs.first().cloned();
     let target_idx = if let Some(k) = target_key {
-        app.database()
-            .unit_instances
-            .iter()
-            .position(|u| matches_unit_handle(u, &k))
+        app.database().idx_by_handle(&k)
     } else {
         app.database()
             .unit_instances
@@ -395,16 +384,8 @@ fn exec_stow(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     }
     let unit_key = xargs[0].to_string();
     let carrier_key = xargs[1].to_string();
-    let unit_idx = app
-        .database()
-        .unit_instances
-        .iter()
-        .position(|u| matches_unit_handle(u, &unit_key));
-    let carrier_idx = app
-        .database()
-        .unit_instances
-        .iter()
-        .position(|u| matches_unit_handle(u, &carrier_key));
+    let unit_idx = app.database().idx_by_handle(&unit_key);
+    let carrier_idx = app.database().idx_by_handle(&carrier_key);
     if let (Some(u_idx), Some(c_idx)) = (unit_idx, carrier_idx) {
         app.fire_boarding_event(u_idx, c_idx);
     }
@@ -422,12 +403,7 @@ fn exec_changearea(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
         1 => (app.selected_unit_for_event().to_string(), xargs[0].clone()),
         _ => (xargs[0].clone(), xargs[1].clone()),
     };
-    if let Some(u) = app
-        .database_mut()
-        .unit_instances
-        .iter_mut()
-        .find(|u| matches_unit_handle(u, &target))
-    {
+    if let Some(u) = app.database_mut().unit_by_handle_mut(&target) {
         u.current_area = area;
     }
     Ok(pc + 1)
@@ -481,12 +457,7 @@ fn exec_ride(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
         app.selected_unit_for_event().to_string()
     };
     if !target_handle.is_empty() {
-        if let Some(tidx) = app
-            .database()
-            .unit_instances
-            .iter()
-            .position(|u| matches_unit_handle(u, &target_handle))
-        {
+        if let Some(tidx) = app.database().idx_by_handle(&target_handle) {
             // SRC `RideCmd` は乗り換え前に `p.GetOff()` で元機を降りる。
             // pilot が target 以外のユニットに乗っていれば無人化して
             // パイロット重複を防ぐ (`Ride サラ ヴィヴィアン` で元機ブレスに
@@ -536,12 +507,7 @@ fn exec_land(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     } else {
         xargs[0].clone()
     };
-    if let Some(u) = app
-        .database_mut()
-        .unit_instances
-        .iter_mut()
-        .find(|u| matches_unit_handle(u, &target))
-    {
+    if let Some(u) = app.database_mut().unit_by_handle_mut(&target) {
         u.current_area = area_label.to_string();
     }
     Ok(pc + 1)
@@ -558,17 +524,9 @@ fn exec_launch(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     }
     let target = &xargs[0];
     // 座標は原典どおり `GetArgAsLong` で読み、盤内に丸める (1 始まり)。
-    let (nx, ny) = coord::clamp_from_script(
-        app,
-        c.long(app, 1).unwrap_or(0),
-        c.long(app, 2).unwrap_or(0),
-    );
-    let uid = app
-        .database()
-        .unit_instances
-        .iter()
-        .find(|u| matches_unit_handle(u, target))
-        .map(|u| u.uid.clone());
+    let (sx, sy) = (c.long(app, 1).unwrap_or(0), c.long(app, 2).unwrap_or(0));
+    let (nx, ny) = coord::clamp_from_script(app, sx, sy);
+    let uid = app.database().unit_by_handle(target).map(|u| u.uid.clone());
     if let Some(uid) = uid {
         // 原典 `StandBy`: 指定マスの近くの空きマスに出す。
         let sparse = xargs[3..].iter().any(|o| o.contains("部隊配置"));
@@ -602,12 +560,7 @@ fn exec_leave(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     // ユニット状態が `離脱` になり Status() で識別可能。
     if let Some(target_arg) = xargs.first() {
         let key = target_arg.to_string();
-        let uid = app
-            .database()
-            .unit_instances
-            .iter()
-            .find(|u| matches_unit_handle(u, &key))
-            .map(|u| u.uid.clone());
+        let uid = app.database().unit_by_handle(&key).map(|u| u.uid.clone());
         if let Some(uid) = uid {
             app.database_mut().set_off_map(&uid, true);
             if let Some(u) = app.database_mut().unit_by_uid_mut(&uid) {
@@ -646,12 +599,7 @@ fn exec_changeparty(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     }
     let target = xargs[0].clone();
     let party = parse_party(&xargs[1], line)?;
-    if let Some(u) = app
-        .database_mut()
-        .unit_instances
-        .iter_mut()
-        .find(|u| matches_unit_handle(u, &target))
-    {
+    if let Some(u) = app.database_mut().unit_by_handle_mut(&target) {
         u.party = party;
     }
     Ok(pc + 1)
@@ -667,12 +615,7 @@ fn exec_replacepilot(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     }
     let unit = xargs[0].clone();
     let pilot = xargs[1].clone();
-    if let Some(u) = app
-        .database_mut()
-        .unit_instances
-        .iter_mut()
-        .find(|u| matches_unit_handle(u, &unit))
-    {
+    if let Some(u) = app.database_mut().unit_by_handle_mut(&unit) {
         u.pilot_name = pilot;
     }
     Ok(pc + 1)
@@ -694,12 +637,7 @@ fn exec_escape(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
         None => {
             // 引数なし: 選択ユニットを退避。
             let key = app.selected_unit_for_event().to_string();
-            let uid = app
-                .database()
-                .unit_instances
-                .iter()
-                .find(|u| matches_unit_handle(u, &key))
-                .map(|u| u.uid.clone());
+            let uid = app.database().unit_by_handle(&key).map(|u| u.uid.clone());
             if let Some(uid) = uid {
                 app.database_mut().set_off_map(&uid, true);
             }
@@ -720,12 +658,7 @@ fn exec_escape(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
                 }
             } else {
                 // パイロット名 / ユニット ID で 1 体退避。
-                let uid = app
-                    .database()
-                    .unit_instances
-                    .iter()
-                    .find(|u| matches_unit_handle(u, &key))
-                    .map(|u| u.uid.clone());
+                let uid = app.database().unit_by_handle(&key).map(|u| u.uid.clone());
                 if let Some(uid) = uid {
                     app.database_mut().set_off_map(&uid, true);
                 }
@@ -802,22 +735,14 @@ fn exec_center(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     // 末尾の `非同期` を除いて 2 引数なら座標指定 (原典 `GetArgAsLong`)、1 引数なら unit 指定。
     let n = xargs.len() - usize::from(xargs.last().is_some_and(|s| s == "非同期"));
     if n >= 2 {
-        let (x, y) = coord::clamp_from_script(
-            app,
-            c.long(app, 0).unwrap_or(0),
-            c.long(app, 1).unwrap_or(0),
-        );
+        let (sx, sy) = (c.long(app, 0).unwrap_or(0), c.long(app, 1).unwrap_or(0));
+        let (x, y) = coord::clamp_from_script(app, sx, sy);
         app.center_map_on(x, y);
         return Ok(pc + 1);
     }
     // unit 指定
     let key = xargs[0].to_string();
-    let pos = app
-        .database()
-        .unit_instances
-        .iter()
-        .find(|u| matches_unit_handle(u, &key))
-        .map(|u| (u.x, u.y));
+    let pos = app.database().unit_by_handle(&key).map(|u| (u.x, u.y));
     if let Some((x, y)) = pos {
         app.center_map_on(x, y);
     }
@@ -836,12 +761,7 @@ fn exec_changeunitclass(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     } else {
         (app.selected_unit_for_event().to_string(), xargs[0].clone())
     };
-    if let Some(u) = app
-        .database_mut()
-        .unit_instances
-        .iter_mut()
-        .find(|u| matches_unit_handle(u, &unit_key))
-    {
+    if let Some(u) = app.database_mut().unit_by_handle_mut(&unit_key) {
         u.class_override = if class == "-" { None } else { Some(class) };
     }
     Ok(pc + 1)
@@ -879,9 +799,7 @@ fn exec_selecttarget(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
         let key = target.to_string();
         let resolved = app
             .database()
-            .unit_instances
-            .iter()
-            .find(|u| matches_unit_handle(u, &key))
+            .unit_by_handle(&key)
             .map(|u| (u.pilot_name.clone(), u.uid.clone()));
         if let Some((pilot, uid)) = resolved {
             app.set_script_var("相手パイロット".to_string(), pilot);
@@ -902,12 +820,7 @@ fn exec_movunit(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     let target = &xargs[0];
     let nx = parse_u32(xargs, 1, line)?;
     let ny = parse_u32(xargs, 2, line)?;
-    let uid = app
-        .database()
-        .unit_instances
-        .iter()
-        .find(|u| matches_unit_handle(u, target))
-        .map(|u| u.uid.clone());
+    let uid = app.database().unit_by_handle(target).map(|u| u.uid.clone());
     if let Some(uid) = uid {
         app.database_mut().move_unit(&uid, nx, ny);
     }
@@ -942,9 +855,7 @@ fn exec_move(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     let (nx, ny) = coord::clamp_from_script(app, nx, ny);
     let uid = app
         .database()
-        .unit_instances
-        .iter()
-        .find(|u| matches_unit_handle(u, &target_key))
+        .unit_by_handle(&target_key)
         .map(|u| u.uid.clone());
     let found = uid.is_some();
     if let Some(uid) = uid {

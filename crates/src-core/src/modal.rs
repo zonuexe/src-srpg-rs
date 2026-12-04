@@ -6,9 +6,9 @@
 //! `tick()` / `respond_dialog()` / `event_runtime::resume()` の各所に
 //! 暗黙に散らばっていた。
 //!
-//! 本モジュールはストレージは変えず、(`pending_dialog`, `pending_timer`)
-//! の組み合わせを `ModalGate` 1 つの enum で型化し、不変条件 (誰が誰を
-//! ブロックするか、tick がいつ resume を呼ぶか) を 1 箇所に集約する。
+//! 本モジュールはストレージは変えず、(エンジンのサブメニュー, `pending_dialog`,
+//! `pending_timer`) の組み合わせを `ModalGate` 1 つの enum で型化し、不変条件
+//! (誰が誰をブロックするか、tick がいつ resume を呼ぶか) を 1 箇所に集約する。
 //!
 //! 新たなモーダル種を追加する場合は `ModalGate` に variant を増やすこと
 //! で `App::modal_gate()` の caller (tick / respond_dialog / render /
@@ -25,9 +25,13 @@ use crate::dialog::PendingDialog;
 /// - `Timer(_)` は dialog 無し / timer 有り。
 /// - `DialogOverTimer { .. }` は両方有り。dialog が先に応答され
 ///   `Timer(_)` に降格し、timer が満了したら `Open` に遷移する。
+/// - `Engine(_)` はエンジン自身のサブメニュー (精神・反撃手段・武器選択など) が
+///   開いている。スクリプトの対話・タイマより先に応答を受ける。
 /// - `pending_audio` はスクリプトをブロックしない出力キューなのでここには含めない。
 #[derive(Debug, Clone, PartialEq)]
 pub enum ModalGate {
+    /// エンジンのサブメニューの選択待ち。
+    Engine(EngineModalKind),
     /// スクリプト実行可。
     Open,
     /// 対話 UI 応答待ち (タイマ無し)。
@@ -48,6 +52,7 @@ impl ModalGate {
     pub fn kind_label(&self) -> &'static str {
         match self {
             Self::Open => "Open",
+            Self::Engine(_) => "Engine",
             Self::Dialog(_) => "Dialog",
             Self::Timer(_) => "Timer",
             Self::DialogOverTimer { .. } => "DialogOverTimer",
@@ -57,7 +62,10 @@ impl ModalGate {
     /// 「ユーザの dialog 応答を待っている」か (timer のみではない)。
     /// `respond_dialog` / `respond_dialog_text` が意味を持つ条件。
     pub fn awaits_dialog_response(&self) -> bool {
-        matches!(self, Self::Dialog(_) | Self::DialogOverTimer { .. })
+        matches!(
+            self,
+            Self::Engine(_) | Self::Dialog(_) | Self::DialogOverTimer { .. }
+        )
     }
 
     /// 「tick で timer を減らすべき」か。
@@ -66,11 +74,18 @@ impl ModalGate {
     }
 }
 
-/// `(dialog, timer)` から `ModalGate` を組み立てる純粋関数。
+/// `(engine, dialog, timer)` から `ModalGate` を組み立てる純粋関数。
 ///
 /// `App::modal_gate()` 経由で使う。ストレージを直接読まないので、テストや
-/// 別経路から `(Option<PendingDialog>, Option<f64>)` を直接渡しても使える。
-pub fn classify(dialog: Option<&PendingDialog>, timer: Option<f64>) -> ModalGate {
+/// 別経路から直接渡しても使える。
+pub fn classify(
+    engine: Option<EngineModalKind>,
+    dialog: Option<&PendingDialog>,
+    timer: Option<f64>,
+) -> ModalGate {
+    if let Some(kind) = engine {
+        return ModalGate::Engine(kind);
+    }
     match (dialog, timer) {
         (None, None) => ModalGate::Open,
         (Some(d), None) => ModalGate::Dialog(d.clone()),
@@ -80,6 +95,48 @@ pub fn classify(dialog: Option<&PendingDialog>, timer: Option<f64>) -> ModalGate
             timer: t,
         },
     }
+}
+
+/// ゲームの進行 (AI ランナーの次の 1 体など) がいま待っているもの
+/// ([`crate::App::wait_kind`])。先に挙げたものほど優先して報告する。
+///
+/// スクリプトを止めるのは `Modal` だけで、演出 (`MoveAnim` / `BattleAnim`) は
+/// 表示の待ちにすぎない (スクリプトは演出と並んで進む)。
+#[derive(Debug, Clone, PartialEq)]
+pub enum WaitKind {
+    /// 何も待っていない。
+    None,
+    /// 対話・タイマ・エンジンのサブメニュー。
+    Modal(ModalGate),
+    /// 移動のスライド演出。
+    MoveAnim,
+    /// 戦闘演出 (移動演出が終わってから進む)。
+    BattleAnim,
+}
+
+impl WaitKind {
+    pub fn is_waiting(&self) -> bool {
+        !matches!(self, Self::None)
+    }
+}
+
+/// エンジン自身が出すサブメニューの種類 。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EngineModalKind {
+    /// 精神コマンド
+    Spirit,
+    /// 変形先
+    Transform,
+    /// アビリティ一覧
+    Ability,
+    /// 発進
+    Launch,
+    /// マップ兵器一覧
+    MapWeapon,
+    /// 反撃手段 (反撃 / 回避 / 防御)
+    Reaction,
+    /// 武器選択窓
+    WeaponSelect,
 }
 
 #[cfg(test)]
@@ -96,16 +153,23 @@ mod tests {
 
     #[test]
     fn classify_covers_four_states() {
-        assert_eq!(classify(None, None), ModalGate::Open);
+        assert_eq!(classify(None, None, None), ModalGate::Open);
         assert!(matches!(
-            classify(Some(&talk()), None),
+            classify(None, Some(&talk()), None),
             ModalGate::Dialog(_)
         ));
-        assert!(matches!(classify(None, Some(0.5)), ModalGate::Timer(_)));
         assert!(matches!(
-            classify(Some(&talk()), Some(0.5)),
+            classify(None, None, Some(0.5)),
+            ModalGate::Timer(_)
+        ));
+        assert!(matches!(
+            classify(None, Some(&talk()), Some(0.5)),
             ModalGate::DialogOverTimer { .. }
         ));
+        assert_eq!(
+            classify(Some(EngineModalKind::Spirit), Some(&talk()), None),
+            ModalGate::Engine(EngineModalKind::Spirit)
+        );
     }
 
     #[test]

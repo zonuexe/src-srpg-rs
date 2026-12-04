@@ -75,7 +75,7 @@ struct AiRunner {
 const AI_STEP_SECS: f64 = 0.45;
 
 /// 反撃モード (SRC) の待機文脈。味方ユニットが AI に攻撃されたとき、プレイヤーの
-/// 反撃手段選択 (反撃/回避/防御) を待つ間 `pending_reaction` に保持する。応答時に
+/// 反撃手段選択 (反撃/回避/防御) を待つ間 `engine_modal` に保持する。応答時に
 /// `target_tile` の防御側へ選んだ `def_mode` で攻撃を解決する。
 #[derive(Debug, Clone)]
 pub(crate) struct PendingReaction {
@@ -95,7 +95,7 @@ pub(crate) struct PendingReaction {
 /// 反撃メニューで援護防御の使用/不使用を切り替える行の mode。
 pub(crate) const REACTION_TOGGLE_SUPPORT_GUARD: &str = "援護防御切替";
 
-/// 武器選択を待つ間 `pending_weapon_select` に保持する。通常攻撃と、反撃手段
+/// 武器選択を待つ間 `engine_modal` に保持する。通常攻撃と、反撃手段
 /// 「反撃」選択後の反撃武器選択の両方に使う (`counter` で区別)。
 #[derive(Debug, Clone)]
 pub(crate) struct PendingWeaponSelect {
@@ -142,7 +142,7 @@ struct CounterCtx {
     use_support_guard: bool,
 }
 
-/// 精神コマンド (SP コマンド) のサブメニュー選択を待つ間 `pending_spirit` に保持。
+/// 精神コマンド (SP コマンド) のサブメニュー選択を待つ間 `engine_modal` に保持。
 /// メニュー選択 (1-based) → `commands[idx-1]` の (コマンド名, 消費SP) を発動する。
 #[derive(Debug, Clone)]
 struct PendingSpirit {
@@ -152,7 +152,7 @@ struct PendingSpirit {
     commands: Vec<(String, i32)>,
 }
 
-/// 変形（特殊能力 `変形`）の変形先サブメニュー選択を待つ間 `pending_transform`
+/// 変形（特殊能力 `変形`）の変形先サブメニュー選択を待つ間 `engine_modal`
 /// に保持。メニュー選択 (1-based) → `forms[idx-1]` の形態へ変形する。
 #[derive(Debug, Clone)]
 struct PendingTransform {
@@ -162,7 +162,7 @@ struct PendingTransform {
     forms: Vec<String>,
 }
 
-/// アビリティ一覧サブメニュー選択を待つ間 `pending_ability` に保持。
+/// アビリティ一覧サブメニュー選択を待つ間 `engine_modal` に保持。
 /// メニュー選択 (1-based) → `entries[idx-1]` の (ability_idx, 使用可否) を解決する。
 #[derive(Debug, Clone)]
 struct PendingAbility {
@@ -172,7 +172,7 @@ struct PendingAbility {
     entries: Vec<(usize, bool)>,
 }
 
-/// 発進サブメニュー (母艦の格納ユニット選択) を待つ間 `pending_launch` に保持。
+/// 発進サブメニュー (母艦の格納ユニット選択) を待つ間 `engine_modal` に保持。
 /// メニュー選択 (1-based) → `stored[idx-1]` のユニットを出撃させる。
 #[derive(Debug, Clone)]
 struct PendingLaunch {
@@ -182,7 +182,7 @@ struct PendingLaunch {
     stored: Vec<String>,
 }
 
-/// マップ兵器一覧サブメニューの選択を待つ間 `pending_map_weapon` に保持。
+/// マップ兵器一覧サブメニューの選択を待つ間 `engine_modal` に保持。
 /// メニュー選択 (1-based) → `entries[idx-1]` の (武器名, 使用可否) を解決する。
 #[derive(Debug, Clone)]
 struct PendingMapWeapon {
@@ -246,6 +246,44 @@ enum SpiritTargetKind {
     SingleEnemy,
 }
 
+/// 分離 (合体形態) の構成ユニットを 1 機ずつ着地させる文脈。`ActionMode::LandingSelect`
+/// の確定ごとに `pending` の先頭から次のユニットへ進む。
+#[derive(Debug, Clone)]
+struct SeparationLanding {
+    /// 着地候補の起点 (分離元 host の位置)。
+    source: (u32, u32),
+    /// まだ配置していない構成ユニットの uid。
+    pending: std::collections::VecDeque<String>,
+    /// 終わったらユニットメニューを開き直す host の uid。
+    host: String,
+}
+
+/// エンジン自身が出すサブメニューの選択待ち。メニュー窓は `engine_menu` に置き、
+/// 応答は [`App::respond_dialog`] がここへ回す。
+#[derive(Debug, Clone)]
+enum EngineModal {
+    Spirit(PendingSpirit),
+    Transform(PendingTransform),
+    Ability(PendingAbility),
+    Launch(PendingLaunch),
+    MapWeapon(PendingMapWeapon),
+    Reaction(PendingReaction),
+    WeaponSelect(PendingWeaponSelect),
+}
+
+/// `engine_modal` が指定の種類ならそれを取り出す (違う種類なら触らずに `None`)。
+macro_rules! take_engine_modal {
+    ($app:expr, $variant:ident) => {
+        match $app.engine_modal.take() {
+            Some(EngineModal::$variant(p)) => Some(p),
+            other => {
+                $app.engine_modal = other;
+                None
+            }
+        }
+    };
+}
+
 /// 上位ロジックの状態 / Top-level engine state.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct App {
@@ -268,7 +306,8 @@ pub struct App {
     stage: String,
     /// イベント `Message` 命令や戦闘結果でつもる HUD ログ。
     messages: Vec<String>,
-    /// 戦闘ロール用 PRNG (splitmix64 状態)。
+    /// 乱数 (splitmix64 状態)。戦闘のロールとスクリプトの `Random()` が共有する
+    /// (原典も VB の `Rnd` 1 本)。
     rng_state: u64,
     /// 現在カーソル上のユニットで選択中の武器 index。
     /// 0 = 自動選択（射程内で最強）、1 以降 = `UnitData.weapons[i-1]` 固定。
@@ -277,47 +316,10 @@ pub struct App {
     stage_state: crate::stage::StageState,
     /// ステージ簡易説明（元 SRC `Briefing` 命令で設定）。
     briefing: String,
-    /// `.eve` の `Set` / `Local` で代入されたシナリオ変数。
-    /// 元 SRC では `Event.bas::SetVariable` 等で扱う動的シンボル表。
-    script_vars: std::collections::BTreeMap<String, String>,
-    /// 中断可能な実行コンテキスト。`Talk` / `Confirm` などで一時停止して
-    /// `pending_dialog` を表示し、ユーザ応答後に `event_runtime::resume` で再開する。
-    /// モーダル中のセーブを許容するため save/load 経路でも保存・復元する。
-    #[serde(default)]
-    script_ctx: Option<crate::event_runtime::ScriptContext>,
-    /// 表示中の対話 UI（Talk / Confirm）。`None` ならモーダル無し。
+    /// スクリプトが出して応答を待っている対話 UI (Talk / Confirm / Input / Menu)。
+    /// エンジン自身のサブメニューは `engine_menu` に置く。
     #[serde(default)]
     pending_dialog: Option<crate::dialog::PendingDialog>,
-    /// `For` / `ForEach` ループのフレームスタック（ネスト対応）。
-    #[serde(default)]
-    script_for_stack: Vec<crate::event_runtime::LoopFrame>,
-    /// `Call` のコールスタック。各フレームは (リターン PC, 呼び出し元の
-    /// `Args(1..9)` スナップショット)。`Return` で Args を復元する。
-    ///
-    /// saved_args の layout: [Args(1)..Args(9), ArgNum, upvar_level, upvar_base_argnum]  (長さ 12)
-    #[serde(default)]
-    script_call_stack: Vec<(usize, Vec<String>)>,
-    /// 各コールフレームで `Local` により宣言されたサブルーチンローカル変数の
-    /// 復元情報。`script_call_stack` と必ず同じ深さで push/pop される。
-    ///
-    /// 要素は (変数名, 宣言前の値)。`None` は「宣言前は未定義」を表し、
-    /// フレーム離脱時に変数ごと削除する。
-    ///
-    /// 原典は `VarStack` + `VarIndex` でサブルーチンローカル変数を管理し、
-    /// `Return` で `VarIndex` を復帰させることで自動的に破棄する
-    /// (`CmdData.cls::ExecLocalCmd` / `Expression.bas`)。本実装は
-    /// `script_vars` 1 枚に載せる構造なので、宣言時に旧値を退避して
-    /// フレーム離脱時に巻き戻すことで同じ可視性を得る。
-    #[serde(default)]
-    script_sublocal_stack: Vec<Vec<(String, Option<String>)>>,
-    /// 現フレームで `UpVar` を呼び出した回数。`Call` 時に 0 へリセット、
-    /// `Return` 時に呼び出し元の値へ復元する。
-    #[serde(default)]
-    upvar_level: usize,
-    /// 現フレームで最初の `UpVar` を呼ぶ直前の ArgNum。`UpVar` を複数回
-    /// 呼び出す際に何段目の祖先の引数を追加するか判断するために使う。
-    #[serde(default)]
-    upvar_base_argnum: usize,
     /// 全ロード済み .eve を集約したスクリプトライブラリ。
     /// `Start:` / `Turn N:` 等の自動発火に使用。
     #[serde(default)]
@@ -343,11 +345,6 @@ pub struct App {
     /// フロントエンド側で `take_pending_audio()` を呼んで実再生する。
     #[serde(skip)]
     pending_audio: Vec<crate::audio::AudioRequest>,
-    /// `Case` の値のうち、評価しても自分自身になったため文字列として固定したもの
-    /// (原典 `ExecSwitchCmd` の `SetArgsType j, StringType`。以後は再評価しない)。
-    /// キーは (文の並びの識別, pc, 引数位置)。原典もセーブには持たない。
-    #[serde(skip)]
-    case_literal_args: std::collections::HashSet<(usize, usize, usize)>,
     /// `Wait <duration>` で設定されるタイマ秒数。> 0 のあいだスクリプトは
     /// 中断し、`tick(dt)` で減算、0 以下になったら `resume()` で再開する。
     ///
@@ -377,10 +374,9 @@ pub struct App {
     /// では従来どおり同期一括処理する。transient (フロントが起動時に true へ設定)。
     #[serde(skip)]
     animate_ai: bool,
-    /// 再攻撃 (`attack_resolve_and_run` の再帰呼び出し) 中フラグ。transient。
-    /// true の呼び出しは使用イベント再発火と 3回目の再攻撃を抑止する。
+    /// 解決中の攻撃に付いた指定 ([`App::execute_attack`] が攻撃の間だけ置く)。transient。
     #[serde(skip)]
-    reattack_in_progress: bool,
+    attack_opts: battle::AttackOptions,
     /// 攻撃に加わっている合体技のパートナーの uid (原典 `SelectedPartners`)。攻撃の間だけ
     /// 持ち、`Partner` / `CountPartner` 関数とダイアログの `@パートナー` が読む。transient。
     #[serde(skip)]
@@ -405,46 +401,21 @@ pub struct App {
     /// `false`(既定) で手動 (反撃/回避/防御 を選択)。マップコマンドで切替。transient。
     #[serde(skip)]
     auto_counter: bool,
-    /// 反撃モード待機中の戦闘文脈 (味方が攻撃され選択待ちのとき Some)。transient。
-    #[serde(skip)]
-    pending_reaction: Option<PendingReaction>,
     /// 武器選択ウィンドウ (UI モード時の攻撃フロー)。`true`(既定) で目標確定後に
     /// 武器選択窓を出す。`false` で従来の自動 / W キー武器による即解決。transient。
     #[serde(skip)]
     weapon_window_enabled: bool,
-    /// 武器選択待機中の攻撃文脈 (Some のとき武器選択待ち)。transient。
+    /// エンジン自身が出しているサブメニューの選択待ち文脈 (精神・変形・アビリティ・
+    /// 発進・マップ兵器・反撃手段・武器選択)。同時に 2 つは開かない。transient。
     #[serde(skip)]
-    pending_weapon_select: Option<PendingWeaponSelect>,
-    /// プレイヤーが反撃武器選択で選んだ反撃武器 (0-based)。`try_counterattack` が
-    /// `take()` して 1 回だけ使い、無効/未設定なら自動選定にフォールバック。transient。
+    engine_modal: Option<EngineModal>,
+    /// `engine_modal` の窓 (表示用の `Menu`)。スクリプトの `pending_dialog` とは
+    /// 別に持ち、セーブしない (選択待ちの文脈 `engine_modal` もセーブしないため)。
     #[serde(skip)]
-    forced_counter_weapon: Option<usize>,
-    /// 反撃メニューで「援護防御：使用しない」を選んだ (原典 `UseSupportGuard = False`)。
-    /// その攻撃の解決中だけ立てる。transient。
-    #[serde(skip)]
-    support_guard_declined: bool,
-    /// 武器選択で「援護攻撃：使用しない」を選んだ (原典 `UseSupportAttack = False`)。
-    /// その攻撃の解決中だけ立てる。transient。
-    #[serde(skip)]
-    support_attack_declined: bool,
-    /// 精神コマンドのサブメニュー選択待ち文脈 (Some のとき発動待ち)。transient。
-    #[serde(skip)]
-    pending_spirit: Option<PendingSpirit>,
-    /// 変形先サブメニュー選択待ち文脈 (Some のとき変形先選択待ち)。transient。
-    #[serde(skip)]
-    pending_transform: Option<PendingTransform>,
-    /// アビリティ一覧サブメニュー選択待ち文脈 (Some のとき選択待ち)。transient。
-    #[serde(skip)]
-    pending_ability: Option<PendingAbility>,
-    /// 発進サブメニュー選択待ち文脈 (Some のとき格納ユニット選択待ち)。transient。
-    #[serde(skip)]
-    pending_launch: Option<PendingLaunch>,
-    /// マップ兵器一覧サブメニュー選択待ち文脈 (Some のとき選択待ち)。transient。
-    #[serde(skip)]
-    pending_map_weapon: Option<PendingMapWeapon>,
+    engine_menu: Option<crate::dialog::PendingDialog>,
     /// スクリプト (`Quickload` / `Restart` / ゲームオーバー コンティニュー) が要求した
     /// 再ロード用 JSON。`core` は `self` を置換できないため、フロントエンドが
-    /// [`App::take_pending_reload`] で取り出し `from_save_json` で置換 + `fire_resume_event`
+    /// [`App::take_pending_reload`] で取り出し `App::load_save(json, LoadSource::Snapshot)` で置換
     /// する責務を持つ。transient。
     #[serde(skip)]
     pending_reload: Option<String>,
@@ -478,16 +449,9 @@ pub struct App {
     /// 0 始まり位置。`◀ / ▶` で更新する。transient。
     #[serde(skip)]
     status_detail_index: usize,
-    /// 分離 (合体形態) の着地点選択キュー: まだ配置していない構成ユニットの uid 列。
-    /// `LandingSelect` 確定ごとに先頭から取り出して次の選択へ進む。transient。
+    /// 分離した構成ユニットを順に着地させている間の文脈。transient。
     #[serde(skip)]
-    landing_queue: Vec<String>,
-    /// 着地点選択キューの起点 (合体元 host の位置)。候補算出に使う。transient。
-    #[serde(skip)]
-    landing_source: Option<(u32, u32)>,
-    /// 着地点選択キュー完了後にメニューを再表示する対象 uid (分離の host)。transient。
-    #[serde(skip)]
-    landing_menu_uid: Option<String>,
+    separation: Option<SeparationLanding>,
     /// 敗北 (`game_over`) でシナリオ / `GameOver.eve` の出口イベントが無く、組込みの
     /// コンティニュー/タイトル選択を待っている状態。soft-lock 防止のフォールバック。
     /// この間 Enter/クリック = コンティニュー、右クリック/Esc = タイトルへ。
@@ -498,109 +462,27 @@ pub struct App {
     /// スクリプトが完了したら `Scene::Intermission` へ戻す。
     #[serde(default)]
     intermission_running: bool,
-    /// 直近の `.eve` スクリプト実行エラー (デバッグ用)。`run_loop` が
-    /// Err を返したときに `L<行>: <メッセージ>` 形式で記録する。
-    #[serde(skip)]
-    last_script_error: Option<String>,
-    /// `Return <value>` で返された直近の値。
-    /// `Call(<label>)` 形式の条件式評価（`evaluate_command_condition`）で
-    /// サブルーチンが返す値を受け取るために使用する。
-    /// スクリプト実行中にのみ意味を持つ一時値なので save/load しない。
-    #[serde(skip)]
-    last_return_value: String,
-    /// `Unit <name> <rank>` の短い形式で生成した「カレントユニット」の `uid`。
-    /// SRC の `Event.SelectedUnitForEvent` 相当。後続の `Ride <pilot>`
-    /// (unit 省略形) はこの uid のユニットに搭乗員を載せる。空文字は未設定。
-    #[serde(default)]
-    selected_unit_for_event: String,
     /// 現在進行中ステージの `.eve` ファイル (`advance_to_next_stage` が
     /// `次ステージ` から設定)。`begin_battle` の `スタート` / `Start`
     /// auto-fire をこのファイルスコープで行い、同名ラベルが多数の `.eve`
     /// に存在するときに別ステージのものを誤発火しないようにする。
     #[serde(default)]
     current_stage_file: String,
-    /// スクリプト完了後に実行する継続のスタック (docs/FLOW_REDESIGN.md §2.2)。
-    /// イベントを起動する側が「完了後にやること」を push し、
-    /// `event_runtime::run_loop` がスクリプト完了 (インライン完了 / resume 後の
-    /// 完了 / エラー終了) を検知すると [`Self::on_script_completed`] が idle な間
-    /// pop して実行する。suspend 中のセーブを生き残る (`serde(default)`)。
-    #[serde(default)]
-    flow: Vec<crate::flow::FlowCont>,
-    /// [`Self::on_script_completed`] の再入ガード。継続の実行中に起動した
-    /// スクリプトがインライン完了したとき、内側の完了通知では drain せず
-    /// 外側のループに続きを任せる (再帰防止)。
-    #[serde(skip)]
-    flow_draining: bool,
-    /// 割込みイベントのキュー (原典 `Event.bas::EventQue` 相当)。
-    /// スクリプト実行中に発生した自動発火イベント (`破壊` / `全滅` / `損傷率`
-    /// 等) はここに積まれ、現在のスクリプト完了後に
-    /// [`Self::on_script_completed`] が FIFO で実行する。実行中でなければ
-    /// 投函と同時に実行される。
-    ///
-    /// 各要素は `(ラベル名, 発火スコープ)`。スコープが `Some(file)` なら当該
-    /// ファイル内のラベルとして発火し (`ターン` / `破壊` / `全滅` 等の章ローカル
-    /// イベント)、`None` なら global 解決する (`GameOver` 等のシステムイベント)。
-    /// 全 22 章を 1 ライブラリに同時ロードする本実装では、章ローカルイベントを
-    /// global 解決すると同名ラベル (各章の `ターン 1 敵` 等) が別章へ漏れて
-    /// 「話が飛ぶ」ため、現ステージファイルにスコープする。
-    #[serde(default)]
-    event_queue: std::collections::VecDeque<(String, Option<String>)>,
-    /// スクリプト実行ループ (`event_runtime::run_loop`) のネスト深さ。
-    /// 0 でないあいだは「スクリプト実行中」であり、完了通知 (drain) は
-    /// 最外殻の run_loop が完了したときだけ行う。実行中の ctx はローカル変数
-    /// なので `script_ctx.is_none()` では実行中を判別できないことに注意。
-    #[serde(skip)]
-    script_depth: usize,
-    /// 直近のステージ実行が **通過** した `スタート` / `Start` ラベル行の PC 一覧
-    /// (= スタートイベントの中身がインライン実行された事実の記録)。
-    /// `advance_to_next_stage` / `start_scenario` が実行前にクリアし、
-    /// event_runtime がラベル行通過時に積む。`FlowCont::AfterStageFileRun` が
-    /// 「現ステージファイルの `スタート` を既に実行したか」を**ファイルの
-    /// PC 範囲**で判定する (旧実装の「中断せず完了したら実行済みとみなす」
-    /// 推定の置き換え)。bool でなく PC で持つのは、ロード時に lib .eve の
-    /// top-level 実行が他ファイルの `スタート` を通過しても混同しないため。
-    #[serde(default)]
-    start_passed_pcs: Vec<usize>,
-    /// `Open` / `Print` / `Read` 用のインメモリ仮想ファイルシステム。
-    /// キー = 正規化パス (小文字 / `/` 区切り)、値 = 行リスト。
-    /// キャラメイキングの `Data\一時フォルダ\Pilot.txt` 書き出し等で使う。
-    /// save/load を生き残る。
-    #[serde(default)]
-    virtual_files: std::collections::BTreeMap<String, Vec<String>>,
-    /// 開いているファイルハンドル。スクリプト実行中のみ有効なので
-    /// save/load では持ち越さない。
-    #[serde(skip)]
-    open_files: std::collections::BTreeMap<String, OpenFileHandle>,
-    #[serde(skip)]
-    next_file_handle: u32,
-    /// `KeyState()` 関数の呼び出し回数。`run_loop` の開始時にリセットされ、
-    /// Do While (KeyState()=0) ループが STEP_LIMIT まで走り続けるのを防ぐ。
-    /// 一定回数を超えると `KeyState()` は「押された」を返してループを脱出させる。
-    ///
-    /// `eval_script_function` が `&App` しか持てないため `Cell` で内部可変にする。
-    #[serde(skip)]
-    keystate_call_count: std::cell::Cell<usize>,
-    /// 直近に実行した .eve 文の pc (script_library インデックス)。診断用 transient。
-    /// `run_loop_inner` が各文の実行前に更新する。対話 (Ask/Menu) が中断したとき
-    /// `current_exec_pc()` でその発生元 pc を取得し、`script_library().labels` の逆引きで
-    /// 発生元ラベルを特定できる (動的構築されたメニューの源を追う triage 用)。
-    #[serde(skip)]
-    exec_pc: std::cell::Cell<usize>,
-    /// 現在実行中の自動発火イベントラベルの pc (`trigger_label*` で起動したもの)。
-    /// 引数無し `ClearEvent` が「いま実行中のイベントラベルを消す」(SRC
-    /// `Event.CurrentLabel` 相当) ために使う。trigger 時に設定し、最外殻 run_loop の
-    /// **完了時**にクリア (Talk 中断→resume を跨いで保持)。非イベント実行中は None
-    /// なので、その場合の引数無し ClearEvent は no-op (SRC 準拠)。transient。
-    #[serde(skip)]
-    current_event_label_pc: Option<usize>,
+    /// `Open` / `Print` / `Read` 用の仮想ファイルシステム。セーブでは
+    /// 分割前と同じフィールド名 (`virtual_files`) で保存する。
+    #[serde(flatten)]
+    vfs: vfs::Vfs,
+    /// `.eve` スクリプト実行器の状態 ([`script_runtime::ScriptRuntime`])。
+    #[serde(flatten)]
+    script: script_runtime::ScriptRuntime,
     /// 直近の `Wait Click` 系の中断を **右クリックで解除した** か。SRC の
     /// `Wait Click` → `If KeyState(2) Then` (右ボタン = キャンセル/戻る) を実現する。
     /// 右クリック応答で true、`KeyState(2)` が読むと **その場で false に消費** する
     /// ワンショット。Web には「ボタン押下中」状態が無いため、`Do While KeyState(2)`
     /// (ボタン解放待ちビジーループ) が無限化しないよう一度きりで返す必要がある。
-    /// `KeyState(2)` の評価が `&App` なので `Cell` で内部可変にする。transient。
+    /// transient。
     #[serde(skip)]
-    wait_click_right: std::cell::Cell<bool>,
+    wait_click_right: bool,
     /// マップの時間帯。`Sunset` / `Noon` / `Night` コマンドで設定。
     /// `Info(マップ, 時間帯)` が返す値。省略時は "昼"。
     #[serde(default = "default_time_of_day")]
@@ -614,20 +496,6 @@ pub struct App {
     /// `Set 総ターン数 N` / `Incr 総ターン数` で変更可能。
     #[serde(default)]
     total_turn: u32,
-}
-
-/// 仮想ファイルシステムの開いているハンドル 1 件。
-#[derive(Debug, Clone)]
-struct OpenFileHandle {
-    /// 正規化パス。
-    path: String,
-    /// 書き込みモード (`出力` / `追加`) なら `true`、読み込みモードなら `false`。
-    write: bool,
-    /// 読み込みカーソル (次に読む行 index)。
-    read_cursor: usize,
-    /// 直前の `Print` が改行しなかった (`Print F "…";`) なら `true`。次の `Print` は
-    /// 最終行の続きに書く。
-    line_open: bool,
 }
 
 /// `IntermissionCommand <name> <file>` の登録 1 件。
@@ -645,14 +513,9 @@ pub struct IntermissionCommandEntry {
 /// `*ユニットコマンド` の対象指定 (`味方` / `敵` / 空 等) がこのユニットの
 /// 勢力に合致するか。ユニット名指定 (`ナデシコ` 等) は本実装では非対応 (false)。
 fn custom_command_targets_party(target: &str, party: crate::Party) -> bool {
-    use crate::Party;
     match target.trim() {
         "" | "全" | "全て" => true,
-        "味方" | "Player" => party == Party::Player,
-        "敵" | "Enemy" => party == Party::Enemy,
-        "中立" | "Neutral" => party == Party::Neutral,
-        "ＮＰＣ" | "NPC" | "友軍" | "Allied" => party == Party::Npc,
-        _ => false,
+        t => crate::Party::from_label(t) == Some(party),
     }
 }
 
@@ -735,11 +598,17 @@ mod intermission;
 mod map_attack;
 mod pilot_message;
 mod reaction;
+mod save;
+use battle::AttackOptions;
+pub use save::{LoadSource, RuntimePrefs};
 mod script_flow;
+mod script_runtime;
 mod spirit;
 mod stage_flow;
+mod target_select;
 mod unit_commands;
 mod vfs;
+mod weapon_rules;
 
 impl Default for App {
     fn default() -> Self {
@@ -768,14 +637,7 @@ impl App {
             selected_weapon_idx: 0,
             stage_state: crate::stage::StageState::Briefing,
             briefing: String::new(),
-            script_vars: std::collections::BTreeMap::new(),
-            script_ctx: None,
             pending_dialog: None,
-            script_for_stack: Vec::new(),
-            script_call_stack: Vec::new(),
-            script_sublocal_stack: Vec::new(),
-            upvar_level: 0,
-            upvar_base_argnum: 0,
             script_library: crate::event_runtime::ScriptLibrary::default(),
             script_overlay: crate::script_overlay::ScriptOverlay::default(),
             money: 0,
@@ -783,59 +645,36 @@ impl App {
             action_mode: crate::command_menu::ActionMode::Browse,
             hotpoints: Vec::new(),
             pending_audio: Vec::new(),
-            case_literal_args: std::collections::HashSet::new(),
             pending_timer: None,
             talk_pages: Vec::new(),
             talk_pages_speaker: String::new(),
             wait_clock: 0.0,
             animate_ai: false,
-            reattack_in_progress: false,
+            attack_opts: battle::AttackOptions::default(),
             selected_partners: Vec::new(),
             ai_runner: None,
             animate_battle: false,
             battle_anim: None,
             move_anim: None,
             auto_counter: false,
-            pending_reaction: None,
             weapon_window_enabled: true,
-            pending_weapon_select: None,
-            forced_counter_weapon: None,
-            support_guard_declined: false,
-            support_attack_declined: false,
-            pending_spirit: None,
-            pending_transform: None,
-            pending_ability: None,
-            pending_launch: None,
-            pending_map_weapon: None,
+            engine_modal: None,
+            engine_menu: None,
             pending_reload: None,
             wall_clock_ms: 0.0,
             intermission_commands: Vec::new(),
             intermission_cursor: 0,
             status_detail_index: 0,
-            landing_queue: Vec::new(),
-            landing_source: None,
-            landing_menu_uid: None,
+            separation: None,
             intermission_mode: IntermissionMode::Menu,
             ride_change_source: None,
             scene_return_to: None,
             pending_game_over: false,
             intermission_running: false,
-            last_script_error: None,
-            last_return_value: String::new(),
-            keystate_call_count: std::cell::Cell::new(0),
-            exec_pc: std::cell::Cell::new(0),
-            current_event_label_pc: None,
-            wait_click_right: std::cell::Cell::new(false),
-            selected_unit_for_event: String::new(),
+            wait_click_right: false,
             current_stage_file: String::new(),
-            flow: Vec::new(),
-            flow_draining: false,
-            event_queue: std::collections::VecDeque::<(String, Option<String>)>::new(),
-            script_depth: 0,
-            start_passed_pcs: Vec::new(),
-            virtual_files: std::collections::BTreeMap::new(),
-            open_files: std::collections::BTreeMap::new(),
-            next_file_handle: 0,
+            vfs: vfs::Vfs::default(),
+            script: script_runtime::ScriptRuntime::default(),
             time_of_day: "昼".to_string(),
             titles: Vec::new(),
             total_turn: 0,
@@ -843,77 +682,97 @@ impl App {
     }
 
     /// `.eve` 実行エラーを記録 (event_runtime から呼ばれる)。
-    pub fn set_last_script_error(&mut self, msg: String) {
-        self.last_script_error = Some(msg);
+    pub(crate) fn set_last_script_error(&mut self, msg: String) {
+        self.script.last_script_error = Some(msg);
     }
     /// `Case` の引数が文字列として固定済みか (原典 `ExecSwitchCmd`)。
     pub(crate) fn case_arg_is_literal(&self, key: (usize, usize, usize)) -> bool {
-        self.case_literal_args.contains(&key)
+        self.script.case_literal_args.contains(&key)
     }
 
     /// `Case` の引数を文字列として固定する (以後は書かれたまま比べる)。
     pub(crate) fn mark_case_arg_literal(&mut self, key: (usize, usize, usize)) {
-        self.case_literal_args.insert(key);
+        self.script.case_literal_args.insert(key);
     }
 
     /// 反撃手段の選択待ち (ウィンドウのビューモデル組み立て用)。
     pub(crate) fn pending_reaction(&self) -> Option<&PendingReaction> {
-        self.pending_reaction.as_ref()
+        match &self.engine_modal {
+            Some(EngineModal::Reaction(p)) => Some(p),
+            _ => None,
+        }
     }
 
     /// 武器選択待ち (ウィンドウのビューモデル組み立て用)。
     pub(crate) fn pending_weapon_select(&self) -> Option<&PendingWeaponSelect> {
-        self.pending_weapon_select.as_ref()
+        match &self.engine_modal {
+            Some(EngineModal::WeaponSelect(p)) => Some(p),
+            _ => None,
+        }
     }
 
     pub fn last_script_error(&self) -> Option<&str> {
-        self.last_script_error.as_deref()
+        self.script.last_script_error.as_deref()
+    }
+
+    /// 実行中のユーザ定義関数のネスト段数 (`event_runtime::call_label_sync`)。
+    pub(crate) fn user_func_depth(&self) -> u32 {
+        self.script.user_func_depth
+    }
+    pub(crate) fn set_user_func_depth(&mut self, d: u32) {
+        self.script.user_func_depth = d;
+    }
+    /// ユーザ定義関数のステップ予算の消費量。
+    pub(crate) fn user_func_steps(&self) -> usize {
+        self.script.user_func_steps
+    }
+    pub(crate) fn set_user_func_steps(&mut self, n: usize) {
+        self.script.user_func_steps = n;
     }
 
     /// `KeyState()` 呼び出し回数をインクリメントして返す。
-    /// `Cell` による内部可変なので `&self` で呼べる（`eval_script_function` 対応）。
-    pub fn increment_keystate_call_count(&self) -> usize {
-        let next = self.keystate_call_count.get() + 1;
-        self.keystate_call_count.set(next);
+    pub(crate) fn increment_keystate_call_count(&mut self) -> usize {
+        let next = self.script.keystate_call_count + 1;
+        self.script.keystate_call_count = next;
         next
     }
 
     /// `KeyState()` 呼び出し回数をリセット（スクリプト実行開始時に呼ぶ）。
-    pub fn reset_keystate_call_count(&self) {
-        self.keystate_call_count.set(0);
+    pub(crate) fn reset_keystate_call_count(&mut self) {
+        self.script.keystate_call_count = 0;
     }
 
     /// 実行中の .eve 文 pc を記録する (診断用、`run_loop_inner` が各文前に呼ぶ)。
-    pub fn set_exec_pc(&self, pc: usize) {
-        self.exec_pc.set(pc);
+    pub(crate) fn set_exec_pc(&mut self, pc: usize) {
+        self.script.exec_pc = pc;
     }
 
     /// 直近に実行した .eve 文の pc を返す (対話の発生元特定用)。
     pub fn current_exec_pc(&self) -> usize {
-        self.exec_pc.get()
+        self.script.exec_pc
     }
 
     /// 現在実行中の自動発火イベントラベルの pc を設定する (`trigger_label*` が起動時に呼ぶ)。
     pub(crate) fn set_current_event_label_pc(&mut self, pc: Option<usize>) {
-        self.current_event_label_pc = pc;
+        self.script.current_event_label_pc = pc;
     }
 
     /// 現在実行中の自動発火イベントラベルの pc (引数無し `ClearEvent` 用)。
     pub(crate) fn current_event_label_pc(&self) -> Option<usize> {
-        self.current_event_label_pc
+        self.script.current_event_label_pc
     }
 
     /// 直近の `Wait Click` を右クリックで解除したフラグを設定する。
-    pub fn set_wait_click_right(&self, v: bool) {
-        self.wait_click_right.set(v);
+    pub(crate) fn set_wait_click_right(&mut self, v: bool) {
+        self.wait_click_right = v;
     }
     /// `KeyState(2)` 用: 右クリック解除フラグを **読んで消費** する (ワンショット)。
     /// 押下中状態の無い Web 環境で `Do While KeyState(2) Loop` (解放待ち) が
     /// 無限化しないよう、一度 true を返したら以降は false にする。
-    pub fn take_wait_click_right(&self) -> bool {
-        let v = self.wait_click_right.get();
+    pub(crate) fn take_wait_click_right(&mut self) -> bool {
+        let v = self.wait_click_right;
         if v {
-            self.wait_click_right.set(false);
+            self.wait_click_right = false;
         }
         v
     }
@@ -936,12 +795,8 @@ impl App {
             .push(IntermissionCommandEntry { name, file });
     }
 
-    pub fn remove_intermission_command(&mut self, name: &str) {
+    pub(crate) fn remove_intermission_command(&mut self, name: &str) {
         self.intermission_commands.retain(|e| e.name != name);
-    }
-
-    pub fn clear_intermission_commands(&mut self) {
-        self.intermission_commands.clear();
     }
 
     pub fn intermission_cursor(&self) -> usize {
@@ -957,7 +812,7 @@ impl App {
         self.status_detail_index
     }
 
-    pub fn push_audio_request(&mut self, req: crate::audio::AudioRequest) {
+    pub(crate) fn push_audio_request(&mut self, req: crate::audio::AudioRequest) {
         self.pending_audio.push(req);
     }
 
@@ -975,12 +830,12 @@ impl App {
         self.wall_clock_ms = ms;
     }
 
-    pub fn set_pending_timer(&mut self, seconds: f64) {
+    pub(crate) fn set_pending_timer(&mut self, seconds: f64) {
         self.pending_timer = if seconds > 0.0 { Some(seconds) } else { None };
     }
 
     /// `Wait Start`: スクリプト・タイムラインの基準時刻を現在位置にリセット。
-    pub fn reset_wait_clock(&mut self) {
+    pub(crate) fn reset_wait_clock(&mut self) {
         self.wait_clock = 0.0;
     }
 
@@ -1032,7 +887,7 @@ impl App {
     }
 
     /// 「武器選択ウィンドウ」を切り替える (マップコマンド用)。戻り値は新しい値。
-    pub fn toggle_weapon_window(&mut self) -> bool {
+    pub(crate) fn toggle_weapon_window(&mut self) -> bool {
         self.weapon_window_enabled = !self.weapon_window_enabled;
         self.weapon_window_enabled
     }
@@ -1040,16 +895,12 @@ impl App {
     /// `Wait Until target_secs`: 基準時刻から `target_secs` 秒経過時まで待つ。
     /// 直前の位置 (`wait_clock`) からの増分を返し、タイムラインを進める。
     /// 既に過ぎている場合は 0 を返す。
-    pub fn advance_wait_clock(&mut self, target_secs: f64) -> f64 {
+    pub(crate) fn advance_wait_clock(&mut self, target_secs: f64) -> f64 {
         let delta = (target_secs - self.wait_clock).max(0.0);
         if target_secs > self.wait_clock {
             self.wait_clock = target_secs;
         }
         delta
-    }
-
-    pub fn clear_pending_timer(&mut self) {
-        self.pending_timer = None;
     }
 
     /// 蓄積された AudioRequest 一覧を取り出して内部をクリア。
@@ -1065,24 +916,25 @@ impl App {
     pub fn hotpoints(&self) -> &[crate::event_runtime::HotpointEntry] {
         &self.hotpoints
     }
-    pub fn push_hotpoint(&mut self, h: crate::event_runtime::HotpointEntry) {
+    pub(crate) fn push_hotpoint(&mut self, h: crate::event_runtime::HotpointEntry) {
         self.hotpoints.push(h);
     }
-    pub fn clear_hotpoints(&mut self) {
+    pub(crate) fn clear_hotpoints(&mut self) {
         self.hotpoints.clear();
+    }
+
+    /// `Wait Click` + `Hotpoint` の待ちか ([`crate::dialog::PendingDialog::awaits_hotpoint`])。
+    pub(crate) fn awaits_hotpoint_click(&self) -> bool {
+        self.pending_dialog
+            .as_ref()
+            .is_some_and(|d| d.awaits_hotpoint(&self.hotpoints))
     }
 
     /// `pending_dialog` が Menu（Hotpoint 経由）の場合に canvas クリック座標を
     /// Hotpoint 矩形と当たり判定し、ヒットしたら対応するメニュー番号で確定する。
     /// ヒットしなかった場合は `false` を返して入力を消費しない。
     fn try_hotpoint_click(&mut self, x: i32, y: i32) -> bool {
-        if !matches!(
-            self.pending_dialog,
-            Some(crate::dialog::PendingDialog::Menu { .. })
-        ) {
-            return false;
-        }
-        if self.hotpoints.is_empty() {
+        if !self.awaits_hotpoint_click() {
             return false;
         }
         // 後から登録された Hotpoint が手前にあると見做し、逆順で hit-test。
@@ -1109,10 +961,10 @@ impl App {
     pub const fn money(&self) -> i64 {
         self.money
     }
-    pub fn set_money(&mut self, n: i64) {
+    pub(crate) fn set_money(&mut self, n: i64) {
         self.money = n.clamp(0, 999_999_999);
     }
-    pub fn add_money(&mut self, delta: i64) {
+    pub(crate) fn add_money(&mut self, delta: i64) {
         self.money = self.money.saturating_add(delta).clamp(0, 999_999_999);
     }
 
@@ -1126,134 +978,129 @@ impl App {
     pub fn script_overlay(&self) -> &crate::script_overlay::ScriptOverlay {
         &self.script_overlay
     }
-    pub fn script_overlay_mut(&mut self) -> &mut crate::script_overlay::ScriptOverlay {
+    pub(crate) fn script_overlay_mut(&mut self) -> &mut crate::script_overlay::ScriptOverlay {
         &mut self.script_overlay
     }
 
-    pub fn push_for_frame(&mut self, f: impl Into<crate::event_runtime::LoopFrame>) {
-        self.script_for_stack.push(f.into());
+    pub(crate) fn push_for_frame(&mut self, f: impl Into<crate::event_runtime::LoopFrame>) {
+        self.script.script_for_stack.push(f.into());
     }
-    pub fn pop_for_frame(&mut self) -> Option<crate::event_runtime::LoopFrame> {
-        self.script_for_stack.pop()
+    pub(crate) fn pop_for_frame(&mut self) -> Option<crate::event_runtime::LoopFrame> {
+        self.script.script_for_stack.pop()
     }
-    pub fn last_for_frame(&self) -> Option<&crate::event_runtime::LoopFrame> {
-        self.script_for_stack.last()
+    pub(crate) fn last_for_frame(&self) -> Option<&crate::event_runtime::LoopFrame> {
+        self.script.script_for_stack.last()
     }
     /// 末尾フレームに対し可変アクセス（ForEach の index 更新等で使用）。
-    pub fn last_for_frame_mut(&mut self) -> Option<&mut crate::event_runtime::LoopFrame> {
-        self.script_for_stack.last_mut()
+    pub(crate) fn last_for_frame_mut(&mut self) -> Option<&mut crate::event_runtime::LoopFrame> {
+        self.script.script_for_stack.last_mut()
     }
-    /// `Call` のリターンアドレスと、呼び出し元の `Args(1..9)` スナップショットを
-    /// 積む。ネストした `Call` が `Args` を破壊しても `Return` で復元するため。
-    pub fn push_call_return(&mut self, pc: usize, saved_args: Vec<String>) {
-        self.script_call_stack.push((pc, saved_args));
-        // サブルーチンローカル変数のフレームを同時に積む (深さを揃える)。
-        self.script_sublocal_stack.push(Vec::new());
+    /// `Call` のフレームを積む (`event_runtime::enter_call` から)。
+    pub(crate) fn push_call_frame(&mut self, frame: crate::event_runtime::CallFrame) {
+        self.script.script_call_frames.push(frame);
     }
-    pub fn pop_call_return(&mut self) -> Option<(usize, Vec<String>)> {
-        // フレーム内で `Local` 宣言された変数を宣言前の状態へ巻き戻す。
-        // 逆順に戻すことで、同名を複数回宣言した場合も最初の値に復帰する。
-        if let Some(frame) = self.script_sublocal_stack.pop() {
-            for (name, prev) in frame.into_iter().rev() {
-                match prev {
-                    Some(v) => {
-                        self.script_vars.insert(name, v);
-                    }
-                    None => {
-                        self.script_vars.remove(&name);
-                    }
+    /// フレームを降ろし、フレーム内で `Local` 宣言された変数を宣言前の状態へ巻き戻す。
+    /// 逆順に戻すことで、同名を複数回宣言した場合も最初の値に復帰する。
+    pub(crate) fn pop_call_frame(&mut self) -> Option<crate::event_runtime::CallFrame> {
+        let mut frame = self.script.script_call_frames.pop()?;
+        for (name, prev) in std::mem::take(&mut frame.sublocals).into_iter().rev() {
+            match prev {
+                Some(v) => {
+                    self.script.script_vars.insert(name, v);
+                }
+                None => {
+                    self.script.script_vars.remove(&name);
                 }
             }
         }
-        self.script_call_stack.pop()
+        Some(frame)
     }
     /// `Local` による宣言を現在のコールフレームに記録する。
     ///
     /// フレームが無い (トップレベルの `Local`) 場合は何もしない — 原典でも
     /// イベント終了まで残るため、従来どおり通常の変数として振る舞う。
     /// 同一フレームで同名を再宣言しても、退避するのは **最初の 1 回だけ**。
-    pub fn record_sublocal(&mut self, name: &str) {
-        let Some(frame) = self.script_sublocal_stack.last_mut() else {
+    pub(crate) fn record_sublocal(&mut self, name: &str) {
+        let prev = self.script.script_vars.get(name).cloned();
+        let Some(frame) = self.script.script_call_frames.last_mut() else {
             return;
         };
-        if frame.iter().any(|(n, _)| n == name) {
+        if frame.sublocals.iter().any(|(n, _)| n == name) {
             return;
         }
-        let prev = self.script_vars.get(name).cloned();
-        frame.push((name.to_string(), prev));
+        frame.sublocals.push((name.to_string(), prev));
     }
     /// `UpVar` コマンドが使う: 現フレームの UpVar 呼び出し回数と、最初の
     /// UpVar 直前の ArgNum を取得・変更する。
-    pub fn upvar_level(&self) -> usize {
-        self.upvar_level
+    pub(crate) fn upvar_level(&self) -> usize {
+        self.script.upvar_level
     }
-    pub fn upvar_base_argnum(&self) -> usize {
-        self.upvar_base_argnum
+    pub(crate) fn upvar_base_argnum(&self) -> usize {
+        self.script.upvar_base_argnum
     }
-    pub fn set_upvar_level(&mut self, v: usize) {
-        self.upvar_level = v;
+    pub(crate) fn set_upvar_level(&mut self, v: usize) {
+        self.script.upvar_level = v;
     }
-    pub fn set_upvar_base_argnum(&mut self, v: usize) {
-        self.upvar_base_argnum = v;
+    pub(crate) fn set_upvar_base_argnum(&mut self, v: usize) {
+        self.script.upvar_base_argnum = v;
     }
 
     /// `Return <value>` コマンドで返された最後の値を設定する。
-    pub fn set_last_return_value(&mut self, v: String) {
-        self.last_return_value = v;
+    pub(crate) fn set_last_return_value(&mut self, v: String) {
+        self.script.last_return_value = v;
     }
-    /// 直近の Return 値を取り出してフィールドをリセットする。
-    pub fn last_return_value_str(&self) -> &str {
-        &self.last_return_value
-    }
-
-    pub fn take_last_return_value(&mut self) -> String {
-        std::mem::take(&mut self.last_return_value)
+    pub(crate) fn take_last_return_value(&mut self) -> String {
+        std::mem::take(&mut self.script.last_return_value)
     }
 
     /// `script_for_stack` の現在の深さ (条件評価のクリーンアップ用)。
-    pub fn for_stack_len(&self) -> usize {
-        self.script_for_stack.len()
+    pub(crate) fn for_stack_len(&self) -> usize {
+        self.script.script_for_stack.len()
     }
     /// `script_for_stack` を `len` まで切り詰める (条件評価後のクリーンアップ用)。
-    pub fn truncate_for_stack(&mut self, len: usize) {
-        self.script_for_stack.truncate(len);
+    pub(crate) fn truncate_for_stack(&mut self, len: usize) {
+        self.script.script_for_stack.truncate(len);
     }
-    /// コールスタックの N 番目エントリ (0 = 最初に積まれた) の saved_args を参照する。
-    /// `UpVar` が祖先フレームの引数を読むために使う。
-    pub fn call_stack_saved_args(&self, idx: usize) -> Option<&Vec<String>> {
-        self.script_call_stack.get(idx).map(|(_, args)| args)
+    /// N 番目のコールフレーム (0 = 最初に積まれた)。`UpVar` が祖先フレームの引数を
+    /// 読むために使う。
+    pub(crate) fn call_frame(&self, idx: usize) -> Option<&crate::event_runtime::CallFrame> {
+        self.script.script_call_frames.get(idx)
     }
     /// コールスタックの深さ (積まれているフレーム数)。
-    pub fn call_stack_depth(&self) -> usize {
-        self.script_call_stack.len()
+    pub(crate) fn call_stack_depth(&self) -> usize {
+        self.script.script_call_frames.len()
     }
 
     /// `.eve` シナリオ変数の値を取得（未定義は空文字）。
     pub fn script_var(&self, name: &str) -> &str {
-        self.script_vars.get(name).map(String::as_str).unwrap_or("")
+        self.script
+            .script_vars
+            .get(name)
+            .map(String::as_str)
+            .unwrap_or("")
     }
 
     /// 変数が **キーとして** 定義されているか (空文字代入でも `true`)。
     /// SRC.Sharp `IsVariableDefined` 同等: `Set var ""` は defined 扱い。
-    pub fn is_script_var_defined(&self, name: &str) -> bool {
-        self.script_vars.contains_key(name)
+    pub(crate) fn is_script_var_defined(&self, name: &str) -> bool {
+        self.script.script_vars.contains_key(name)
     }
 
     /// `.eve` シナリオ変数を設定（既存値があれば上書き）。
     pub fn set_script_var(&mut self, name: String, value: String) {
-        self.script_vars.insert(name, value);
+        self.script.script_vars.insert(name, value);
     }
 
     /// シナリオ変数を **完全に削除**。`Unset` コマンドから呼ぶ。
     /// SRC.Sharp `Expression.UndefineVariable` 同等: 削除後の
     /// `IsVarDefined` は 0 を返す (空文字代入とは異なる)。
-    pub fn unset_script_var(&mut self, name: &str) {
-        self.script_vars.remove(name);
+    pub(crate) fn unset_script_var(&mut self, name: &str) {
+        self.script.script_vars.remove(name);
     }
 
     /// 全シナリオ変数（テスト / デバッグ表示用）。
     pub fn script_vars(&self) -> &std::collections::BTreeMap<String, String> {
-        &self.script_vars
+        &self.script.script_vars
     }
 
     /// シナリオ定義のユニットコマンド (`*ユニットコマンド <名> 味方 …`) を
@@ -1264,7 +1111,11 @@ impl App {
     /// 中断した場合は `pending_dialog` がセットされ、呼び出し側が応答を
     /// 駆動する。該当コマンドが無い / 対象ユニット不在 / 既にモーダル中なら
     /// `false` を返す。
-    pub fn invoke_custom_unit_command(&mut self, unit_uid: &str, command_name: &str) -> bool {
+    pub(crate) fn invoke_custom_unit_command(
+        &mut self,
+        unit_uid: &str,
+        command_name: &str,
+    ) -> bool {
         let body_pc = self
             .script_library()
             .custom_commands
@@ -1295,35 +1146,8 @@ impl App {
         crate::event_runtime::run_from_pc(self, body_pc + 1).is_ok()
     }
 
-    // --- 仮想ファイルシステム (`Open` / `Print` / `Read` / `Close`) ---
-
     pub const fn selected_weapon_idx(&self) -> usize {
         self.selected_weapon_idx
-    }
-
-    /// 現状を JSON にシリアライズ（セーブデータ）。
-    pub fn to_save_json(&self) -> Result<String, String> {
-        serde_json::to_string(self).map_err(|e| e.to_string())
-    }
-
-    /// JSON からデシリアライズして App を復元。
-    ///
-    /// SRC `再開イベント` (`再開イベント.md`) は本関数では発火させない:
-    /// シリアライザ的な API として副作用無しを保つため。
-    /// 中断セーブから再開した場合は別途 [`App::fire_resume_event`] を呼ぶこと
-    /// (画面再描画用の `PaintPicture` 等が `再開:` ラベル経由で復元される)。
-    pub fn from_save_json(s: &str) -> Result<Self, String> {
-        let mut app: Self = serde_json::from_str(s).map_err(|e| e.to_string())?;
-        // pos_index は `#[serde(skip)]` のためロード後に再構築する。
-        app.database.rebuild_pos_index();
-        Ok(app)
-    }
-
-    /// SRC `再開:` ラベル (`再開イベント.md`) を auto-fire する。
-    /// `from_save_json` でロード完了後、フロントエンド (src-web) が呼ぶ想定。
-    /// 既に script_ctx / pending_dialog が立っているなら no-op で no-op を返す。
-    pub fn fire_resume_event(&mut self) -> bool {
-        crate::event_runtime::trigger_label(self, "再開")
     }
 
     /// SRC `収納 <unit>:` ラベル (`収納イベント.md`) を auto-fire する。
@@ -1331,7 +1155,7 @@ impl App {
     /// `相手パイロット` / `相手ユニットＩＤ` システム変数に carrier 情報をセット
     /// してから発火する。`unit_idx` は格納されたユニット、`carrier_idx` は母艦。
     /// 戻り値は発火したか (該当ラベル未定義なら false)。
-    pub fn fire_boarding_event(&mut self, unit_idx: usize, carrier_idx: usize) -> bool {
+    pub(crate) fn fire_boarding_event(&mut self, unit_idx: usize, carrier_idx: usize) -> bool {
         let Some(u) = self.database.unit_instances.get(unit_idx) else {
             return false;
         };
@@ -1384,17 +1208,48 @@ impl App {
         self.script_library.label_pc("勝利条件").is_some()
     }
 
-    /// 現在のモーダルゲート状態 (`ModalGate`) を読み出す。
+    /// 現在のモーダルゲート状態 (`ModalGate`) を読み出す。エンジンのサブメニュー /
     /// `pending_dialog` / `pending_timer` の組合せから純粋関数で導出する。
     pub fn modal_gate(&self) -> crate::modal::ModalGate {
-        crate::modal::classify(self.pending_dialog.as_ref(), self.pending_timer)
+        crate::modal::classify(
+            self.engine_modal_kind(),
+            self.pending_dialog.as_ref(),
+            self.pending_timer,
+        )
     }
 
-    /// 1 フレーム分の時間を進める（アニメーション補間）。`dt_secs` は秒数。
+    /// ゲームの進行がいま待っているもの。AI ランナーはこれが `None` のときだけ
+    /// 次の 1 体を動かす。
+    pub fn wait_kind(&self) -> crate::modal::WaitKind {
+        use crate::modal::WaitKind;
+        let gate = self.modal_gate();
+        if gate.is_blocked() {
+            WaitKind::Modal(gate)
+        } else if self.move_anim.is_some() {
+            WaitKind::MoveAnim
+        } else if self.battle_anim.is_some() {
+            WaitKind::BattleAnim
+        } else {
+            WaitKind::None
+        }
+    }
+
+    /// 1 フレーム分の時間を進める。`dt_secs` は秒数。表示の補間、`Wait` タイマ、
+    /// 演出、AI ランナーの順に進める。戻り値: 再描画が必要なら `true`。
+    pub fn tick(&mut self, dt_secs: f64) -> bool {
+        let mut dirty = self.tick_damage_display(dt_secs);
+        dirty |= self.tick_wait_timer(dt_secs);
+        dirty |= self.tick_anims(dt_secs);
+        // 逐次 AI ランナー (敵/中立/ＮＰＣ フェイズの 1 体ずつ実行) を進める。
+        if self.ai_runner.is_some() {
+            dirty |= self.ai_runner_tick(dt_secs);
+        }
+        dirty
+    }
+
     /// 各ユニットの `displayed_damage` を `damage` に向けて指数減衰補間する。
     /// 補間係数は HP 1000 / 0.5 秒で 60% 進む程度の感覚で設定。
-    /// 戻り値: 補間が進んで再描画が必要なら `true`。
-    pub fn tick(&mut self, dt_secs: f64) -> bool {
+    fn tick_damage_display(&mut self, dt_secs: f64) -> bool {
         let mut dirty = false;
         let factor = 1.0 - (-dt_secs * 8.0).exp(); // 0..1
         for u in &mut self.database.unit_instances {
@@ -1408,31 +1263,40 @@ impl App {
                 dirty = true;
             }
         }
-        // タイマ進行は `ModalGate::awaits_timer_tick()` が真のときのみ。
-        // 満了後に resume を呼ぶのは dialog が立っていない場合に限る
-        // (Dialog/DialogOverTimer のうち DialogOverTimer は Timer 部分だけ
-        //  満了させて Dialog だけ残し、ユーザ応答後に通常の resume 経路で
-        //  処理する)。
+        dirty
+    }
+
+    /// `Wait` タイマを進め、満了したらスクリプトを再開する。
+    ///
+    /// タイマ進行は `ModalGate::awaits_timer_tick()` が真のときのみ。満了後に
+    /// resume を呼ぶのは dialog が立っていない場合に限る (DialogOverTimer は
+    /// Timer 部分だけ満了させて Dialog だけ残し、ユーザ応答後に通常の resume
+    /// 経路で処理する)。
+    fn tick_wait_timer(&mut self, dt_secs: f64) -> bool {
         let gate = self.modal_gate();
-        if gate.awaits_timer_tick() {
-            if let Some(remaining) = self.pending_timer {
-                let new_remaining = remaining - dt_secs;
-                if new_remaining <= 0.0 {
-                    self.pending_timer = None;
-                    if !gate.awaits_dialog_response() {
-                        // タイマだけが原因で中断していたスクリプトを再開。
-                        let _ = crate::event_runtime::resume(self);
-                        self.on_script_completed();
-                        self.return_from_intermission_subcommand_if_idle();
-                        self.auto_progress_stage_state_if_idle();
-                    }
-                    dirty = true;
-                } else {
-                    self.pending_timer = Some(new_remaining);
-                }
-            }
+        if !gate.awaits_timer_tick() {
+            return false;
         }
-        // 移動スライド演出を先に進める (移動 → 完了後に戦闘演出 の順で見せる)。
+        let Some(remaining) = self.pending_timer else {
+            return false;
+        };
+        let new_remaining = remaining - dt_secs;
+        if new_remaining > 0.0 {
+            self.pending_timer = Some(new_remaining);
+            return false;
+        }
+        self.pending_timer = None;
+        if !gate.awaits_dialog_response() {
+            // タイマだけが原因で中断していたスクリプトを再開。
+            self.resume_after_modal();
+        }
+        true
+    }
+
+    /// 移動スライド演出を先に進め、終わってから戦闘演出を進める
+    /// (移動 → 完了後に戦闘演出 の順で見せる)。
+    fn tick_anims(&mut self, dt_secs: f64) -> bool {
+        let mut dirty = false;
         if let Some(m) = self.move_anim.as_mut() {
             m.elapsed += dt_secs;
             if m.finished() {
@@ -1440,7 +1304,7 @@ impl App {
             }
             dirty = true;
         }
-        // ネイティブ戦闘演出を進める。移動演出の再生中は据え置き (移動を見せきってから)。
+        // 移動演出が終わったフレームから戦闘演出を進める。
         if self.move_anim.is_none() {
             if let Some(anim) = self.battle_anim.as_mut() {
                 anim.elapsed += dt_secs;
@@ -1450,39 +1314,36 @@ impl App {
                 dirty = true;
             }
         }
-        // 逐次 AI ランナー (敵/中立/ＮＰＣ フェイズの 1 体ずつ実行) を進める。
-        if self.ai_runner.is_some() {
-            dirty |= self.ai_runner_tick(dt_secs);
-        }
         dirty
     }
 
     /// 新規 `UnitInstance.uid` を発行 (単調増加)。採番は `GameDatabase` の
     /// カウンタに一元化し、`register_unit` と同じ供給源を使う。
     /// SRC の `グループＩＤ` 相当の一意 ID 採番に使う。
-    pub fn next_unit_id(&mut self) -> String {
+    pub(crate) fn next_unit_id(&mut self) -> String {
         self.database.mint_uid()
     }
 
     /// `Unit <name> <rank>` で生成したカレントユニットの `uid`。未設定なら空文字。
     pub fn selected_unit_for_event(&self) -> &str {
-        &self.selected_unit_for_event
+        &self.script.selected_unit_for_event
     }
 
     /// 攻撃に加わっている合体技のパートナーの uid (原典 `SelectedPartners`)。
-    pub fn selected_partners(&self) -> &[String] {
+    pub(crate) fn selected_partners(&self) -> &[String] {
         &self.selected_partners
     }
 
     /// カレントユニットの `uid` を設定 (`Unit` 短い形式が呼ぶ)。
-    pub fn set_selected_unit_for_event(&mut self, uid: String) {
-        self.selected_unit_for_event = uid;
+    pub(crate) fn set_selected_unit_for_event(&mut self, uid: String) {
+        self.script.selected_unit_for_event = uid;
     }
 
-    /// splitmix64 ベースの簡易 PRNG。
-    fn next_u32(&mut self) -> u32 {
-        self.rng_state = self.rng_state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.rng_state;
+    /// splitmix64 ベースの PRNG。シードが同じなら同じ列を返す。
+    pub(crate) fn next_u32(&mut self) -> u32 {
+        let state = self.rng_state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        self.rng_state = state;
+        let mut z = state;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         (z ^ (z >> 31)) as u32
@@ -1492,7 +1353,7 @@ impl App {
         &self.stage
     }
 
-    pub fn set_stage(&mut self, name: String) {
+    pub(crate) fn set_stage(&mut self, name: String) {
         self.stage = name;
     }
 
@@ -1507,7 +1368,7 @@ impl App {
     }
 
     /// 時間帯を設定する。
-    pub fn set_time_of_day(&mut self, s: &str) {
+    pub(crate) fn set_time_of_day(&mut self, s: &str) {
         self.time_of_day = s.to_string();
     }
 
@@ -1517,17 +1378,17 @@ impl App {
     }
 
     /// タイトルリストへの変更可能参照を返す。
-    pub fn titles_mut(&mut self) -> &mut Vec<String> {
+    pub(crate) fn titles_mut(&mut self) -> &mut Vec<String> {
         &mut self.titles
     }
 
     /// 総ターン数を返す。
-    pub const fn total_turn(&self) -> u32 {
+    pub(crate) const fn total_turn(&self) -> u32 {
         self.total_turn
     }
 
     /// 総ターン数を設定する。
-    pub fn set_total_turn(&mut self, n: u32) {
+    pub(crate) fn set_total_turn(&mut self, n: u32) {
         self.total_turn = n;
     }
 
@@ -1544,7 +1405,7 @@ impl App {
         }
     }
 
-    pub fn set_turn_number(&mut self, n: u32) {
+    pub(crate) fn set_turn_number(&mut self, n: u32) {
         self.turn.number = n;
     }
 
@@ -1554,7 +1415,7 @@ impl App {
     }
 
     /// 目標地点 (原典 `SelectedX` / `SelectedY`、内部座標)。マップ攻撃で設定される。
-    pub const fn selected_point(&self) -> Option<(u32, u32)> {
+    pub(crate) const fn selected_point(&self) -> Option<(u32, u32)> {
         self.selected_point
     }
 
@@ -1573,7 +1434,7 @@ impl App {
     /// `(x, y)` を画面中央に表示し、カーソルを置く (原典 `GUI.Center`。`Center` コマンドと
     /// `Talk` の中央表示)。マップ範囲外は no-op。マップ端ではスクロールが範囲内に収まる。
     /// マップが無いときはカーソルだけ置く (`set_map_cursor` と同じ)。
-    pub fn center_map_on(&mut self, x: u32, y: u32) {
+    pub(crate) fn center_map_on(&mut self, x: u32, y: u32) {
         let Some(m) = self.database.map.as_ref() else {
             self.map_cursor = Some((x, y));
             return;
@@ -1669,23 +1530,6 @@ impl App {
     pub fn database_mut(&mut self) -> &mut GameDatabase {
         &mut self.database
     }
-
-    // ── 武器選択ウィンドウ (攻撃側) ───────────────────────────────────────────
-
-    // ── 精神コマンド (SP コマンド) ───────────────────────────────────────────
-    //
-    // SRC ([精神コマンド.md] / [SPコマンド]) のユニットコマンド「精神」。パイロットが
-    // 習得済み (`level <= パイロットレベル`) の SP コマンドを、残り SP の範囲で発動する。
-    // 戦闘側の効果 (集中/熱血/魂/必中/ひらめき/不屈/鉄壁/気合 等) は `combat.rs`
-    // `predict_with_status` が `UnitInstance.conditions` を読んで反映するため、ここでは
-    // SP を消費して 1 ターン (lifetime=1) の condition を付与する。`begin_phase` が当該陣営の
-    // 次フェイズ開始で lifetime==1 の condition を解除する。
-
-    // ───────────────────────── アビリティ ─────────────────────────
-
-    // ───────────────────────── 母艦 / 発進 ─────────────────────────
-
-    // ───────────────────────── 合体 / 分離 ─────────────────────────
 }
 
 #[cfg(test)]

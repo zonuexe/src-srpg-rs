@@ -2,19 +2,16 @@
 
 use super::*;
 
-pub(super) fn exec(app: &mut App, c: &Cmd) -> Option<Result<usize, ScriptError>> {
-    Some(match c.lname.as_str() {
-        "print" | "write" => exec_print(app, c),
-        "open" => exec_open(app, c),
-        "read" | "lineread" => exec_read(app, c),
-        "close" => exec_close(app, c),
-        "createfolder" => exec_createfolder(app, c),
-        "removefolder" => exec_removefolder(app, c),
-        "removefile" => exec_removefile(app, c),
-        "renamefile" => exec_renamefile(app, c),
-        "copyfile" => exec_copyfile(app, c),
-        _ => return None,
-    })
+command_table! {
+    "print" | "write" => exec_print(app, c),
+    "open" => exec_open(app, c),
+    "read" | "lineread" => exec_read(app, c),
+    "close" => exec_close(app, c),
+    "createfolder" => exec_createfolder(app, c),
+    "removefolder" => exec_removefolder(app, c),
+    "removefile" => exec_removefile(app, c),
+    "renamefile" => exec_renamefile(app, c),
+    "copyfile" => exec_copyfile(app, c),
 }
 
 fn exec_print(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
@@ -41,7 +38,8 @@ fn exec_print(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
             let text = eval::print_text(app, &msg);
             app.vfs_print(&handle, text, newline);
         } else if lname == "print" {
-            app.push_message(eval::arg_as_string(app, first));
+            let msg = eval::arg_as_string(app, first);
+            app.push_message(msg);
         }
     }
     Ok(pc + 1)
@@ -175,7 +173,7 @@ fn exec_copyfile(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
 /// ファイルハンドル引数 (`Open … As F` で変数 F に入れたハンドル) を解決する。原典は
 /// `GetArgAsLong` で評価するが、本移植は VB 流の `#1` / `#h` と末尾の `,` (`Print #1, msg`) も
 /// 受け付ける拡張として、まずトークンそのものを変数名として引く。
-fn file_handle(app: &App, raw: &str) -> String {
+fn file_handle(app: &mut App, raw: &str) -> String {
     let t = raw.trim().trim_end_matches(',');
     if app.is_script_var_defined(t) {
         return app.script_var(t).to_string();

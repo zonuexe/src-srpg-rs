@@ -43,12 +43,12 @@ pub mod unit_instance;
 pub mod unit_weapon;
 pub mod util;
 
-pub use app::{App, Direction, Input, IntermissionCommandEntry};
+pub use app::{App, Direction, Input, IntermissionCommandEntry, LoadSource, RuntimePrefs};
 pub use audio::AudioRequest;
 pub use battle_anim::{AttackKind, BattleAnim, MoveAnim};
 pub use command_menu::{ActionMode, CommandMenu, MapAction, UnitAction, UnitMenuItem};
 pub use condition::{Condition, ConditionEffect};
-pub use db::GameDatabase;
+pub use db::{Effective, GameDatabase};
 pub use dialog::PendingDialog;
 pub use feature::{feature_value, has_feature, ActiveFeature};
 pub use item_slot::{ItemSlot, SlotType};

@@ -23,6 +23,65 @@ Return (n + 2)
     assert_eq!(app.script_var("a"), "7");
 }
 
+/// ユーザ定義関数の戻り値は値として扱い、式として読み直さない (原典 `CallFunction` の
+/// `str_result`)。空白や演算子を含む戻り値もそのまま入る。
+#[test]
+fn user_function_result_is_a_value_not_reparsed() {
+    let src = "\
+Set a 式文字列()
+Set b Len(式文字列())
+Stage done
+Exit
+
+式文字列:
+Return \"1 + 2\"
+";
+    let mut app = App::new();
+    let stmts = event::parse(src).unwrap();
+    execute(&mut app, &stmts).unwrap();
+    assert_eq!(app.script_var("a"), "1 + 2");
+    assert_eq!(app.script_var("b"), "5");
+}
+
+/// 単一行 `If` の条件が偽なら、本体のユーザ定義関数は呼ばれない (評価の途中で呼ぶので、
+/// 実行しない文の関数は実行されない)。
+#[test]
+fn user_function_in_skipped_if_body_is_not_called() {
+    let src = "\
+Set n 0
+If 0 = 1 Then Set y bump()
+If 1 = 1 Then Set z bump()
+Stage done
+Exit
+
+bump:
+Incr n
+Return n
+";
+    let mut app = App::new();
+    let stmts = event::parse(src).unwrap();
+    execute(&mut app, &stmts).unwrap();
+    assert_eq!(app.script_var("n"), "1", "実行した If の本体だけが呼ぶ");
+    assert_eq!(app.script_var("z"), "1");
+}
+
+/// 関数 `Call(ラベル, 引数...)` は式の途中でサブルーチンを呼び、`Return` の値を返す。
+#[test]
+fn call_function_with_arguments_in_expression() {
+    let src = "\
+Set a (Call(倍, 4) + 1)
+Stage done
+Exit
+
+倍:
+Return (Args(1) * 2)
+";
+    let mut app = App::new();
+    let stmts = event::parse(src).unwrap();
+    execute(&mut app, &stmts).unwrap();
+    assert_eq!(app.script_var("a"), "9");
+}
+
 /// 日本語名のユーザ定義関数を条件式で使える。
 #[test]
 fn user_function_in_condition() {

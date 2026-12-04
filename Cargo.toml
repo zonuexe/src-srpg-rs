@@ -21,7 +21,7 @@ web-sys = "0.3"
 console_error_panic_hook = "0.1"
 log = "0.4"
 encoding_rs = "0.8"
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 # SRC `RegExp` / `RegExpReplace` 関数用。Unicode を有効にしないと `(?i)` や
 # `case_insensitive(true)` がエラーになる (ASCII 入力でも regex の build 検証

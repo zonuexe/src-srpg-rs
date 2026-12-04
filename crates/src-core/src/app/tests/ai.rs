@@ -650,3 +650,90 @@ fn ai_uses_dijkstra_to_close_distance() {
         "AI failed to close: dist={manhattan_after}"
     );
 }
+
+/// 逃亡モードの敵を (6,5) に置き、`cond` を付けて 1 手動かした後の位置。
+fn escape_after_one_step_with(cond: &str) -> (u32, u32) {
+    let mut app = App::new();
+    enter_mapview_with_demo_map(&mut app);
+    place_player_unit(&mut app, "Hero", 5, 5);
+    let runner = app.database_mut().register_unit(crate::UnitInstance::new(
+        "Hero",
+        "PILOT",
+        crate::Party::Enemy,
+        6,
+        5,
+    ));
+    {
+        let u = app.database_mut().unit_by_uid_mut(&runner).unwrap();
+        u.ai_mode = "逃亡".into();
+        u.add_condition(crate::Condition::new(cond, 3));
+    }
+    app.set_stage_state(crate::stage::StageState::Battle);
+    let idx = app.database().idx_by_uid(&runner).unwrap();
+    app.ai_act_unit(idx);
+    let c = app.database().unit_by_uid(&runner).unwrap();
+    (c.x, c.y)
+}
+
+/// AI の移動もプレイヤーと同じ移動範囲を使う: 移動不能の状態異常なら動かない。
+#[test]
+fn ai_respects_move_disabled_condition() {
+    assert_eq!(escape_after_one_step_with("移動不能"), (6, 5));
+}
+
+/// AI の移動力も状態異常込み: 移動力ＤＯＷＮ (3 → 1) なら 1 マスまで。
+#[test]
+fn ai_uses_effective_speed() {
+    let (x, y) = escape_after_one_step_with("移動力ＤＯＷＮ");
+    let moved = (x as i32 - 6).abs() + (y as i32 - 5).abs();
+    assert_eq!(moved, 1, "移動力ＤＯＷＮ の AI は 1 マスだけ動く ({x},{y})");
+}
+
+/// フェイズ進行は 1 本: 同期モード (EndPhase で即完了) と逐次演出 (tick で 1 体ずつ) が
+/// 同じ盤面・同じターン数・同じ乱数消費で味方フェイズに戻る。
+#[test]
+fn sync_and_animated_phase_progress_agree() {
+    /// (各ユニットの uid・位置・損傷, ターン数, 次の乱数)。
+    type Outcome = (Vec<(String, u32, u32, i64)>, u32, u64);
+    fn run(animate: bool) -> Outcome {
+        let mut app = App::new();
+        enter_mapview_with_demo_map(&mut app);
+        place_player_unit(&mut app, "Hero", 5, 5);
+        add_weapon(&mut app, "Hero", 300, 1);
+        // 攻撃は通るが誰も落ちない (勝敗が決まると進行が途中で止まる)。
+        for u in app.database_mut().catalog.units.iter_mut() {
+            u.hp = 1_000_000;
+        }
+        spawn_enemy(&mut app, "Hero", 8, 5);
+        spawn_enemy(&mut app, "Hero", 5, 9);
+        spawn_party(&mut app, "Hero", crate::Party::Neutral, 12, 12);
+        app.set_stage_state(crate::stage::StageState::Battle);
+        app.set_animate_battle(false);
+        app.auto_counter = true;
+        app.set_animate_ai(animate);
+        app.handle_input(Input::EndPhase);
+        for _ in 0..1000 {
+            if !app.ai_running() {
+                break;
+            }
+            app.tick(1.0);
+        }
+        assert!(!app.ai_running(), "ランナーが終わらない");
+        assert_eq!(
+            app.stage_state(),
+            crate::stage::StageState::Battle,
+            "勝敗はまだ"
+        );
+        let units = app
+            .database()
+            .unit_instances
+            .iter()
+            .map(|u| (u.uid.clone(), u.x, u.y, u.damage))
+            .collect();
+        (units, app.turn().number, app.next_u32() as u64)
+    }
+    let sync = run(false);
+    let animated = run(true);
+    assert_eq!(sync.1, 2, "ＮＰＣ → 味方でターン数 +1");
+    assert_eq!(sync, animated);
+}

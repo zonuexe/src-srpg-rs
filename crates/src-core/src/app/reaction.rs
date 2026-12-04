@@ -48,7 +48,7 @@ impl App {
             .unwrap_or(false);
         if disabled {
             self.set_cursor_to_uid(&atk_uid);
-            self.attack_resolve_and_run(Some(tile), false, "");
+            self.execute_attack(Some(tile), false, "", AttackOptions::default());
             return;
         }
         // チャージ中は強制防御 (プロンプト無し)。
@@ -59,7 +59,7 @@ impl App {
             .unwrap_or(false);
         if charging {
             self.set_cursor_to_uid(&atk_uid);
-            self.attack_resolve_and_run(Some(tile), false, "防御");
+            self.execute_attack(Some(tile), false, "防御", AttackOptions::default());
             return;
         }
         self.show_reaction_prompt(atk_uid, def_uid, tile, true);
@@ -109,20 +109,20 @@ impl App {
             .unit_by_uid(&def_uid)
             .map(|u| u.pilot_name.clone())
             .unwrap_or_default();
-        self.pending_reaction = Some(PendingReaction {
+        self.engine_modal = Some(EngineModal::Reaction(PendingReaction {
             atk_uid,
             target_tile: tile,
             modes,
             labels: options.clone(),
             use_support_guard,
-        });
-        self.set_pending_dialog(crate::dialog::PendingDialog::Menu {
+        }));
+        self.set_engine_menu(crate::dialog::PendingDialog::Menu {
             prompt: format!("{nick} 反撃手段を選択"),
             options,
             var_name: String::new(),
             store_value: false,
             option_keys: Vec::new(),
-            // 反撃メニューは pending_reaction が別途処理する (キャンセルは右クリック)。
+            // 反撃メニューは engine_modal が別途処理する (キャンセルは右クリック)。
             non_cancellable: false,
         });
     }
@@ -161,10 +161,10 @@ impl App {
     /// 反撃モードのメニュー応答を処理する。`respond_dialog` から委譲される。
     /// `choice` は 1-based のメニュー選択 (0/範囲外は先頭=反撃/回避にフォールバック)。
     pub(super) fn resolve_reaction(&mut self, choice: u32) -> bool {
-        let Some(pr) = self.pending_reaction.take() else {
+        let Some(pr) = take_engine_modal!(self, Reaction) else {
             return false;
         };
-        self.pending_dialog = None; // 反撃メニューを閉じる
+        self.engine_menu = None; // 反撃メニューを閉じる
         let idx = choice as usize;
         let mode = if idx >= 1 && idx <= pr.modes.len() {
             pr.modes[idx - 1].clone()
@@ -221,9 +221,15 @@ impl App {
                 }
             }
         }
-        self.support_guard_declined = !pr.use_support_guard;
-        self.attack_resolve_and_run(Some(pr.target_tile), false, &mode);
-        self.support_guard_declined = false;
+        self.execute_attack(
+            Some(pr.target_tile),
+            false,
+            &mode,
+            AttackOptions {
+                decline_support_guard: !pr.use_support_guard,
+                ..AttackOptions::default()
+            },
+        );
         // ランナーは pending_dialog が消えたので次 tick で継続する。
         true
     }
@@ -260,60 +266,6 @@ impl App {
         ))
     }
 
-    /// `weapon` をタイル `target` の目標へ `post_move` 状況で使用可能か (射程 / チャージ /
-    /// 移動後 / 突撃 / 資源 / 必要技能 / 合体技のパートナー)。`counter` は反撃 (合体技は
-    /// 使えない)。武器選択窓の行表示・選択可否に使う。
-    pub(super) fn weapon_usable_vs(
-        &self,
-        atk_idx: usize,
-        weapon: &crate::data::unit::WeaponData,
-        target: (u32, u32),
-        post_move: bool,
-        counter: bool,
-    ) -> bool {
-        let u = &self.database.unit_instances[atk_idx];
-        let totsugeki = u.has_condition("突撃");
-        let dist = combat::manhattan((u.x, u.y), target);
-        !(counter && weapon.class.contains('合'))
-            && self.combination_ok_vs(atk_idx, weapon, target)
-            && !combat::is_map_weapon(weapon)
-            && combat::weapon_in_range(weapon, dist)
-            && (u.charged || !combat::is_charge_weapon(weapon))
-            && Self::weapon_usable_post_move(weapon, post_move, totsugeki)
-            && self.weapon_firable(atk_idx, weapon)
-            && self.weapon_skill_ok(atk_idx, weapon)
-    }
-
-    /// `atk_uid` がタイル `target` の敵対ユニットを `post_move` 状況で攻撃可能か
-    /// (射程内に使用可能な武器が 1 つでもあるか)。武器選択窓を出すか即解決するかの判定。
-    pub(super) fn can_attack_target(
-        &self,
-        atk_uid: &str,
-        target: (u32, u32),
-        post_move: bool,
-    ) -> bool {
-        let Some(atk_idx) = self.database.idx_by_uid(atk_uid) else {
-            return false;
-        };
-        let atk = &self.database.unit_instances[atk_idx];
-        let atk_party = atk.party;
-        let hostile = self
-            .database
-            .unit_instances
-            .iter()
-            .any(|u| !u.off_map && (u.x, u.y) == target && u.party.is_hostile_to(atk_party));
-        if !hostile {
-            return false;
-        }
-        let Some((_, atk_unit)) = self.database.effective_combat_data(atk_idx) else {
-            return false;
-        };
-        atk_unit
-            .weapons
-            .iter()
-            .any(|w| self.weapon_usable_vs(atk_idx, w, target, post_move, false))
-    }
-
     /// プレイヤー攻撃の後始末 (行動終了 / 行動終了・接触イベント / Browse 復帰)。
     /// 即解決経路と武器選択経路の両方から呼ぶ。
     pub(super) fn finish_player_attack(&mut self, uid: &str) {
@@ -329,7 +281,7 @@ impl App {
     }
 
     /// 武器選択ウィンドウを開始する。武器名一覧を `PendingDialog::Menu` に積み
-    /// (番号キー / クリックのルーティング用)、`pending_weapon_select` を保持する。
+    /// (番号キー / クリックのルーティング用)、`engine_modal` に保持する。
     /// 武装が無ければ即解決へフォールバック。
     pub(super) fn begin_weapon_select(
         &mut self,
@@ -344,7 +296,7 @@ impl App {
             .map(|d| d.weapons.iter().map(|w| w.name.clone()).collect())
             .unwrap_or_default();
         if names.is_empty() {
-            if self.attack_unit_at(&atk_uid, target, post_move) {
+            if self.attack_unit_at(&atk_uid, target, post_move, AttackOptions::default()) {
                 self.finish_player_attack(&atk_uid);
             }
             return;
@@ -357,14 +309,14 @@ impl App {
         if let Some(on) = use_support_attack {
             names.push(PendingWeaponSelect::support_attack_label(on));
         }
-        self.pending_weapon_select = Some(PendingWeaponSelect {
+        self.engine_modal = Some(EngineModal::WeaponSelect(PendingWeaponSelect {
             atk_uid,
             target,
             post_move,
             counter: None,
             use_support_attack,
-        });
-        self.set_pending_dialog(crate::dialog::PendingDialog::Menu {
+        }));
+        self.set_engine_menu(crate::dialog::PendingDialog::Menu {
             prompt: "武器選択".to_string(),
             options: names,
             var_name: String::new(),
@@ -391,7 +343,7 @@ impl App {
             .and_then(|u| self.database.unit_by_name(&u.unit_data_name))
             .map(|d| d.weapons.iter().map(|w| w.name.clone()).collect())
             .unwrap_or_default();
-        self.pending_weapon_select = Some(PendingWeaponSelect {
+        self.engine_modal = Some(EngineModal::WeaponSelect(PendingWeaponSelect {
             atk_uid: def_uid,
             target: atk_tile,
             post_move: false,
@@ -401,8 +353,8 @@ impl App {
                 use_support_guard,
             }),
             use_support_attack: None,
-        });
-        self.set_pending_dialog(crate::dialog::PendingDialog::Menu {
+        }));
+        self.set_engine_menu(crate::dialog::PendingDialog::Menu {
             prompt: "反撃武器選択".to_string(),
             options: names,
             var_name: String::new(),
@@ -466,12 +418,12 @@ impl App {
     /// 武器選択メニュー応答を処理する (`respond_dialog` から委譲)。`choice` は
     /// 1-based。選んだ武器が使用不可なら無視 (窓継続)。使用可能なら固定して攻撃・解決。
     pub(super) fn resolve_weapon_select(&mut self, choice: u32) -> bool {
-        let Some(pws) = self.pending_weapon_select.clone() else {
+        let Some(pws) = self.pending_weapon_select().cloned() else {
             return false;
         };
         let Some(atk_idx) = self.database.idx_by_uid(&pws.atk_uid) else {
-            self.pending_weapon_select = None;
-            self.pending_dialog = None;
+            self.engine_modal = None;
+            self.engine_menu = None;
             return false;
         };
         let widx = choice as usize; // 1-based 武器番号
@@ -482,14 +434,13 @@ impl App {
         if let Some(on) = pws.use_support_attack.filter(|_| widx == weapon_count + 1) {
             // 援護攻撃の切り替え行: 使用する/しない を入れ替えて窓を継続する。
             let label = PendingWeaponSelect::support_attack_label(!on);
-            if let Some(crate::dialog::PendingDialog::Menu { options, .. }) =
-                &mut self.pending_dialog
+            if let Some(crate::dialog::PendingDialog::Menu { options, .. }) = &mut self.engine_menu
             {
                 if let Some(last) = options.last_mut() {
                     *last = label;
                 }
             }
-            if let Some(p) = self.pending_weapon_select.as_mut() {
+            if let Some(EngineModal::WeaponSelect(p)) = self.engine_modal.as_mut() {
                 p.use_support_attack = Some(!on);
             }
             return true;
@@ -506,26 +457,34 @@ impl App {
         if widx == 0 || !usable {
             return true; // 無効選択 → 窓を継続
         }
-        self.pending_weapon_select = None;
-        self.pending_dialog = None;
+        self.engine_modal = None;
+        self.engine_menu = None;
         if let Some(cc) = pws.counter {
             // 反撃武器選択: 選んだ武器を反撃武器に固定し、主攻撃を「反撃」で解決する
-            // (try_counterattack が forced_counter_weapon を take して使う)。
-            self.forced_counter_weapon = Some(widx - 1);
-            self.support_guard_declined = !cc.use_support_guard;
             self.set_cursor_to_uid(&cc.main_atk_uid);
-            self.attack_resolve_and_run(Some(cc.main_target), false, "反撃");
-            self.forced_counter_weapon = None;
-            self.support_guard_declined = false;
+            self.execute_attack(
+                Some(cc.main_target),
+                false,
+                "反撃",
+                AttackOptions {
+                    counter_weapon: Some(widx - 1),
+                    decline_support_guard: !cc.use_support_guard,
+                    ..AttackOptions::default()
+                },
+            );
             return true;
         }
         // 通常攻撃: 選んだ武器を固定して攻撃 (1回限り; 終了後に W キー設定へ戻す)。
-        let prev = self.selected_weapon_idx;
-        self.selected_weapon_idx = widx;
-        self.support_attack_declined = pws.use_support_attack == Some(false);
-        let attacked = self.attack_unit_at(&pws.atk_uid, pws.target, pws.post_move);
-        self.support_attack_declined = false;
-        self.selected_weapon_idx = prev;
+        let attacked = self.attack_unit_at(
+            &pws.atk_uid,
+            pws.target,
+            pws.post_move,
+            AttackOptions {
+                weapon: Some(widx),
+                decline_support_attack: pws.use_support_attack == Some(false),
+                ..AttackOptions::default()
+            },
+        );
         if attacked {
             self.finish_player_attack(&pws.atk_uid);
         }
@@ -535,8 +494,8 @@ impl App {
     /// 武器選択をキャンセルする (右クリック / Esc)。AttackSelect 状態は維持し、
     /// 目標を選び直せるようにする。
     pub(super) fn cancel_weapon_select(&mut self) -> bool {
-        if self.pending_weapon_select.take().is_some() {
-            self.pending_dialog = None;
+        if take_engine_modal!(self, WeaponSelect).is_some() {
+            self.engine_menu = None;
             true
         } else {
             false

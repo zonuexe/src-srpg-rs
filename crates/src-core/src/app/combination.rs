@@ -119,10 +119,12 @@ impl App {
     /// 満たすこと。
     fn partner_can_join(&self, i: usize, weapon: &WeaponData) -> bool {
         let u = &self.database.unit_instances[i];
-        let own = self
-            .database
-            .effective_combat_data(i)
-            .and_then(|(_, d)| d.weapons.into_iter().find(|w| w.name == weapon.name));
+        let own = self.database.effective_combat_data(i).and_then(|(_, d)| {
+            d.into_inner()
+                .weapons
+                .into_iter()
+                .find(|w| w.name == weapon.name)
+        });
         match own {
             Some(w) => self.weapon_firable_base(i, &w),
             None => {

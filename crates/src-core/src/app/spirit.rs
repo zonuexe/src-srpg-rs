@@ -125,17 +125,17 @@ impl App {
             .iter()
             .map(|(name, cost)| format!("{name} ({cost})"))
             .collect();
-        self.pending_spirit = Some(PendingSpirit {
+        self.engine_modal = Some(EngineModal::Spirit(PendingSpirit {
             uid: uid.to_string(),
             commands,
-        });
-        self.set_pending_dialog(crate::dialog::PendingDialog::Menu {
+        }));
+        self.set_engine_menu(crate::dialog::PendingDialog::Menu {
             prompt: format!("{nick} 精神コマンド (SP {remaining})"),
             options,
             var_name: String::new(),
             store_value: false,
             option_keys: Vec::new(),
-            // キャンセルは Esc / choice 0 (pending_spirit が別途処理する)。
+            // キャンセルは Esc / choice 0 (engine_modal が別途処理する)。
             non_cancellable: false,
         });
     }
@@ -144,10 +144,10 @@ impl App {
     /// `choice` は 1-based (0 / 範囲外はキャンセル)。発動後はユニットメニューを再表示し、
     /// 続けて別の精神コマンドや移動 / 攻撃を選べるようにする (SRC: 精神は行動を消費しない)。
     pub(super) fn resolve_spirit(&mut self, choice: u32) -> bool {
-        let Some(ps) = self.pending_spirit.take() else {
+        let Some(ps) = take_engine_modal!(self, Spirit) else {
             return false;
         };
-        self.pending_dialog = None; // サブメニューを閉じる
+        self.engine_menu = None; // サブメニューを閉じる
         let idx = choice as usize;
         if idx == 0 || idx > ps.commands.len() {
             // キャンセル: ユニットメニューを再表示。
@@ -200,6 +200,25 @@ impl App {
         // 続けて発動 / 行動できるようユニットメニューを再表示。
         self.reopen_unit_menu_for(&ps.uid);
         true
+    }
+
+    /// 単体対象の精神コマンドの対象に `target` を取れるか (盤上で、敵対象なら敵対、
+    /// 味方対象なら味方)。
+    pub(super) fn spirit_target_ok(
+        &self,
+        caster: &str,
+        target: &crate::UnitInstance,
+        target_enemy: bool,
+    ) -> bool {
+        let Some(cparty) = self.database.unit_by_uid(caster).map(|u| u.party) else {
+            return false;
+        };
+        !target.off_map
+            && if target_enemy {
+                cparty.is_hostile_to(target.party)
+            } else {
+                cparty.is_ally_of(target.party)
+            }
     }
 
     /// 精神コマンド `name` の対象種別を解決する。sp.txt の `TargetType` を優先。
@@ -462,7 +481,7 @@ impl App {
         kind: SpiritTargetKind,
     ) {
         use crate::command_menu::ActionMode;
-        self.pending_dialog = None;
+        self.engine_menu = None;
         self.command_menu = None;
         let target_enemy = kind == SpiritTargetKind::SingleEnemy;
         self.action_mode = ActionMode::SpiritTarget {
@@ -548,5 +567,16 @@ fn default_spirit_cost(name: &str) -> i32 {
         // SRC 標準以外 (シナリオ独自) の精神コマンドのコストはここに持たない。
         // 既定 0 にフォールバックし、コストは sp.txt (scenario の SpecialPowerData) で解決する。
         _ => 0,
+    }
+}
+
+impl App {
+    /// ユニット `idx` が精神コマンド効果 `effect` (`識別攻撃` / `隠れ身` 等) の下にあるか。
+    /// 効果は付いている精神コマンド (状態) の sp.txt の効果名で判定する。
+    pub(super) fn unit_under_spirit_effect(&self, idx: usize, effect: &str) -> bool {
+        self.database.unit_instances[idx]
+            .conditions
+            .iter()
+            .any(|c| self.spirit_has_effect(&c.name, effect))
     }
 }
