@@ -5274,3 +5274,53 @@ fn combination_partner_pays_weapon_penalties() {
     assert!(app.execute_attack(Some((6, 6)), false, "", AttackOptions::default()));
     assert_eq!(app.database().unit_by_uid(&sup).unwrap().morale, morale - 5);
 }
+
+/// 回帰: `.eve Attack` で撃破しても、精神「復活」は効く (原典は `Unit.Attack` の中で
+/// `is_event` に関係なく判定する)。
+#[test]
+fn attack_command_respects_revive() {
+    // 切り払いは身代わり (Sub) 側に持たせ、Caster は持たない。
+    let (mut app, caster, _sub) = setup_migawari_parry("Sub");
+    let hero = first_player_uid(&app);
+    {
+        let db = app.database_mut();
+        let idx = db.idx_by_uid(&hero).unwrap();
+        db.unit_instances[idx].add_condition(crate::Condition::new("必中", -1));
+        // みがわり を外し、Caster が直接受けるようにする。
+        let ci = db.idx_by_uid(&caster).unwrap();
+        db.unit_instances[ci].remove_condition("みがわり");
+        db.unit_instances[ci].add_condition(crate::Condition::new("復活", -1));
+    }
+    let max_hp = {
+        let db = app.database();
+        db.effective_max_hp(db.unit_by_uid(&caster).unwrap())
+    };
+    let ci = app.database().idx_by_uid(&caster).unwrap();
+    app.database_mut().unit_instances[ci].damage = max_hp - 1;
+    let script =
+        crate::data::event::parse(&format!("Attack {hero} テスト砲 {caster} 無抵抗\n")).unwrap();
+    crate::event_runtime::execute(&mut app, &script).unwrap();
+    let u = app
+        .database()
+        .unit_by_uid(&caster)
+        .expect("復活したユニットが盤面から消えた");
+    assert_eq!(u.damage, 0, "復活で全快していない: {:?}", app.messages());
+    assert!(!u.has_condition("復活"), "復活は 1 回で消費される");
+}
+
+/// 回帰: 吸収 (負のダメージ) で損傷が 0 未満 (HP が最大値超え) にならない
+/// (原典 `Unit.HP` は 0..=MaxHP に丸める)。
+#[test]
+fn apply_damage_never_goes_below_zero() {
+    let mut app = App::new();
+    enter_mapview_with_demo_map(&mut app);
+    place_player_unit(&mut app, "Hero", 2, 6);
+    let idx = 0;
+    app.database_mut().unit_instances[idx].damage = 10;
+    let out = app.apply_damage(idx, 100, -50);
+    assert_eq!(app.database().unit_instances[idx].damage, 0);
+    assert!(matches!(
+        out,
+        super::super::battle::DamageOutcome::Survived { .. }
+    ));
+}

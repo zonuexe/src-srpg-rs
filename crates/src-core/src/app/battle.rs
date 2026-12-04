@@ -128,11 +128,14 @@ pub(super) enum DamageOutcome {
 }
 
 impl App {
-    /// 被弾側に損傷を加え、生存 / 復活 / 撃破を判定する (原典 `Unit.Damage` の後段)。
+    /// 被弾側に損傷を加え、生存 / 復活 / 撃破を判定する (原典 `Unit.Attack` の
+    /// `t.HP = t.HP - dmg` 〜 破壊判定)。
     /// `max_hp` は被弾側の最大 HP。
     pub(super) fn apply_damage(&mut self, target: usize, max_hp: i64, dmg: i64) -> DamageOutcome {
         let old_damage = self.database.unit_instances[target].damage;
-        self.database.unit_instances[target].damage += dmg;
+        // 原典 `Unit.HP` は 0..=MaxHP に丸める。吸収 (負のダメージ) で損傷が負に
+        // (= HP が最大値を超えて) ならないよう、損傷は 0 未満にしない。
+        self.database.unit_instances[target].damage = (old_damage + dmg).max(0);
         let remaining = max_hp - self.database.unit_instances[target].damage;
         if remaining > 0 {
             DamageOutcome::Survived {
@@ -1248,9 +1251,7 @@ impl App {
             return;
         }
         let dmg = self.absorb_damage(def_idx, atk_idx, &weapon.class, def_unit.hp, strike.damage);
-        let u = &mut self.database.unit_instances[def_idx];
-        u.damage = (u.damage + dmg).max(0);
-        let destroyed = u.damage >= def_unit.hp;
+        let outcome = self.apply_damage(def_idx, def_unit.hp, dmg);
         self.push_message(format!(
             "{} の [{}] → {} に {} ダメージ{}",
             atk_pilot.nickname,
@@ -1263,8 +1264,17 @@ impl App {
                 ""
             }
         ));
-        if destroyed {
-            self.database.remove_unit_at(def_idx);
+        // 原典 `ExecAttackCmd` は `Unit.Attack` を呼ぶだけで、撃破しても経験値・資金・
+        // 破壊イベントを扱わない (`Unit.Die` もイベントを出さない)。「復活」は
+        // `Unit.Attack` の中で判定されるので、イベントの攻撃でも効く。
+        match outcome {
+            DamageOutcome::Destroyed => {
+                self.database.remove_unit_at(def_idx);
+            }
+            DamageOutcome::Revived => {
+                self.push_message(format!("{} は【復活】で立ち上がった！", def_pilot.nickname))
+            }
+            DamageOutcome::Survived { .. } => {}
         }
     }
 
