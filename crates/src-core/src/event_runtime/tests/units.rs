@@ -772,39 +772,42 @@ Weapon ブレイバー ビームライフル 2500 1 5 +15 -1
     let stmts = event::parse(src).unwrap();
     execute(&mut app, &stmts).unwrap();
     assert_eq!(
-        eval::value_as_string(&app, "Info(ユニットデータ, ブレイバー, 名称)"),
+        eval::value_as_string(&mut app, "Info(ユニットデータ, ブレイバー, 名称)"),
         "ブレイバー"
     );
     assert_eq!(
-        eval::value_as_string(&app, "Info(ユニットデータ, ブレイバー, 最大ＨＰ)"),
+        eval::value_as_string(&mut app, "Info(ユニットデータ, ブレイバー, 最大ＨＰ)"),
         "3500"
     );
     assert_eq!(
-        eval::value_as_string(&app, "Info(ユニットデータ, ブレイバー, 武器数)"),
+        eval::value_as_string(&mut app, "Info(ユニットデータ, ブレイバー, 武器数)"),
         "1"
     );
     assert_eq!(
-        eval::value_as_string(&app, "Info(ユニットデータ, ブレイバー, 武器, 1)"),
+        eval::value_as_string(&mut app, "Info(ユニットデータ, ブレイバー, 武器, 1)"),
         "ビームライフル"
     );
     assert_eq!(
         eval::value_as_string(
-            &app,
+            &mut app,
             "Info(ユニットデータ, ブレイバー, 武器, ビームライフル, 攻撃力)"
         ),
         "2500"
     );
     assert_eq!(
-        eval::value_as_string(&app, "Info(ユニットデータ, ブレイバー, 武器, 1, 最大射程)"),
+        eval::value_as_string(
+            &mut app,
+            "Info(ユニットデータ, ブレイバー, 武器, 1, 最大射程)"
+        ),
         "5"
     );
     // 最大攻撃力 / 最長射程 集約
     assert_eq!(
-        eval::value_as_string(&app, "Info(ユニットデータ, ブレイバー, 最大攻撃力)"),
+        eval::value_as_string(&mut app, "Info(ユニットデータ, ブレイバー, 最大攻撃力)"),
         "2500"
     );
     assert_eq!(
-        eval::value_as_string(&app, "Info(ユニットデータ, ブレイバー, 最長射程)"),
+        eval::value_as_string(&mut app, "Info(ユニットデータ, ブレイバー, 最長射程)"),
         "5"
     );
 }
@@ -848,7 +851,7 @@ fn info_returns_features_from_parsed_unit_txt() {
     // 特殊能力データ
     assert_eq!(
         eval::value_as_string(
-            &app,
+            &mut app,
             "Info(ユニットデータ, マグナＺ, 特殊能力データ, 全身画像)"
         ),
         "非表示 Anime\\Unit\\EC_MGZ.bmp 96 96"
@@ -856,30 +859,30 @@ fn info_returns_features_from_parsed_unit_txt() {
     // 特殊能力所有 (0/1)
     assert_eq!(
         eval::value_as_string(
-            &app,
+            &mut app,
             "Info(ユニットデータ, マグナＺ, 特殊能力所有, 全身画像)"
         ),
         "1"
     );
     assert_eq!(
         eval::value_as_string(
-            &app,
+            &mut app,
             "Info(ユニットデータ, マグナＺ, 特殊能力所有, 存在しない能力)"
         ),
         "0"
     );
     // 特殊能力数
     assert_eq!(
-        eval::value_as_string(&app, "Info(ユニットデータ, マグナＺ, 特殊能力数)"),
+        eval::value_as_string(&mut app, "Info(ユニットデータ, マグナＺ, 特殊能力数)"),
         "2"
     );
     // 特殊能力 N (N 番目の名前)
     assert_eq!(
-        eval::value_as_string(&app, "Info(ユニットデータ, マグナＺ, 特殊能力, 1)"),
+        eval::value_as_string(&mut app, "Info(ユニットデータ, マグナＺ, 特殊能力, 1)"),
         "全身画像"
     );
     assert_eq!(
-        eval::value_as_string(&app, "Info(ユニットデータ, マグナＺ, 特殊能力, 2)"),
+        eval::value_as_string(&mut app, "Info(ユニットデータ, マグナＺ, 特殊能力, 2)"),
         "ブースト"
     );
 }
@@ -1630,8 +1633,8 @@ Place ゾルダ ガロ 敵 5 5
 ";
     let stmts = event::parse(src).unwrap();
     execute(&mut app, &stmts).unwrap();
-    assert_eq!(eval::value_as_string(&app, "Party(ガロ)"), "敵");
-    assert_eq!(eval::value_as_string(&app, "Party(ゾルダ)"), "敵");
+    assert_eq!(eval::value_as_string(&mut app, "Party(ガロ)"), "敵");
+    assert_eq!(eval::value_as_string(&mut app, "Party(ゾルダ)"), "敵");
 }
 
 #[test]
@@ -1772,22 +1775,22 @@ fn item_index_returns_db_position() {
     // 3 系統とも同じ番号を返す。
     for fname in ["真アイテム番号", "アイテム番号", "入手アイテム番号"] {
         assert_eq!(
-            eval_script_function(&app, fname, "強化パーツB").as_deref(),
+            eval_script_function(&mut app, fname, "強化パーツB").as_deref(),
             Some("2"),
             "{fname}"
         );
     }
     assert_eq!(
-        eval_script_function(&app, "真アイテム番号", "強化パーツA").as_deref(),
+        eval_script_function(&mut app, "真アイテム番号", "強化パーツA").as_deref(),
         Some("1")
     );
     assert_eq!(
-        eval_script_function(&app, "真アイテム番号", "強化パーツC").as_deref(),
+        eval_script_function(&mut app, "真アイテム番号", "強化パーツC").as_deref(),
         Some("3")
     );
     // 未登録名は "0"
     assert_eq!(
-        eval_script_function(&app, "真アイテム番号", "存在しない").as_deref(),
+        eval_script_function(&mut app, "真アイテム番号", "存在しない").as_deref(),
         Some("0")
     );
 }
@@ -1798,7 +1801,7 @@ fn item_index_numeric_passthrough() {
     let mut app = App::new();
     push_item_named(&mut app, "強化パーツA");
     assert_eq!(
-        eval_script_function(&app, "真アイテム番号", "5").as_deref(),
+        eval_script_function(&mut app, "真アイテム番号", "5").as_deref(),
         Some("5")
     );
 }
@@ -1823,7 +1826,7 @@ fn nickname_item_resolves_via_index_arg() {
     // end-to-end: ネストした関数式が展開され愛称が得られる
     // (`Item(リオ, 1)` は 1 番目の装備アイテム名を返す)。
     let out = eval::value_as_string(
-        &app,
+        &mut app,
         "Nickname(Item(リオ, 1), 真アイテム番号(Item(リオ, 1)))",
     );
     assert_eq!(out, "マグネットコーティング");

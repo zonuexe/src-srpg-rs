@@ -241,14 +241,14 @@ pub fn library_append(app: &mut App, statements: &[EventStatement]) -> usize {
 
 /// `.eve` の式を文字列として評価する (原典 `GetValueAsString`)。
 /// 差分オラクル (`tools/oracle-diff`) と外部ツール向けの入口。
-pub fn eval_expression(app: &App, expr: &str) -> String {
+pub fn eval_expression(app: &mut App, expr: &str) -> String {
     eval::value_as_string(app, expr)
 }
 
 /// 1 行のコマンドを構文解析し、各引数の (文字列値, 整数値, 実数値の `FormatNum`) を返す (原典
 /// `GetArgAsString` / `GetArgAsLong` / `GetArgAsDouble`)。数値はコマンドと同じく評価済みの
 /// 文字列値から求める (`Cmd::long` / `Cmd::double`)。差分オラクル (`oracle_args`) 向けの入口。
-pub fn eval_command_args(app: &App, line: &str) -> Vec<(String, i64, String)> {
+pub fn eval_command_args(app: &mut App, line: &str) -> Vec<(String, i64, String)> {
     let Ok(stmts) = crate::data::event::parse(line) else {
         return Vec::new();
     };
@@ -267,7 +267,7 @@ pub fn eval_command_args(app: &App, line: &str) -> Vec<(String, i64, String)> {
 }
 
 /// `.eve` の `If` 条件式を評価する (原典 `AIfCmd.Evaluate`)。
-pub fn eval_if_condition(app: &App, expr: &str) -> bool {
+pub fn eval_if_condition(app: &mut App, expr: &str) -> bool {
     eval::if_condition(app, expr)
 }
 

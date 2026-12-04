@@ -6,7 +6,7 @@ use super::*;
 /// `Set name[expr]` の LHS を評価して、実際の格納キーを返す。
 /// `expr` 部は再帰的に評価し、`[exprA][exprB]` のような多次元アクセスにも対応。
 /// `name` が `[` を含まなければそのまま返す。
-pub(super) fn resolve_lhs_name(app: &App, raw: &str) -> String {
+pub(super) fn resolve_lhs_name(app: &mut App, raw: &str) -> String {
     let bytes = raw.as_bytes();
     let Some(bracket_pos) = bytes.iter().position(|&b| b == b'[') else {
         return raw.to_string();
@@ -173,7 +173,7 @@ pub(super) fn try_function_lhs_assign(app: &mut App, lhs: &str, value: &str) -> 
 /// `name[i,j]` の添字 1 つ分を評価する (原典 `GetVariable` の添字処理:
 /// `GetValueAsString(添字, is_term)`)。数値になる添字 (`3` / `(i + 1)` / `j - 1`) は
 /// 数値表記に、それ以外 (`R-1` のようなハイフン付きの 1 項) は文字列キーになる。
-pub(super) fn resolve_index_part(app: &App, part: &str) -> String {
+pub(super) fn resolve_index_part(app: &mut App, part: &str) -> String {
     eval::param_value(app, part.trim())
 }
 

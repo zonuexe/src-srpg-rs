@@ -264,11 +264,8 @@ fn exec_organize(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     // 数・座標は原典どおり `GetArgAsLong`。
     let count = c.long(app, 0).unwrap_or(0).max(0) as usize;
     // 中心は 1 始まりで盤内に丸める (原典 `ExecOrganizeCmd`)。
-    let (cx, cy) = coord::clamp_from_script(
-        app,
-        c.long(app, 1).unwrap_or(0),
-        c.long(app, 2).unwrap_or(0),
-    );
+    let (sx, sy) = (c.long(app, 1).unwrap_or(0), c.long(app, 2).unwrap_or(0));
+    let (cx, cy) = coord::clamp_from_script(app, sx, sy);
     let (cx, cy) = (cx as i32, cy as i32);
     // 配置済 (! off_map) の Player ユニットは触らず、off_map なものから
     // 配置する。何も off_map に無い場合は no-op。
@@ -427,19 +424,19 @@ fn exec_changemode(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     // `GetArgAsLong` で読み、`"X Y"` (1 始まりのまま) として保存する (AI が目的地として
     // 使うときに内部座標へ直す)。
     // 引数 2 個は、両方が数値なら選択中ユニットの座標モード、そうでなければ `unit mode`。
-    let coord = |i: usize| {
-        format!(
-            "{} {}",
-            c.long(app, i).unwrap_or(0),
-            c.long(app, i + 1).unwrap_or(0)
-        )
+    let coord = |app: &mut App, i: usize| {
+        let (x, y) = (c.long(app, i).unwrap_or(0), c.long(app, i + 1).unwrap_or(0));
+        format!("{x} {y}")
     };
     let numeric = |i: usize| xargs.get(i).is_some_and(|s| eval::is_numeric(s));
     let (target, mode) = match xargs.len() {
         0 => return Err(err(line, "ChangeMode 命令は最低 1 引数必要 (mode)。")),
         1 => (app.selected_unit_for_event().to_string(), xargs[0].clone()),
-        2 if numeric(0) && numeric(1) => (app.selected_unit_for_event().to_string(), coord(0)),
-        3 if numeric(1) && numeric(2) => (xargs[0].clone(), coord(1)),
+        2 if numeric(0) && numeric(1) => {
+            let mode = coord(app, 0);
+            (app.selected_unit_for_event().to_string(), mode)
+        }
+        3 if numeric(1) && numeric(2) => (xargs[0].clone(), coord(app, 1)),
         _ => (xargs[0].clone(), xargs[1..].join(" ")),
     };
     // 陣営指定: 該当陣営の全ユニットを更新 (`味方`/`敵`/`友軍`/`中立`)
@@ -502,11 +499,8 @@ fn exec_changeterrain(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     }
     // 座標・ビットマップ番号は原典どおり `GetArgAsLong`。座標は 1 始まりで、
     // 範囲外 (原典はエラー) とマップ未定義は no-op。
-    let Some((x, y)) = coord::checked_from_script(
-        app,
-        c.long(app, 0).unwrap_or(0),
-        c.long(app, 1).unwrap_or(0),
-    ) else {
+    let (sx, sy) = (c.long(app, 0).unwrap_or(0), c.long(app, 1).unwrap_or(0));
+    let Some((x, y)) = coord::checked_from_script(app, sx, sy) else {
         return Ok(pc + 1);
     };
     let mut name = xargs[2].clone();

@@ -37,7 +37,7 @@ fn main() {
     let stdout = io::stdout();
     let mut out = stdout.lock();
     for p in &probes {
-        let cols: Vec<String> = event_runtime::eval_command_args(&app, p)
+        let cols: Vec<String> = event_runtime::eval_command_args(&mut app, p)
             .into_iter()
             .map(|(s, n, d)| format!("{s}|{n}|{d}"))
             .collect();

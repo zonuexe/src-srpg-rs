@@ -524,11 +524,8 @@ fn exec_launch(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     }
     let target = &xargs[0];
     // 座標は原典どおり `GetArgAsLong` で読み、盤内に丸める (1 始まり)。
-    let (nx, ny) = coord::clamp_from_script(
-        app,
-        c.long(app, 1).unwrap_or(0),
-        c.long(app, 2).unwrap_or(0),
-    );
+    let (sx, sy) = (c.long(app, 1).unwrap_or(0), c.long(app, 2).unwrap_or(0));
+    let (nx, ny) = coord::clamp_from_script(app, sx, sy);
     let uid = app.database().unit_by_handle(target).map(|u| u.uid.clone());
     if let Some(uid) = uid {
         // 原典 `StandBy`: 指定マスの近くの空きマスに出す。
@@ -738,11 +735,8 @@ fn exec_center(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     // 末尾の `非同期` を除いて 2 引数なら座標指定 (原典 `GetArgAsLong`)、1 引数なら unit 指定。
     let n = xargs.len() - usize::from(xargs.last().is_some_and(|s| s == "非同期"));
     if n >= 2 {
-        let (x, y) = coord::clamp_from_script(
-            app,
-            c.long(app, 0).unwrap_or(0),
-            c.long(app, 1).unwrap_or(0),
-        );
+        let (sx, sy) = (c.long(app, 0).unwrap_or(0), c.long(app, 1).unwrap_or(0));
+        let (x, y) = coord::clamp_from_script(app, sx, sy);
         app.center_map_on(x, y);
         return Ok(pc + 1);
     }

@@ -32,11 +32,11 @@ fn exec_mapattack(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     }
     let n = xa.len();
     // 座標は原典どおり `GetArgAsLong` で読み、盤内に丸める (1 始まり)。
-    let (cx, cy) = coord::clamp_from_script(
-        app,
+    let (sx, sy) = (
         c.long(app, n - 2).unwrap_or(0),
         c.long(app, n - 1).unwrap_or(0),
     );
+    let (cx, cy) = coord::clamp_from_script(app, sx, sy);
     let weapon_name = xa[n - 3].clone();
     let unit_key = if n >= 4 {
         Some(xa[n - 4].clone())
@@ -56,11 +56,11 @@ fn exec_mapability(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
         return Ok(pc + 1);
     }
     let n = xargs.len();
-    let point = coord::clamp_from_script(
-        app,
+    let (sx, sy) = (
         c.long(app, n - 2).unwrap_or(0),
         c.long(app, n - 1).unwrap_or(0),
     );
+    let point = coord::clamp_from_script(app, sx, sy);
     let ability_name = &xargs[n - 3];
     let unit_key = (n >= 4).then(|| xargs[n - 4].as_str());
     let found = app
@@ -324,11 +324,8 @@ fn exec_useability(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
             if let Some((parent_uid, party, px, py)) = parent_pos {
                 let (sx, sy) = if xargs.len() >= 5 {
                     // 座標は他のコマンドと同じく 1 始まり。
-                    coord::clamp_from_script(
-                        app,
-                        c.long(app, 3).unwrap_or(0),
-                        c.long(app, 4).unwrap_or(0),
-                    )
+                    let (sx, sy) = (c.long(app, 3).unwrap_or(0), c.long(app, 4).unwrap_or(0));
+                    coord::clamp_from_script(app, sx, sy)
                 } else {
                     (px, py)
                 };

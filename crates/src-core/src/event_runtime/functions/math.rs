@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(super) fn eval(app: &App, c: &FnCall) -> Option<Option<String>> {
+pub(super) fn eval(app: &mut App, c: &FnCall) -> Option<Option<String>> {
     Some(match c.canon.as_str() {
         "Min" => fn_min(app, c),
         "Max" => fn_max(app, c),
@@ -77,7 +77,7 @@ fn fn_int(_app: &App, c: &FnCall) -> Option<String> {
     Some(format_num(v.floor()))
 }
 
-fn fn_eval(app: &App, c: &FnCall) -> Option<String> {
+fn fn_eval(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `Eval(expr)` (原典 `CallFunction` の "eval"): 引数の値 (評価済み) を、もう一度
     // 式として評価する (`Eval("n + 1")` / `Eval(式を入れた変数)`)。
@@ -234,7 +234,7 @@ fn fn_is_numeric(_app: &App, c: &FnCall) -> Option<String> {
     Some(if is_num { "1" } else { "0" }.to_string())
 }
 
-fn fn_iif(app: &App, c: &FnCall) -> Option<String> {
+fn fn_iif(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // `IIF(cond, a, b)` — 条件式が真なら a、偽なら b。
     // 原典 `CallFunction` の "iif": 条件は `If` と同じ規則、結果は選んだ側の式の値。
@@ -260,7 +260,7 @@ fn fn_not(_app: &App, c: &FnCall) -> Option<String> {
     })
 }
 
-fn fn_random(app: &App, c: &FnCall) -> Option<String> {
+fn fn_random(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { args, .. } = *c;
     // SRC `Random(n)` = `GeneralLib.Dice(n)` 相当で **1..n** を返す
     // (`(int)(n * rand[0,1)) + 1`)。`n <= 1` のときは n をそのまま返す。

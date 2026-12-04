@@ -738,13 +738,15 @@ fn exec_recoverhp(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
             // RecoverHP rate — 選択ユニットを使用
             let key = app.selected_unit_for_event().to_string();
             if !key.is_empty() {
-                recover_hp(app, &key, c.double(app, 0));
+                let amount = c.double(app, 0);
+                recover_hp(app, &key, amount);
             }
         }
         2 => {
             // RecoverHP unit rate
             let key = xargs[0].clone();
-            recover_hp(app, &key, c.double(app, 1));
+            let amount = c.double(app, 1);
+            recover_hp(app, &key, amount);
         }
     }
     Ok(pc + 1)
@@ -761,12 +763,14 @@ fn exec_recoveren(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
         1 => {
             let key = app.selected_unit_for_event().to_string();
             if !key.is_empty() {
-                recover_en(app, &key, c.double(app, 0));
+                let amount = c.double(app, 0);
+                recover_en(app, &key, amount);
             }
         }
         2 => {
             let key = xargs[0].clone();
-            recover_en(app, &key, c.double(app, 1));
+            let amount = c.double(app, 1);
+            recover_en(app, &key, amount);
         }
     }
     Ok(pc + 1)
@@ -1097,7 +1101,7 @@ fn exec_levelup(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
 /// `Cmd [unit] value` 形式 (`IncreaseMorale` / `LevelUp` / `ExpUp` / `RankUp`) の対象と値。
 /// 原典は引数 2 個なら `unit value`、1 個なら値だけで対象は選択中のユニット。値は
 /// `GetArgAsLong`。本移植の拡張: 引数 1 個が数値でなければ対象名とみなし、値は `default`。
-fn target_and_amount(app: &App, c: &Cmd, default: i64) -> (String, i64) {
+fn target_and_amount(app: &mut App, c: &Cmd, default: i64) -> (String, i64) {
     let xargs = c.xargs;
     if xargs.len() >= 2 {
         (xargs[0].clone(), c.long(app, 1).unwrap_or(0))

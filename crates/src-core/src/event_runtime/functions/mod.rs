@@ -84,7 +84,7 @@ pub(super) fn take_function_call(src: &str, i: usize) -> Option<(&str, &str, usi
 
 /// 関数呼び出しを評価して文字列値を返す。対応外なら `None`。
 /// 名前は ASCII 範囲で case-insensitive (SRC 流: `Llength` / `LLength` どちらも可)。
-pub(super) fn eval_script_function(app: &App, name: &str, args_str: &str) -> Option<String> {
+pub(super) fn eval_script_function(app: &mut App, name: &str, args_str: &str) -> Option<String> {
     let canon = canonical_function_name(name);
     // 引数は原文から 1 つずつ評価してから各関数へ渡す (原典 `CallFunction` の
     // `GetValueAsString(params(i), is_term(i))`)。関数側は評価済みの値をそのまま使う。

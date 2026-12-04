@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(super) fn eval(app: &App, c: &FnCall) -> Option<Option<String>> {
+pub(super) fn eval(app: &mut App, c: &FnCall) -> Option<Option<String>> {
     Some(match c.canon.as_str() {
         "List" => fn_list(app, c),
         "Llength" => fn_llength(app, c),

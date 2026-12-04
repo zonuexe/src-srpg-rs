@@ -38,7 +38,8 @@ fn exec_print(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
             let text = eval::print_text(app, &msg);
             app.vfs_print(&handle, text, newline);
         } else if lname == "print" {
-            app.push_message(eval::arg_as_string(app, first));
+            let msg = eval::arg_as_string(app, first);
+            app.push_message(msg);
         }
     }
     Ok(pc + 1)
@@ -172,7 +173,7 @@ fn exec_copyfile(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
 /// ファイルハンドル引数 (`Open … As F` で変数 F に入れたハンドル) を解決する。原典は
 /// `GetArgAsLong` で評価するが、本移植は VB 流の `#1` / `#h` と末尾の `,` (`Print #1, msg`) も
 /// 受け付ける拡張として、まずトークンそのものを変数名として引く。
-fn file_handle(app: &App, raw: &str) -> String {
+fn file_handle(app: &mut App, raw: &str) -> String {
     let t = raw.trim().trim_end_matches(',');
     if app.is_script_var_defined(t) {
         return app.script_var(t).to_string();

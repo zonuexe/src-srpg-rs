@@ -62,7 +62,10 @@ fn exec_set(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     // 動的 LHS `Set Eval(x) value` は括弧内を式として評価した値を変数名とする
     // (原典 `SetVariable` の `Case "eval"`: `GetValueAsString(括弧内)`)。
     let var = match eval_lhs_target(&args[0]) {
-        Some(name_expr) => resolve_lhs_name(app, &eval::value_as_string(app, name_expr)),
+        Some(name_expr) => {
+            let name = eval::value_as_string(app, name_expr);
+            resolve_lhs_name(app, &name)
+        }
         None => resolve_lhs_name(app, &args[0]),
     };
     // 値は原文トークンを統一評価器で評価する (原典 `ExecSetCmd`: 1 項なら項として、

@@ -54,7 +54,7 @@ pub(super) struct Cmd<'a> {
 impl Cmd<'_> {
     /// 第 `i` 引数 (0 始まり) の整数値 (原典 `GetArgAsLong`: 文字列リテラルは 0、数値は偶数丸め、
     /// 項は評価した値を数値として読む。数値でなければ 0)。引数が無ければ `None`。
-    pub fn long(&self, app: &App, i: usize) -> Option<i64> {
+    pub fn long(&self, app: &mut App, i: usize) -> Option<i64> {
         let raw = self.raw_args.get(i)?;
         Some(match self.evaluated(i) {
             Some(v) => eval::evaluated_arg_as_long(raw, v),
@@ -63,7 +63,7 @@ impl Cmd<'_> {
     }
 
     /// 第 `i` 引数 (0 始まり) の実数値 (原典 `GetArgAsDouble`)。引数が無ければ `None`。
-    pub fn double(&self, app: &App, i: usize) -> Option<f64> {
+    pub fn double(&self, app: &mut App, i: usize) -> Option<f64> {
         let raw = self.raw_args.get(i)?;
         Some(match self.evaluated(i) {
             Some(v) => eval::evaluated_arg_as_double(raw, v),

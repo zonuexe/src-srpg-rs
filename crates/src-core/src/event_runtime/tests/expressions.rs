@@ -202,11 +202,14 @@ fn paren_arith_missing_operand_defaults_to_zero() {
     // SRC: 未定義数値は 0。Info(...) 等が空に解決して `)` 直前に二項演算子が
     // 残っても括弧算術が評価できること (スパロボ戦記 AlphaSecond の
     // `次のレベル(500 - )` / `(500 * 0 - 500 + )` 由来の生式表示の防止)。
-    let app = App::new();
-    assert_eq!(eval::value_as_string(&app, "(500 - )"), "500");
-    assert_eq!(eval::value_as_string(&app, "(500 * 0 - 500 + )"), "-500");
+    let mut app = App::new();
+    assert_eq!(eval::value_as_string(&mut app, "(500 - )"), "500");
+    assert_eq!(
+        eval::value_as_string(&mut app, "(500 * 0 - 500 + )"),
+        "-500"
+    );
     // 通常の括弧算術は従来どおり評価される (回帰防止)。
-    assert_eq!(eval::value_as_string(&app, "(2 + 3)"), "5");
+    assert_eq!(eval::value_as_string(&mut app, "(2 + 3)"), "5");
 }
 
 #[test]
@@ -218,14 +221,17 @@ fn quoted_indexed_var_stays_literal() {
     app.set_script_var("設定[パイロット一覧]".to_string(), "VAL".to_string());
     // クオート内は literal。
     assert_eq!(
-        eval::value_as_string(&app, "\"設定[パイロット一覧]\""),
+        eval::value_as_string(&mut app, "\"設定[パイロット一覧]\""),
         "設定[パイロット一覧]"
     );
     // クオート外は従来どおり値に展開。
-    assert_eq!(eval::value_as_string(&app, "設定[パイロット一覧]"), "VAL");
+    assert_eq!(
+        eval::value_as_string(&mut app, "設定[パイロット一覧]"),
+        "VAL"
+    );
     // `$(...)` 明示補間はクオート内でも従来どおり展開。
     app.set_script_var("x".to_string(), "Y".to_string());
-    assert_eq!(eval::value_as_string(&app, "\"$(x)\""), "Y");
+    assert_eq!(eval::value_as_string(&mut app, "\"$(x)\""), "Y");
 }
 
 #[test]
@@ -549,18 +555,18 @@ fn param_value_contract_for_variable_references() {
     app.set_script_var("scal".to_string(), "5".to_string());
 
     // 未定義 indexed → 空
-    assert_eq!(eval::param_value(&app, "未定義[1]"), "");
-    assert_eq!(eval::param_value(&app, "未定義[xyz]"), "");
+    assert_eq!(eval::param_value(&mut app, "未定義[1]"), "");
+    assert_eq!(eval::param_value(&mut app, "未定義[xyz]"), "");
     // 定義済み indexed → 値 / 空代入 → 空
-    assert_eq!(eval::param_value(&app, "定義[1]"), "val");
-    assert_eq!(eval::param_value(&app, "空[1]"), "");
+    assert_eq!(eval::param_value(&mut app, "定義[1]"), "val");
+    assert_eq!(eval::param_value(&mut app, "空[1]"), "");
     // 定義済みスカラー → 値
-    assert_eq!(eval::param_value(&app, "scal"), "5");
+    assert_eq!(eval::param_value(&mut app, "scal"), "5");
     // 未定義スカラー → リテラル温存 (SRC 規約)
-    assert_eq!(eval::param_value(&app, "ランダム"), "ランダム");
+    assert_eq!(eval::param_value(&mut app, "ランダム"), "ランダム");
     // クオート文字列 / 数値リテラルはそのまま
-    assert_eq!(eval::param_value(&app, "\"abc\""), "abc");
-    assert_eq!(eval::param_value(&app, "42"), "42");
+    assert_eq!(eval::param_value(&mut app, "\"abc\""), "abc");
+    assert_eq!(eval::param_value(&mut app, "42"), "42");
 }
 
 /// 未定義 indexed 参照は **全ての値文脈** で空に解決する (リテラル不漏れ)。
@@ -745,23 +751,23 @@ fn info_pilot_returns_base_stats() {
     let stmts = event::parse(src).unwrap();
     execute(&mut app, &stmts).unwrap();
     assert_eq!(
-        eval::value_as_string(&app, "Info(パイロットデータ, リオ, 名称)"),
+        eval::value_as_string(&mut app, "Info(パイロットデータ, リオ, 名称)"),
         "リオ"
     );
     assert_eq!(
-        eval::value_as_string(&app, "Info(パイロットデータ, リオ, 性別)"),
+        eval::value_as_string(&mut app, "Info(パイロットデータ, リオ, 性別)"),
         "男性"
     );
     assert_eq!(
-        eval::value_as_string(&app, "Info(パイロットデータ, リオ, 格闘)"),
+        eval::value_as_string(&mut app, "Info(パイロットデータ, リオ, 格闘)"),
         "160"
     );
     assert_eq!(
-        eval::value_as_string(&app, "Info(パイロットデータ, リオ, 技量)"),
+        eval::value_as_string(&mut app, "Info(パイロットデータ, リオ, 技量)"),
         "200"
     );
     assert_eq!(
-        eval::value_as_string(&app, "Info(パイロットデータ, リオ, 地形適応)"),
+        eval::value_as_string(&mut app, "Info(パイロットデータ, リオ, 地形適応)"),
         "SSSS"
     );
 }
@@ -782,7 +788,7 @@ Exit
 
     // 初期状態 (level 1): 格闘 = base 100 + lv 1 = 101
     // (VB5 `Pilot.cls:582-593` 準拠でレベル 1 でも +lv 成長する)。
-    let initial = eval::value_as_string(&app, "Info(パイロット, リオ, 格闘)")
+    let initial = eval::value_as_string(&mut app, "Info(パイロット, リオ, 格闘)")
         .parse::<i32>()
         .unwrap_or(0);
     assert_eq!(initial, 101, "初期格闘は base100 + lv1 = 101 のはず");
@@ -792,7 +798,7 @@ Exit
     let exp_stmts = event::parse(exp_src).unwrap();
     execute(&mut app, &exp_stmts).unwrap();
 
-    let leveled = eval::value_as_string(&app, "Info(パイロット, リオ, 格闘)")
+    let leveled = eval::value_as_string(&mut app, "Info(パイロット, リオ, 格闘)")
         .parse::<i32>()
         .unwrap_or(0);
     assert!(
@@ -813,11 +819,11 @@ Pilot リオ リオ 男性 超能力者 SSSS 300 160 220 200 220 240 200
     execute(&mut app, &stmts).unwrap();
     // ブレイバー → UnitData として引かれる
     assert_eq!(
-        eval::value_as_string(&app, "Info(ブレイバー, 最大ＨＰ)"),
+        eval::value_as_string(&mut app, "Info(ブレイバー, 最大ＨＰ)"),
         "3500"
     );
     // リオ → PilotData として引かれる
-    assert_eq!(eval::value_as_string(&app, "Info(リオ, 格闘)"), "160");
+    assert_eq!(eval::value_as_string(&mut app, "Info(リオ, 格闘)"), "160");
 }
 
 #[test]
@@ -826,45 +832,48 @@ fn info_map_returns_dimensions() {
     let src = "MapSize 10 12\n";
     let stmts = event::parse(src).unwrap();
     execute(&mut app, &stmts).unwrap();
-    assert_eq!(eval::value_as_string(&app, "Info(マップ, 幅)"), "10");
-    assert_eq!(eval::value_as_string(&app, "Info(マップ, 高さ)"), "12");
-    assert_eq!(eval::value_as_string(&app, "Info(マップ, 時間帯)"), "昼");
+    assert_eq!(eval::value_as_string(&mut app, "Info(マップ, 幅)"), "10");
+    assert_eq!(eval::value_as_string(&mut app, "Info(マップ, 高さ)"), "12");
+    assert_eq!(
+        eval::value_as_string(&mut app, "Info(マップ, 時間帯)"),
+        "昼"
+    );
 }
 
 #[test]
 fn int_floor_negative_per_src_spec() {
-    let app = App::new();
-    assert_eq!(eval::value_as_string(&app, "Int(1.8)"), "1");
-    assert_eq!(eval::value_as_string(&app, "Int(-8.3)"), "-9");
-    assert_eq!(eval::value_as_string(&app, "Int(5)"), "5");
-    assert_eq!(eval::value_as_string(&app, "Int(0)"), "0");
+    let mut app = App::new();
+    assert_eq!(eval::value_as_string(&mut app, "Int(1.8)"), "1");
+    assert_eq!(eval::value_as_string(&mut app, "Int(-8.3)"), "-9");
+    assert_eq!(eval::value_as_string(&mut app, "Int(5)"), "5");
+    assert_eq!(eval::value_as_string(&mut app, "Int(0)"), "0");
 }
 
 #[test]
 fn eval_evaluates_arithmetic_and_variables() {
     let mut app = App::new();
     app.set_script_var("x".to_string(), "42".to_string());
-    assert_eq!(eval::value_as_string(&app, "Eval(1 + 3)"), "4");
-    assert_eq!(eval::value_as_string(&app, "Eval(x)"), "42");
+    assert_eq!(eval::value_as_string(&mut app, "Eval(1 + 3)"), "4");
+    assert_eq!(eval::value_as_string(&mut app, "Eval(x)"), "42");
     // 数値リテラル
-    assert_eq!(eval::value_as_string(&app, "Eval(7)"), "7");
+    assert_eq!(eval::value_as_string(&mut app, "Eval(7)"), "7");
 }
 
 #[test]
 fn roundup_rounddown_with_digits() {
-    let app = App::new();
-    assert_eq!(eval::value_as_string(&app, "RoundUp(1.23, 1)"), "1.3");
-    assert_eq!(eval::value_as_string(&app, "RoundDown(1.29, 1)"), "1.2");
-    assert_eq!(eval::value_as_string(&app, "Round(1.234, 2)"), "1.23");
-    assert_eq!(eval::value_as_string(&app, "Round(1.235, 2)"), "1.24");
+    let mut app = App::new();
+    assert_eq!(eval::value_as_string(&mut app, "RoundUp(1.23, 1)"), "1.3");
+    assert_eq!(eval::value_as_string(&mut app, "RoundDown(1.29, 1)"), "1.2");
+    assert_eq!(eval::value_as_string(&mut app, "Round(1.234, 2)"), "1.23");
+    assert_eq!(eval::value_as_string(&mut app, "Round(1.235, 2)"), "1.24");
 }
 
 #[test]
 fn isvardefined_checks_existence() {
     let mut app = App::new();
     app.set_script_var("撃墜数".to_string(), "5".to_string());
-    assert_eq!(eval::value_as_string(&app, "IsVarDefined(撃墜数)"), "1");
-    assert_eq!(eval::value_as_string(&app, "IsVarDefined(未定義)"), "0");
+    assert_eq!(eval::value_as_string(&mut app, "IsVarDefined(撃墜数)"), "1");
+    assert_eq!(eval::value_as_string(&mut app, "IsVarDefined(未定義)"), "0");
 }
 
 /// indexed 変数に対する `IsVarDefined`。引数を展開すると配列要素の値に
@@ -880,45 +889,57 @@ Set idx 1
     let mut app = App::new();
     execute(&mut app, &stmts).unwrap();
     // 値ありの indexed key
-    assert_eq!(eval::value_as_string(&app, "IsVarDefined(配列[1])"), "1");
+    assert_eq!(
+        eval::value_as_string(&mut app, "IsVarDefined(配列[1])"),
+        "1"
+    );
     // 空文字を明示代入した key も「定義済み」
-    assert_eq!(eval::value_as_string(&app, "IsVarDefined(配列[2])"), "1");
+    assert_eq!(
+        eval::value_as_string(&mut app, "IsVarDefined(配列[2])"),
+        "1"
+    );
     // 未定義の indexed key
-    assert_eq!(eval::value_as_string(&app, "IsVarDefined(配列[3])"), "0");
+    assert_eq!(
+        eval::value_as_string(&mut app, "IsVarDefined(配列[3])"),
+        "0"
+    );
     // 添字が変数: 配列[idx] → 配列[1] → 定義済み
-    assert_eq!(eval::value_as_string(&app, "IsVarDefined(配列[idx])"), "1");
+    assert_eq!(
+        eval::value_as_string(&mut app, "IsVarDefined(配列[idx])"),
+        "1"
+    );
 }
 
 #[test]
 fn isnumeric_detects_numbers() {
-    let app = App::new();
-    assert_eq!(eval::value_as_string(&app, "IsNumeric(\"125\")"), "1");
-    assert_eq!(eval::value_as_string(&app, "IsNumeric(\"abc\")"), "0");
-    assert_eq!(eval::value_as_string(&app, "IsNumeric(\"-1.5\")"), "1");
+    let mut app = App::new();
+    assert_eq!(eval::value_as_string(&mut app, "IsNumeric(\"125\")"), "1");
+    assert_eq!(eval::value_as_string(&mut app, "IsNumeric(\"abc\")"), "0");
+    assert_eq!(eval::value_as_string(&mut app, "IsNumeric(\"-1.5\")"), "1");
 }
 
 #[test]
 fn instr_finds_substring_1indexed() {
-    let app = App::new();
+    let mut app = App::new();
     assert_eq!(
-        eval::value_as_string(&app, "InStr(\"hello world\", \"world\")"),
+        eval::value_as_string(&mut app, "InStr(\"hello world\", \"world\")"),
         "7"
     );
     assert_eq!(
-        eval::value_as_string(&app, "InStr(\"hello\", \"xyz\")"),
+        eval::value_as_string(&mut app, "InStr(\"hello\", \"xyz\")"),
         "0"
     );
 }
 
 #[test]
 fn format_basic_patterns() {
-    let app = App::new();
+    let mut app = App::new();
     // 1234.5 → "1,234.50"
     assert_eq!(
-        eval::value_as_string(&app, "Format(1234.5, \"##,##0.00\")"),
+        eval::value_as_string(&mut app, "Format(1234.5, \"##,##0.00\")"),
         "1,234.50"
     );
-    assert_eq!(eval::value_as_string(&app, "Format(5, \"0\")"), "5");
+    assert_eq!(eval::value_as_string(&mut app, "Format(5, \"0\")"), "5");
 }
 
 #[test]
@@ -926,16 +947,16 @@ fn lsearch_finds_position_or_returns_zero() {
     // SRC.Sharp `Functions/List.cs::LSearch` 仕様: 見つからなければ 0。
     let mut app = App::new();
     app.set_script_var("xs".into(), "alpha beta gamma".into());
-    assert_eq!(eval::value_as_string(&app, "Lsearch(xs, alpha)"), "1");
-    assert_eq!(eval::value_as_string(&app, "Lsearch(xs, gamma)"), "3");
-    assert_eq!(eval::value_as_string(&app, "Lsearch(xs, delta)"), "0");
+    assert_eq!(eval::value_as_string(&mut app, "Lsearch(xs, alpha)"), "1");
+    assert_eq!(eval::value_as_string(&mut app, "Lsearch(xs, gamma)"), "3");
+    assert_eq!(eval::value_as_string(&mut app, "Lsearch(xs, delta)"), "0");
 }
 
 #[test]
 fn lremove_drops_first_match() {
     let mut app = App::new();
     app.set_script_var("xs".into(), "a b c b".into());
-    assert_eq!(eval::value_as_string(&app, "Lremove(xs, b)"), "a c b");
+    assert_eq!(eval::value_as_string(&mut app, "Lremove(xs, b)"), "a c b");
 }
 
 #[test]
@@ -1057,7 +1078,7 @@ Pilot リオ リオ 男性 超能力者 AAAA 100 100 100 100 100 100 100
 ";
     let stmts = event::parse(src).unwrap();
     execute(&mut app, &stmts).unwrap();
-    assert_eq!(eval::value_as_string(&app, "Nickname(リオ)"), "リオ");
+    assert_eq!(eval::value_as_string(&mut app, "Nickname(リオ)"), "リオ");
 }
 
 #[test]
@@ -1178,8 +1199,8 @@ Money 500
     let stmts = event::parse(src).unwrap();
     let mut app = App::new();
     execute(&mut app, &stmts).unwrap();
-    assert_eq!(eval::value_as_long(&app, "(味方数 + 1)"), 2);
-    assert_eq!(eval::value_as_string(&app, "(資金 + 100)"), "600");
+    assert_eq!(eval::value_as_long(&mut app, "(味方数 + 1)"), 2);
+    assert_eq!(eval::value_as_string(&mut app, "(資金 + 100)"), "600");
     let stmts = event::parse("Set m Max(資金 - 100, 0)\nSet p (味方数 * 10)\n").unwrap();
     execute(&mut app, &stmts).unwrap();
     assert_eq!(app.script_var("m"), "400");
