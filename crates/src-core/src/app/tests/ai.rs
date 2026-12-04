@@ -650,3 +650,41 @@ fn ai_uses_dijkstra_to_close_distance() {
         "AI failed to close: dist={manhattan_after}"
     );
 }
+
+/// 逃亡モードの敵を (6,5) に置き、`cond` を付けて 1 手動かした後の位置。
+fn escape_after_one_step_with(cond: &str) -> (u32, u32) {
+    let mut app = App::new();
+    enter_mapview_with_demo_map(&mut app);
+    place_player_unit(&mut app, "Hero", 5, 5);
+    let runner = app.database_mut().register_unit(crate::UnitInstance::new(
+        "Hero",
+        "PILOT",
+        crate::Party::Enemy,
+        6,
+        5,
+    ));
+    {
+        let u = app.database_mut().unit_by_uid_mut(&runner).unwrap();
+        u.ai_mode = "逃亡".into();
+        u.add_condition(crate::Condition::new(cond, 3));
+    }
+    app.set_stage_state(crate::stage::StageState::Battle);
+    let idx = app.database().idx_by_uid(&runner).unwrap();
+    app.ai_act_unit(idx);
+    let c = app.database().unit_by_uid(&runner).unwrap();
+    (c.x, c.y)
+}
+
+/// AI の移動もプレイヤーと同じ移動範囲を使う: 移動不能の状態異常なら動かない。
+#[test]
+fn ai_respects_move_disabled_condition() {
+    assert_eq!(escape_after_one_step_with("移動不能"), (6, 5));
+}
+
+/// AI の移動力も状態異常込み: 移動力ＤＯＷＮ (3 → 1) なら 1 マスまで。
+#[test]
+fn ai_uses_effective_speed() {
+    let (x, y) = escape_after_one_step_with("移動力ＤＯＷＮ");
+    let moved = (x as i32 - 6).abs() + (y as i32 - 5).abs();
+    assert_eq!(moved, 1, "移動力ＤＯＷＮ の AI は 1 マスだけ動く ({x},{y})");
+}

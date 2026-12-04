@@ -198,12 +198,6 @@ impl App {
             .unit_by_name(&unit_data_name)
             .map(|u| u.weapons.iter().map(|w| w.max_range).max().unwrap_or(1))
             .unwrap_or(1) as u32;
-        let speed = self
-            .database
-            .unit_by_name(&unit_data_name)
-            .map(|u| u.speed)
-            .unwrap_or(3);
-
         let unit_data = self.database.unit_by_name(&unit_data_name).unwrap();
         // 攻撃側の実効戦闘データ (育成 / 強化パーツ / 状態異常 込み) を一度だけ算出。
         let atk_combat = self.database.effective_combat_data(idx);
@@ -323,42 +317,11 @@ impl App {
             }
         }
 
-        // 移動範囲を Dijkstra で計算 (地形適応・特殊能力を考慮)。
-        let move_cost_fn = {
-            let terrain_table = self.database.catalog.terrains.clone();
-            let transportation = unit_data.transportation.clone();
-            let adaption = unit_data.adaption.0;
-            let current_area = self.database.unit_instances[idx].current_area.clone();
-            let active_feature_names: Vec<String> = self.database.unit_instances[idx]
-                .active_features
-                .iter()
-                .map(|f| f.name.clone())
-                .collect();
-            let terrain_adapt_names: Vec<String> = self.database.unit_instances[idx]
-                .active_features
-                .iter()
-                .filter(|f| f.is_active && f.name == "地形適応")
-                .flat_map(|f| {
-                    // value = "別名 地形名称1 地形名称2..." (first token is alias)
-                    f.value
-                        .split_whitespace()
-                        .skip(1)
-                        .map(|s| s.to_string())
-                        .collect::<Vec<_>>()
-                })
-                .collect();
-            crate::movement::make_unit_cost_fn(
-                terrain_table,
-                transportation,
-                adaption,
-                current_area,
-                active_feature_names,
-                terrain_adapt_names,
-            )
-        };
-        let reachable = match self.database.map.as_ref() {
-            Some(m) => crate::movement::compute_range_with(m, unit_pos, speed, move_cost_fn),
-            None => std::collections::HashMap::new(),
+        // 移動範囲はプレイヤーの移動と同じ計算 (装備・精神・状態異常込みの移動力、
+        // 移動不能の状態異常なら空)。原典 COM.bas も `AreaInSpeed` で同じ範囲を使う。
+        let reachable = {
+            let uid = &self.database.unit_instances[idx].uid;
+            self.database.unit_move_range_from(uid, unit_pos)
         };
 
         // 恐怖 (特殊効果攻撃属性 恐) / ChangeMode「逃亡」: 敵から逃げ続ける。
