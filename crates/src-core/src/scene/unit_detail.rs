@@ -10,7 +10,7 @@
 //! `◀ / ▶` でロスターを巡回する。
 //!
 //! ロジック層 (本モジュール) はレイアウト定数と表示用ビューモデル
-//! [`StatusDetail`] のみを持ち、ビューモデルの構築は `App::build_status_detail`
+//! [`StatusDetail`] のみを持ち、ビューモデルの構築は [`build_status_detail`]
 //! (app.rs、`GameDatabase` の実効値ヘルパを使うため) が担う。描画は
 //! `src-web::render::draw_unit_detail` がレイアウトする。
 
@@ -80,7 +80,7 @@ pub struct WeaponRow {
 }
 
 /// 単機詳細画面の表示用ビューモデル。表示文字列と数値のみを持つ純データで、
-/// `GameDatabase` への参照は持たない (構築は `App::build_status_detail`)。
+/// `GameDatabase` への参照は持たない (構築は [`build_status_detail`])。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusDetail {
     /// ロスター内の 0 始まり位置。

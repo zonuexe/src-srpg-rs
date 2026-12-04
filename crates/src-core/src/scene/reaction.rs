@@ -1,7 +1,7 @@
 //! 反撃手段選択ウィンドウの表示用ビューモデル / Reaction (counter/defend/evade) window.
 //!
 //! 敵フェイズで味方が攻撃され「自動反撃モード」がオフのとき、`App` は
-//! [`crate::App::reaction_window_data`] で本データを構築する。front (src-web) は
+//! [`reaction_window_data`] で本データを構築する。front (src-web) は
 //! `attacker` / `defender` のタイル位置から戦闘 HUD (顔・Lv・気力・HP/EN) を解決し、
 //! 各選択肢に命中率を添えてオリジナル SRC 風の戦闘窓として描画する。
 //!
