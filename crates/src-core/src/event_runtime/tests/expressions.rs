@@ -1241,3 +1241,21 @@ Set e IsVarDefined(n)
     assert_eq!(app.script_var("d"), "2400");
     assert_eq!(app.script_var("e"), "1");
 }
+
+/// 回帰: `Random` は App の乱数列を進める。状態が変わらなくても同じ値が
+/// 続かず、シードが同じなら同じ列になる。
+#[test]
+fn random_advances_seeded_rng() {
+    let src = "Set a 0\nSet b 0\nSet c 0\nSet a Random(1000000)\nSet b Random(1000000)\nSet c Random(1000000)\n";
+    let roll = || {
+        let mut app = App::new();
+        execute(&mut app, &event::parse(src).unwrap()).unwrap();
+        ["a", "b", "c"].map(|k| app.script_var(k).to_string())
+    };
+    let first = roll();
+    assert!(
+        first[0] != first[1] || first[1] != first[2],
+        "Random が同じ値を返し続けた: {first:?}"
+    );
+    assert_eq!(first, roll(), "同じシードで列が変わった");
+}

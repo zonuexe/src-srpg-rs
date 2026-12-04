@@ -270,6 +270,6 @@ fn fn_random(app: &App, c: &FnCall) -> Option<String> {
     if n <= 1 {
         return Some(n.max(0).to_string());
     }
-    let v = pseudo_random(app) % (n as u32) + 1;
+    let v = app.next_u32() % (n as u32) + 1;
     Some(v.to_string())
 }

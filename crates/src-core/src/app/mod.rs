@@ -268,8 +268,9 @@ pub struct App {
     stage: String,
     /// イベント `Message` 命令や戦闘結果でつもる HUD ログ。
     messages: Vec<String>,
-    /// 戦闘ロール用 PRNG (splitmix64 状態)。
-    rng_state: u64,
+    /// 乱数 (splitmix64 状態)。戦闘のロールとスクリプトの `Random()` が共有する
+    /// (原典も VB の `Rnd` 1 本)。式の評価は `&App` で行うので `Cell` に持つ。
+    rng_state: std::cell::Cell<u64>,
     /// 現在カーソル上のユニットで選択中の武器 index。
     /// 0 = 自動選択（射程内で最強）、1 以降 = `UnitData.weapons[i-1]` 固定。
     selected_weapon_idx: usize,
@@ -766,7 +767,7 @@ impl App {
             map_scroll: (0, 0),
             stage: String::new(),
             messages: Vec::new(),
-            rng_state: seed,
+            rng_state: std::cell::Cell::new(seed),
             selected_weapon_idx: 0,
             stage_state: crate::stage::StageState::Briefing,
             briefing: String::new(),
@@ -1454,10 +1455,11 @@ impl App {
         self.selected_unit_for_event = uid;
     }
 
-    /// splitmix64 ベースの簡易 PRNG。
-    fn next_u32(&mut self) -> u32 {
-        self.rng_state = self.rng_state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.rng_state;
+    /// splitmix64 ベースの PRNG。シードが同じなら同じ列を返す。
+    pub(crate) fn next_u32(&self) -> u32 {
+        let state = self.rng_state.get().wrapping_add(0x9E37_79B9_7F4A_7C15);
+        self.rng_state.set(state);
+        let mut z = state;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         (z ^ (z >> 31)) as u32
