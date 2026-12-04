@@ -59,7 +59,7 @@ pub use settings::Settings;
 pub use stage::StageState;
 pub use turn::{Phase, Turn};
 pub use unit_ability::UnitAbility;
-pub use unit_instance::{Party, UnitInstance};
+pub use unit_instance::{LifeState, Party, UnitInstance};
 pub use unit_weapon::UnitWeapon;
 
 /// 描画キャンバスの論理サイズ。左 480×480 のマップ領域 + 右 288px のステータス

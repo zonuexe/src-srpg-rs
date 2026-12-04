@@ -2,6 +2,7 @@
 
 use super::pilot_message::{MsgCtx, Opening, StrikeReport};
 use super::*;
+use crate::combat::DefenseChoice;
 
 /// `resolve_strike` の入力。攻撃側 / 防御側の実効データ (育成・強化パーツ・状態込み) と
 /// 防御側の地形補正。`def_unit` は防御特性による装甲調整済みのもの。
@@ -171,7 +172,7 @@ impl App {
     /// (防御側は自動反撃)。**AI / 内部専用**。プレイヤーのクリック攻撃は
     /// `attack_unit_at` (状態機械経由) を使う。
     pub(super) fn attack_target(&mut self) -> bool {
-        self.execute_attack(None, false, "", AttackOptions::default())
+        self.execute_attack(None, false, DefenseChoice::Normal, AttackOptions::default())
     }
 
     /// カーソル上のユニットで攻撃する。`opts` は攻撃の間だけ有効で、終われば元に戻す。
@@ -180,7 +181,7 @@ impl App {
         &mut self,
         desired_target: Option<(u32, u32)>,
         post_move: bool,
-        def_mode: &str,
+        def_mode: DefenseChoice,
         opts: AttackOptions,
     ) -> bool {
         let prev = std::mem::replace(&mut self.attack_opts, opts);
@@ -237,19 +238,19 @@ impl App {
     /// (Ｐ属性制限) かどうか。
     ///
     /// `def_mode` は防御側の反撃手段 (SRC 反撃モード):
-    /// - `""` / `"反撃"`: 通常命中・ダメージ＋反撃 (自動反撃と同じ)。
-    /// - `"回避"`: 命中率 ×0.5、反撃なし。
-    /// - `"防御"`: ダメージ ×0.5、反撃なし。
+    /// - `Normal`: 通常命中・ダメージ＋反撃 (自動反撃と同じ)。
+    /// - `Evade`: 命中率 ×0.5、反撃なし。
+    /// - `Guard`: ダメージ ×0.5、反撃なし。
     fn attack_resolve_and_run(
         &mut self,
         desired_target: Option<(u32, u32)>,
         post_move: bool,
-        def_mode: &str,
+        def_mode: DefenseChoice,
     ) -> bool {
         // 再攻撃 (VB5 begin ループ) の再帰呼び出しか。この呼び出し内では使用イベント
         // 再発火と 3回目の再攻撃を抑止する。
         let is_reattack = self.attack_opts.reattack;
-        if self.scene != Scene::MapView {
+        if self.scene() != Scene::MapView {
             return false;
         }
         if self.stage_state != crate::stage::StageState::Battle {
@@ -823,14 +824,11 @@ impl App {
             }
         }
         // 反撃: 防御側が生存しており、攻撃側まで射程内の武器を持っていれば 1 回反撃。
-        // ただし回避/防御を選んだ場合は反撃しない (SRC 反撃モード)。反撃 or 自動("")のみ。
-        // 先制反撃 (preempted) 済みなら主攻撃後の通常反撃は行わない (SRC: def_mode="先制攻撃")。
+        // ただし回避/防御を選んだ場合は反撃しない (SRC 反撃モード)。`DefenseChoice::Normal` のときだけ。
+        // 先制反撃 (preempted) 済みなら主攻撃後の通常反撃は行わない (原典の反撃モード「先制攻撃」)。
         // 再攻撃は原典では `Unit.Attack` の中の繰り返しなので、反撃・援護攻撃は 1 回目だけ。
-        let allow_counter = !is_reattack
-            && !preempted
-            && !atk_destroyed
-            && def_mode != "回避"
-            && def_mode != "防御";
+        let allow_counter =
+            !is_reattack && !preempted && !atk_destroyed && def_mode.allows_counter();
         let still_alive_def = self
             .database
             .idx_by_uid(&def_inst.uid)
@@ -936,23 +934,27 @@ impl App {
             dmg_levels.atk_increase = 0.0;
             dmg_levels.def_increase_taken = 0.0;
         }
-        let preview = combat::predict_with_status_terrain(
-            atk_pilot,
-            atk_unit,
+        let preview = combat::predict_strike(&combat::StrikeInput {
+            atk: combat::Combatant {
+                pilot: atk_pilot,
+                unit: atk_unit,
+                morale: atk_morale,
+                statuses: &atk_statuses,
+                env: atk_env,
+            },
+            def: combat::Combatant {
+                pilot: def_pilot,
+                unit: def_unit,
+                morale: def_morale,
+                statuses: &def_statuses,
+                env: def_env,
+            },
             weapon,
-            def_pilot,
-            def_unit,
-            def_hit_mod,
-            def_damage_mod,
-            atk_morale,
-            def_morale,
-            &atk_statuses,
-            &def_statuses,
-            atk_env,
-            def_env,
+            def_terrain_hit_mod: def_hit_mod,
+            def_terrain_damage_mod: def_damage_mod,
             dmg_levels,
-            self.ecm_hit_mult(def_idx, atk_idx, &weapon.class),
-        );
+            ecm_hit_mult: self.ecm_hit_mult(def_idx, atk_idx, &weapon.class),
+        });
         // 散 (散布) 属性武器の距離補正 (命中アップ・ダメージダウン)。
         let atk_def_dist = combat::manhattan(
             (
@@ -1040,7 +1042,7 @@ impl App {
         atk_idx: usize,
         def_idx: usize,
         setup: &StrikeSetup,
-        def_mode: &str,
+        def_mode: DefenseChoice,
         kind: StrikeKind,
         guard: Option<usize>,
     ) -> StrikeOutcome {
@@ -1054,7 +1056,7 @@ impl App {
         let (preview, atk_statuses) = self.strike_preview(atk_idx, def_idx, setup, kind);
 
         // 命中判定。回避を選んだ防御側は命中率が半減する (SRC 反撃モード)。
-        let effective_hit = if def_mode == "回避" {
+        let effective_hit = if def_mode == DefenseChoice::Evade {
             preview.hit_chance / 2
         } else {
             preview.hit_chance
@@ -1069,7 +1071,7 @@ impl App {
         // クリティカル判定 (命中時のみ)。技能補正 (超反応/超能力/底力) を base へ加算した後、
         // 防御選択でクリ率が半減する (SRC `戦闘システム詳細.md`「防御」: クリティカル率 ×0.5)。
         let crit_base = preview.critical_chance + self.crit_skill_bonus(atk_idx, def_idx);
-        let crit_chance = if def_mode == "防御" {
+        let crit_chance = if def_mode == DefenseChoice::Guard {
             crit_base / 2
         } else {
             crit_base
@@ -1089,12 +1091,13 @@ impl App {
         } else {
             preview.damage
         };
-        let applied_damage =
-            if def_mode == "防御" && self.defense_halves_damage(def_idx, &weapon.class) {
-                (crit_damage / 2).max(0)
-            } else {
-                crit_damage.max(0)
-            };
+        let applied_damage = if def_mode == DefenseChoice::Guard
+            && self.defense_halves_damage(def_idx, &weapon.class)
+        {
+            (crit_damage / 2).max(0)
+        } else {
+            crit_damage.max(0)
+        };
         // 即死 (即): 命中時に特殊効果発動率で proc し、ボス以外を致死化する
         // (`特殊効果攻撃属性.md`)。proc すると致死ダメージにして撃破サイトへ流す。
         // 非 即 武器は RNG を消費しない (既存の乱数列を保つ)。
@@ -1151,9 +1154,9 @@ impl App {
     /// 援護攻撃 / 援護防御は発生しない。撃破されたユニットは盤面から除去する。
     pub(crate) fn script_attack(&mut self, atk_uid: &str, w1: &str, def_uid: &str, w2: &str) {
         let def_mode = match w2 {
-            "防御" | "Defense" => "防御",
-            "回避" | "Evade" => "回避",
-            _ => "",
+            "防御" | "Defense" => DefenseChoice::Guard,
+            "回避" | "Evade" => DefenseChoice::Evade,
+            _ => DefenseChoice::Normal,
         };
         let counter = !matches!(
             w2,
@@ -1161,12 +1164,18 @@ impl App {
         );
         self.script_strike(atk_uid, def_uid, w1, def_mode);
         if counter {
-            self.script_strike(def_uid, atk_uid, w2, "");
+            self.script_strike(def_uid, atk_uid, w2, DefenseChoice::Normal);
         }
     }
 
     /// `script_attack` の片側 1 回分。`weapon_arg` は武器名か `自動` (最大攻撃力)。
-    fn script_strike(&mut self, atk_uid: &str, def_uid: &str, weapon_arg: &str, def_mode: &str) {
+    fn script_strike(
+        &mut self,
+        atk_uid: &str,
+        def_uid: &str,
+        weapon_arg: &str,
+        def_mode: DefenseChoice,
+    ) {
         let (Some(atk_idx), Some(def_idx)) = (
             self.database.idx_by_uid(atk_uid),
             self.database.idx_by_uid(def_uid),
@@ -1840,7 +1849,7 @@ impl App {
     /// (中心からマンハッタン 3 以内かつ各軸 ±2 マス) を走査し、**防御側の味方**の最大
     /// ＥＣＭ Lv (ecm) と **攻撃側の味方**の最大 ＥＣＭ Lv (eccm) を求め、命中率に掛ける
     /// 係数 `(100 − f×max(ecm−eccm,0)) / 100` を返す (f は ホーミング `Ｈ` 武器で 10、他 5)。
-    /// 補正が無ければ 1.0。`predict_with_status_terrain` の `ecm_hit_mult` 引数へ渡す。
+    /// 補正が無ければ 1.0。`predict_strike` の `ecm_hit_mult` 引数へ渡す。
     pub(super) fn ecm_hit_mult(
         &self,
         def_idx: usize,
@@ -1962,7 +1971,7 @@ impl App {
         atk_uid: &str,
         sup_uid: Option<&str>,
         def_uid: &str,
-        def_mode: &str,
+        def_mode: DefenseChoice,
         sync: bool,
     ) -> Option<String> {
         let ai = self.database.idx_by_uid(atk_uid)?;
@@ -1981,7 +1990,7 @@ impl App {
         atk_idx: usize,
         sup_idx: usize,
         def_idx: usize,
-        def_mode: &str,
+        def_mode: DefenseChoice,
         sync: bool,
     ) -> Option<String> {
         let atk_uid = self.database.unit_instances[atk_idx].uid.clone();
@@ -2748,7 +2757,7 @@ impl App {
                 def_damage_mod: atk_damage_mod,
                 sure_critical: false,
             },
-            "",
+            DefenseChoice::Normal,
             StrikeKind::Counter,
             None,
         );
@@ -2904,7 +2913,7 @@ impl App {
     /// 勝敗確定時は `game_clear()` / `game_over()` を呼び、それぞれ
     /// `Victory`/`勝利` / `GameOver`/`ゲームオーバー` ラベルを自動発火する。
     /// `(x, y)` の地形に対応する地形適応の環境インデックス (0=空/1=陸/2=海/3=宇)。
-    /// 戦闘ダメージの地形適応 ([`crate::combat::predict_with_status_terrain`]) に渡す。
+    /// 戦闘ダメージの地形適応 ([`crate::combat::predict_strike`]) に渡す。
     /// マップ未ロード / 範囲外は -1 (地形適応なし=×1.0)。地形未定義は陸 (1) 扱い。
     pub(crate) fn terrain_env_at(&self, x: u32, y: u32) -> i32 {
         let Some(map) = self.database.map.as_ref() else {

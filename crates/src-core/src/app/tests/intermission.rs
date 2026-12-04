@@ -24,7 +24,7 @@ fn intermission_upgrade_flow_spends_money_and_boosts_stats() {
     app.add_money(5000);
     // インターミッションを表示させる (次ステージありで組込みコマンドが出る)。
     app.set_script_var("次ステージ".to_string(), "x.eve".to_string());
-    app.scene = Scene::Intermission;
+    app.set_scene(Scene::Intermission);
     app.intermission_mode = IntermissionMode::Menu;
     // メニュー = [機体改造, データセーブ, 次のステージへ]。機体改造 (index 0) を選択。
     assert_eq!(app.intermission_item_label(0).as_deref(), Some("機体改造"));
@@ -86,7 +86,7 @@ fn intermission_equip_swap_changes_unit_form() {
         .active_features = vec![crate::feature::ActiveFeature::new("換装", "砲撃装備")];
     // インターミッション表示 (次ステージありで組込みコマンドが出る)。
     app.set_script_var("次ステージ".to_string(), "x.eve".to_string());
-    app.scene = Scene::Intermission;
+    app.set_scene(Scene::Intermission);
     app.intermission_mode = IntermissionMode::Menu;
 
     // メニュー = [機体改造, 換装, データセーブ, 次のステージへ]。換装 = index 1。
@@ -116,7 +116,7 @@ fn intermission_equip_swap_hidden_without_feature() {
     enter_mapview_with_demo_map(&mut app);
     place_player_unit(&mut app, "Base", 2, 6);
     app.set_script_var("次ステージ".to_string(), "x.eve".to_string());
-    app.scene = Scene::Intermission;
+    app.set_scene(Scene::Intermission);
     app.intermission_mode = IntermissionMode::Menu;
     let labels: Vec<String> = (0..app.intermission_item_count())
         .filter_map(|n| app.intermission_item_label(n))
@@ -223,7 +223,7 @@ fn intermission_status_opens_unit_detail_and_returns() {
     enter_mapview_with_demo_map(&mut app);
     place_player_unit(&mut app, "Hero", 2, 6);
     app.set_script_var("次ステージ".to_string(), "x.eve".to_string());
-    app.scene = Scene::Intermission;
+    app.set_scene(Scene::Intermission);
     app.intermission_mode = IntermissionMode::Menu;
 
     let idx = (0..app.intermission_item_count())
@@ -259,7 +259,7 @@ fn unit_detail_cycles_roster_and_closes() {
     place_player_unit(&mut app, "Alpha", 2, 6);
     place_player_unit(&mut app, "Bravo", 3, 6);
     app.set_script_var("次ステージ".to_string(), "x.eve".to_string());
-    app.scene = Scene::Intermission;
+    app.set_scene(Scene::Intermission);
     app.intermission_mode = IntermissionMode::Menu;
     let idx = (0..app.intermission_item_count())
         .find(|&n| app.intermission_item_label(n).as_deref() == Some("ステータス"))
@@ -525,7 +525,7 @@ fn status_detail_marks_necessary_skill_gated_weapons() {
 #[test]
 fn unit_list_without_return_goes_to_title() {
     let mut app = App::new();
-    app.scene = Scene::UnitList;
+    app.set_scene(Scene::UnitList);
     app.handle_input(Input::Advance);
     assert_eq!(app.scene(), Scene::Title, "戻り先未指定なら Title へ");
 }

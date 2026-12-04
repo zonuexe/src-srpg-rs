@@ -76,24 +76,29 @@ const AI_STEP_SECS: f64 = 0.45;
 
 /// 反撃モード (SRC) の待機文脈。味方ユニットが AI に攻撃されたとき、プレイヤーの
 /// 反撃手段選択 (反撃/回避/防御) を待つ間 `engine_modal` に保持する。応答時に
-/// `target_tile` の防御側へ選んだ `def_mode` で攻撃を解決する。
+/// `target_tile` の防御側へ選んだ対応 ([`crate::combat::DefenseChoice`]) で攻撃を解決する。
 #[derive(Debug, Clone)]
 pub(crate) struct PendingReaction {
     /// 攻撃側 (AI) ユニット uid。
     pub(crate) atk_uid: String,
     /// 防御側 (味方) の居るタイル。
     pub(crate) target_tile: (u32, u32),
-    /// メニュー選択 index(1-based) → def_mode のマップ ("反撃"/"回避"/"防御")。
-    /// 援護防御の切り替え行は `REACTION_TOGGLE_SUPPORT_GUARD`。
-    pub(crate) modes: Vec<String>,
+    /// メニューの各行 (選択 index は 1 始まり)。
+    pub(crate) modes: Vec<ReactionRow>,
     /// メニューの表示ラベル (`modes` と同じ並び)。
     pub(crate) labels: Vec<String>,
     /// 援護防御を使うか (原典 `UseSupportGuard`、メニューの「援護防御：使用する」で切り替え)。
     pub(crate) use_support_guard: bool,
 }
 
-/// 反撃メニューで援護防御の使用/不使用を切り替える行の mode。
-pub(crate) const REACTION_TOGGLE_SUPPORT_GUARD: &str = "援護防御切替";
+/// 反撃メニューの 1 行。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReactionRow {
+    /// 反撃 / 回避 / 防御。
+    Defense(crate::combat::DefenseChoice),
+    /// 援護防御の使用/不使用を切り替える (選ぶとメニューを出し直す)。
+    ToggleSupportGuard,
+}
 
 /// 武器選択を待つ間 `engine_modal` に保持する。通常攻撃と、反撃手段
 /// 「反撃」選択後の反撃武器選択の両方に使う (`counter` で区別)。
@@ -105,7 +110,7 @@ pub(crate) struct PendingWeaponSelect {
     pub(crate) target: (u32, u32),
     /// 移動後攻撃か (キャンセル復帰用フラグ)。
     pub(crate) post_move: bool,
-    /// `Some` なら反撃武器選択。選択後に主攻撃を `def_mode="反撃"` で解決する。
+    /// `Some` なら反撃武器選択。選択後に主攻撃を `DefenseChoice::Normal` (反撃) で解決する。
     counter: Option<CounterCtx>,
     /// 武器行の下の「援護攻撃：使用する/しない」切り替え行 (原典 `WeaponListBox`)。
     /// 援護攻撃してくれるユニットが隣にいるときだけ `Some(使用するか)`。
@@ -287,7 +292,8 @@ macro_rules! take_engine_modal {
 /// 上位ロジックの状態 / Top-level engine state.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct App {
-    scene: Scene,
+    /// 表示中のシーン。書き換えは `scene_nav.rs` の 2 関数だけが行う。
+    scene: scene_nav::CurrentScene,
     settings: Settings,
     /// Configuration 入場時の Settings スナップショット。Cancel で巻き戻すため。
     settings_snapshot: Option<Settings>,
@@ -563,7 +569,7 @@ fn default_time_of_day() -> String {
 /// 戦闘判定 (`predict_*`) は status 名スライスのみを参照するため、特徴由来の戦闘修正
 /// 特殊能力 (分身 / ステルス) を condition 由来の status 一覧へ合流させる。これが無いと
 /// ユニットデータの特殊能力 (分身/ステルス) が戦闘の命中判定に反映されない
-/// (`predict_with_status_terrain` は条件名のみを見るため)。
+/// (`predict_strike` は条件名のみを見るため)。
 fn push_combat_feature_statuses(unit: &crate::UnitInstance, statuses: &mut Vec<String>) {
     use crate::feature::feature_name_matches_base as base_match;
     for f in &unit.active_features {
@@ -599,6 +605,7 @@ mod map_attack;
 mod pilot_message;
 mod reaction;
 mod save;
+mod scene_nav;
 use battle::AttackOptions;
 pub use save::{LoadSource, RuntimePrefs};
 mod script_flow;
@@ -623,7 +630,7 @@ impl App {
 
     pub fn with_rng_seed(seed: u64) -> Self {
         Self {
-            scene: Scene::Title,
+            scene: scene_nav::CurrentScene::default(),
             settings: Settings::default(),
             settings_snapshot: None,
             database: GameDatabase::new(),
@@ -1170,8 +1177,8 @@ impl App {
         // システム変数を SRC 規約に従ってセット
         self.set_script_var("相手パイロット".to_string(), carrier_pilot);
         self.set_script_var("相手ユニットＩＤ".to_string(), carrier_uid.clone());
-        // 格納されたユニットの life_state を更新
-        self.database.unit_instances[unit_idx].life_state = "格納".to_string();
+        // 格納されたユニットの状態を更新
+        self.database.unit_instances[unit_idx].life_state = crate::unit_instance::LifeState::Stored;
         let stored_uid = self.database.unit_instances[unit_idx].uid.clone();
         self.database.set_off_map(&stored_uid, true);
         // 母艦 ↔ 格納ユニットの相互リンクを張る (発進 / 毎ターン回復で使う)。
@@ -1486,37 +1493,6 @@ impl App {
             self.map_scroll.0 = self.map_scroll.0.min(max_ox);
             self.map_scroll.1 = self.map_scroll.1.min(max_oy);
         }
-    }
-
-    pub const fn scene(&self) -> Scene {
-        self.scene
-    }
-
-    /// 外部からシーンを設定 (シナリオロード時の自動遷移など用)。
-    ///
-    /// 退場 scene の `cleared_on_exit()` に挙げられた transient state を
-    /// このタイミングでクリアし、別 scene への描画漏出 (`script_overlay`
-    /// が Title に残留する不具合 etc.) を仕組みで防ぐ。
-    pub fn set_scene(&mut self, scene: Scene) {
-        if self.scene != scene {
-            for cleanup in self.scene.cleared_on_exit() {
-                match cleanup {
-                    crate::scene::SceneRead::ScriptOverlay => {
-                        self.script_overlay.clear();
-                    }
-                    crate::scene::SceneRead::CommandMenu => {
-                        self.command_menu = None;
-                        self.action_mode = crate::command_menu::ActionMode::default();
-                    }
-                    // 現状の `cleared_on_exit` 宣言はこの 2 種のみ。
-                    // 他種を追加した場合は対応 arm を足す (default で握り潰さない)。
-                    other => log::warn!(
-                        "[scene] cleared_on_exit に未対応の SceneRead variant: {other:?}"
-                    ),
-                }
-            }
-        }
-        self.scene = scene;
     }
 
     pub const fn settings(&self) -> &Settings {

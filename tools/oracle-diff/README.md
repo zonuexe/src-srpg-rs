@@ -178,7 +178,7 @@ paste -d'~' /tmp/p.txt /tmp/cs.txt /tmp/rs.txt | awk -F'~' '$2!=$3{print}'
 ユニットを 2 体生成・配置し、**combat 予測** (命中率 / ダメージ / クリティカル率) を両エンジンで
 評価して diff する。これらは式関数で露出しないため、C# は map を初期化して攻撃側/守備側を `StandBy`
 で配置し `UnitWeapon.HitProbability/Damage/CriticalProbability` を直接呼ぶ専用モード `placeattack`、
-Rust は `oracle_loaddata` が `effective_combat_data` から `combat::predict_with_status_terrain` を
+Rust は `oracle_loaddata` が `effective_combat_data` から `combat::predict_strike` を
 中立条件で呼ぶ。地形は EmptyTerrain (HitMod=0/DamageMod=0) で中立化する。
 
 コーパスは [`combat_prediction.txt`](combat_prediction.txt)。`@unit` でユニットを生成し、
@@ -272,7 +272,7 @@ diff <(sort /tmp/cs.txt) <(sort /tmp/rs.txt)
 
 `@morale <unit> <value>` でパイロット気力を、`@spirit <unit> <name>` で精神/状態 (熱血/魂/鉄壁 等) を
 設定してダメージを突合する。C# は `pilot.Morale=`/`unit.MakeSpecialPowerInEffect(name)`＋`SPDList.Load(system/sp.txt)`、
-Rust は `predict_with_status_terrain` の morale 引数と status スライスへ配線。コーパス [`combat_morale.txt`](combat_morale.txt)。
+Rust は `predict_strike` の morale 引数と status スライスへ配線。コーパス [`combat_morale.txt`](combat_morale.txt)。
 
 > **判明した乖離**:
 > 1. **気力スケーリング自体は一致** (×気力/100 を両エンジン整数で適用、120/50/150 等で一致)。

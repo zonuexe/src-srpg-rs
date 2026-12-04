@@ -613,10 +613,16 @@ fn join_restores_from_leave() {
     setup_two_units(&mut app);
     // まず Leave で離脱させる
     execute(&mut app, &event::parse("Leave ブレイバー\n").unwrap()).unwrap();
-    assert_eq!(app.database().unit_instances[0].life_state, "離脱");
+    assert_eq!(
+        app.database().unit_instances[0].life_state,
+        crate::LifeState::Left
+    );
     // Join で復帰させる
     execute(&mut app, &event::parse("Join ブレイバー\n").unwrap()).unwrap();
-    assert_eq!(app.database().unit_instances[0].life_state, "");
+    assert_eq!(
+        app.database().unit_instances[0].life_state,
+        crate::LifeState::Active
+    );
     assert!(!app.database().unit_instances[0].off_map);
 }
 

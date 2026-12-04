@@ -1,6 +1,7 @@
 //! 被攻撃時の反撃/回避/防御の選択 (リアクション) と武器選択ウィンドウ。
 
 use super::*;
+use crate::combat::DefenseChoice;
 
 impl App {
     /// 反撃モードのプロンプトを出すべき防御側か (味方ユニットのみ)。
@@ -40,7 +41,7 @@ impl App {
     ) {
         // 行動不能 (麻痺/混乱/睡眠/捕縛 等) は反撃も能動的な回避/防御も選べない
         // (SRC `MaxAction()==0`: 反撃不可・選択不可)。プロンプト無しで素通り解決する
-        // (def_mode 空 = 命中率/ダメージ補正なし、反撃は try_counterattack 側で抑止)。
+        // (`Normal` = 命中率/ダメージ補正なし、反撃は try_counterattack 側で抑止)。
         let disabled = self
             .database
             .unit_by_uid(&def_uid)
@@ -48,7 +49,12 @@ impl App {
             .unwrap_or(false);
         if disabled {
             self.set_cursor_to_uid(&atk_uid);
-            self.execute_attack(Some(tile), false, "", AttackOptions::default());
+            self.execute_attack(
+                Some(tile),
+                false,
+                DefenseChoice::Normal,
+                AttackOptions::default(),
+            );
             return;
         }
         // チャージ中は強制防御 (プロンプト無し)。
@@ -59,7 +65,12 @@ impl App {
             .unwrap_or(false);
         if charging {
             self.set_cursor_to_uid(&atk_uid);
-            self.execute_attack(Some(tile), false, "防御", AttackOptions::default());
+            self.execute_attack(
+                Some(tile),
+                false,
+                DefenseChoice::Guard,
+                AttackOptions::default(),
+            );
             return;
         }
         self.show_reaction_prompt(atk_uid, def_uid, tile, true);
@@ -77,15 +88,15 @@ impl App {
     ) {
         let can_counter = self.defender_can_counter(&def_uid, &atk_uid);
         let mut options: Vec<String> = Vec::new();
-        let mut modes: Vec<String> = Vec::new();
+        let mut modes: Vec<ReactionRow> = Vec::new();
         if can_counter {
             options.push("反撃".to_string());
-            modes.push("反撃".to_string());
+            modes.push(ReactionRow::Defense(DefenseChoice::Normal));
         }
         options.push("回避".to_string());
-        modes.push("回避".to_string());
+        modes.push(ReactionRow::Defense(DefenseChoice::Evade));
         options.push("防御".to_string());
-        modes.push("防御".to_string());
+        modes.push(ReactionRow::Defense(DefenseChoice::Guard));
         if let Some(g) = self.reaction_support_guard_unit(&atk_uid, &def_uid) {
             let g = &self.database.unit_instances[g];
             let unit = self
@@ -102,7 +113,7 @@ impl App {
                 "使用しない"
             };
             options.push(format!("援護防御：{state} ({unit}/{pilot})"));
-            modes.push(REACTION_TOGGLE_SUPPORT_GUARD.to_string());
+            modes.push(ReactionRow::ToggleSupportGuard);
         }
         let nick = self
             .database
@@ -166,32 +177,43 @@ impl App {
         };
         self.engine_menu = None; // 反撃メニューを閉じる
         let idx = choice as usize;
-        let mode = if idx >= 1 && idx <= pr.modes.len() {
-            pr.modes[idx - 1].clone()
+        let row = if idx >= 1 && idx <= pr.modes.len() {
+            pr.modes[idx - 1]
         } else {
-            pr.modes.first().cloned().unwrap_or_default()
+            pr.modes
+                .first()
+                .copied()
+                .unwrap_or(ReactionRow::Defense(DefenseChoice::Normal))
         };
-        if mode == REACTION_TOGGLE_SUPPORT_GUARD {
-            if let Some(def_uid) = self
-                .database
-                .unit_instances
-                .iter()
-                .find(|u| !u.off_map && (u.x, u.y) == pr.target_tile)
-                .map(|u| u.uid.clone())
-            {
-                self.show_reaction_prompt(
-                    pr.atk_uid,
-                    def_uid,
-                    pr.target_tile,
-                    !pr.use_support_guard,
-                );
-                return true;
+        let mode = match row {
+            ReactionRow::Defense(choice) => choice,
+            ReactionRow::ToggleSupportGuard => {
+                if let Some(def_uid) = self
+                    .database
+                    .unit_instances
+                    .iter()
+                    .find(|u| !u.off_map && (u.x, u.y) == pr.target_tile)
+                    .map(|u| u.uid.clone())
+                {
+                    self.show_reaction_prompt(
+                        pr.atk_uid,
+                        def_uid,
+                        pr.target_tile,
+                        !pr.use_support_guard,
+                    );
+                    return true;
+                }
+                // 防御側が見つからない (撃破済み等) ときは旧実装と同じく通常に受ける。
+                DefenseChoice::Normal
             }
-        }
+        };
         self.set_cursor_to_uid(&pr.atk_uid);
         // 「反撃」選択時、反撃武器が複数あり武器選択ウィンドウが有効なら、どの反撃
         // 武器で反撃するかを選ばせる (使用可能が 1 本以下なら自動選定のまま解決)。
-        if mode == "反撃" && self.weapon_window_enabled {
+        if mode == DefenseChoice::Normal
+            && row != ReactionRow::ToggleSupportGuard
+            && self.weapon_window_enabled
+        {
             if let (Some(atk_idx), Some(def_idx)) = (
                 self.database.idx_by_uid(&pr.atk_uid),
                 self.database
@@ -224,7 +246,7 @@ impl App {
         self.execute_attack(
             Some(pr.target_tile),
             false,
-            &mode,
+            mode,
             AttackOptions {
                 decline_support_guard: !pr.use_support_guard,
                 ..AttackOptions::default()
@@ -465,7 +487,7 @@ impl App {
             self.execute_attack(
                 Some(cc.main_target),
                 false,
-                "反撃",
+                DefenseChoice::Normal,
                 AttackOptions {
                     counter_weapon: Some(widx - 1),
                     decline_support_guard: !cc.use_support_guard,

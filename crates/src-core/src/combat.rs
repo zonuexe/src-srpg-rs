@@ -25,6 +25,26 @@
 use crate::data::pilot::PilotData;
 use crate::data::unit::{Size, UnitData, WeaponData};
 
+/// 攻撃を受ける側の対応 (原典の反撃モード)。プレイヤーは反撃手段のメニューで選び、
+/// `.eve Attack` は防御側の武器欄 (`防御` / `回避`) で指定する。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DefenseChoice {
+    /// 通常に受ける。生き残って射程内の武器があれば反撃する (メニューの「反撃」)。
+    #[default]
+    Normal,
+    /// 回避: 命中率を半分にし、反撃しない。
+    Evade,
+    /// 防御: 防御特性があればダメージを半分にし、クリティカル率も半分。反撃しない。
+    Guard,
+}
+
+impl DefenseChoice {
+    /// この対応のあとに反撃してよいか。
+    pub fn allows_counter(self) -> bool {
+        self == Self::Normal
+    }
+}
+
 /// 1 回攻撃の戦闘予測 / Single attack preview.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CombatPreview {
@@ -98,7 +118,7 @@ pub fn scatter_damage_mult(weapon_class: &str, distance: u32) -> f64 {
 /// ＝影響下スペシャルパワーの効果レベルの最大値。異なる精神間で加算はしない)。
 /// `atk_increase` / `atk_decrease_dealt` は **攻撃側**、`def_increase_taken` /
 /// `def_decrease_taken` は **防御側** の active 効果から解決する。
-/// [`predict_with_status_terrain`] は C# 準拠で次を適用する:
+/// [`predict_strike`] は C# 準拠で次を適用する:
 /// up = `max(1, 1 + 0.1*atk_increase) + 0.1*def_increase_taken`、
 /// down = `1 - 0.1*atk_decrease_dealt - 0.1*def_decrease_taken`。
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -294,6 +314,37 @@ fn terrain_adaptation_mults(
     (atk_mult, def_mult)
 }
 
+/// 攻撃・防御の片側 ([`StrikeInput`])。
+#[derive(Debug, Clone, Copy)]
+pub struct Combatant<'a> {
+    pub pilot: &'a PilotData,
+    pub unit: &'a UnitData,
+    /// 気力。
+    pub morale: i32,
+    /// 状態異常・精神コマンドの名前 (部分一致で調べる)。
+    pub statuses: &'a [String],
+    /// 地形適応の環境 (-1 = 地形情報なし、×1.0)。
+    pub env: i32,
+}
+
+/// 1 回の攻撃の予測 ([`predict_strike`]) の入力。
+#[derive(Debug, Clone, Copy)]
+pub struct StrikeInput<'a> {
+    pub atk: Combatant<'a>,
+    pub def: Combatant<'a>,
+    pub weapon: &'a WeaponData,
+    /// 防御側のいる地形の命中補正 (%)。
+    pub def_terrain_hit_mod: i32,
+    /// 防御側のいる地形のダメージ補正 (%)。
+    pub def_terrain_damage_mod: i32,
+    /// 与・被ダメージ修正の精神効果のレベル。
+    pub dmg_levels: DamageSpiritLevels,
+    /// ＥＣＭ エリア補正 (防御能力 (B)): 命中率に掛ける係数 (1.0 = 補正なし)。
+    /// 周囲の味方/敵 ＥＣＭ Lv 差から App 側で算出して渡す (`App::ecm_hit_mult`)。
+    /// `必中`/`ひらめき` の絶対上書きより前に適用する。
+    pub ecm_hit_mult: f64,
+}
+
 /// `predict` の状態異常 / 精神コマンド対応版。SRC `UnitWeapon.cs::HitPoint` / `Damage` 準拠。
 ///
 /// `atk_statuses` / `def_statuses` は `UnitInstance.conditions` の name を渡す。
@@ -332,26 +383,31 @@ pub fn predict_with_status(
     atk_statuses: &[String],
     def_statuses: &[String],
 ) -> CombatPreview {
-    // 地形情報なし版 (地形適応 ×1.0)。地形適応込みは predict_with_status_terrain。
+    // 地形情報なし版 (地形適応 ×1.0)。地形適応込みは predict_strike。
     // DB を持たないラッパ経路では既定テーブルで 4 種のダメージ修正レベルを解決する。
     let dmg_levels = default_damage_spirit_levels(atk_statuses, def_statuses);
-    predict_with_status_terrain(
-        atk_pilot,
-        atk_unit,
+    predict_strike(&StrikeInput {
+        atk: Combatant {
+            pilot: atk_pilot,
+            unit: atk_unit,
+            morale: atk_morale,
+            statuses: atk_statuses,
+            env: -1,
+        },
+        def: Combatant {
+            pilot: def_pilot,
+            unit: def_unit,
+            morale: def_morale,
+            statuses: def_statuses,
+            env: -1,
+        },
         weapon,
-        def_pilot,
-        def_unit,
         def_terrain_hit_mod,
         def_terrain_damage_mod,
-        atk_morale,
-        def_morale,
-        atk_statuses,
-        def_statuses,
-        -1,
-        -1,
         dmg_levels,
-        1.0, // ＥＣＭ 補正なし (ラッパ経路は盤面非依存)
-    )
+        // ＥＣＭ 補正なし (ラッパ経路は盤面非依存)
+        ecm_hit_mult: 1.0,
+    })
 }
 
 /// [`predict_with_status`] の地形適応対応版。`atk_env`/`def_env` は地形適応の
@@ -364,27 +420,31 @@ pub fn predict_with_status(
 /// シナリオ sp.txt から ([`crate::db::GameDatabase::sp_effect_level`])、または既定テーブル
 /// ([`default_damage_spirit_levels`]) で解決して渡す。鉄壁 (被ダメージ低下Lv7.5→÷4) /
 /// 不屈 (被ダメージ低下Lv9→×0.1) もこの down-mod 経由で処理する (旧来のハードコードを置換)。
-#[allow(clippy::too_many_arguments)]
-pub fn predict_with_status_terrain(
-    atk_pilot: &PilotData,
-    atk_unit: &UnitData,
-    weapon: &WeaponData,
-    def_pilot: &PilotData,
-    def_unit: &UnitData,
-    def_terrain_hit_mod: i32,
-    def_terrain_damage_mod: i32,
-    atk_morale: i32,
-    def_morale: i32,
-    atk_statuses: &[String],
-    def_statuses: &[String],
-    atk_env: i32,
-    def_env: i32,
-    dmg_levels: DamageSpiritLevels,
-    // ＥＣＭ エリア補正 (防御能力 (B)): 命中率に掛ける係数 (1.0 = 補正なし)。
-    // 周囲の味方/敵 ＥＣＭ Lv 差から App 側で算出して渡す (`App::ecm_hit_mult`)。
-    // 予測 (プレビュー) にも反映する確定補正。`必中`/`ひらめき` の絶対上書きより前に適用。
-    ecm_hit_mult: f64,
-) -> CombatPreview {
+pub fn predict_strike(input: &StrikeInput) -> CombatPreview {
+    let StrikeInput {
+        atk:
+            Combatant {
+                pilot: atk_pilot,
+                unit: atk_unit,
+                morale: atk_morale,
+                statuses: atk_statuses,
+                env: atk_env,
+            },
+        def:
+            Combatant {
+                pilot: def_pilot,
+                unit: def_unit,
+                morale: def_morale,
+                statuses: def_statuses,
+                env: def_env,
+            },
+        weapon,
+        def_terrain_hit_mod,
+        def_terrain_damage_mod,
+        dmg_levels,
+        ecm_hit_mult,
+    } = *input;
+    // 状態名は部分一致で調べる (`集中` は `集中Lv2` などにも当たる)。
     let has = |s: &[String], name: &str| s.iter().any(|t| t.contains(name));
 
     // ── 命中率 ──────────────────────────────────────────
@@ -2189,23 +2249,27 @@ mod tests {
 
         let base =
             predict_with_status(&atk_p, &atk_u, &w, &def_p, &def_u, 0, 0, 100, 100, &[], &[]);
-        let adapted = predict_with_status_terrain(
-            &atk_p,
-            &atk_u,
-            &w,
-            &def_p,
-            &def_u,
-            0,
-            0,
-            100,
-            100,
-            &[],
-            &[],
-            1,
-            1,
-            DamageSpiritLevels::default(),
-            1.0,
-        );
+        let adapted = predict_strike(&StrikeInput {
+            atk: Combatant {
+                pilot: &atk_p,
+                unit: &atk_u,
+                morale: 100,
+                statuses: &[],
+                env: 1,
+            },
+            def: Combatant {
+                pilot: &def_p,
+                unit: &def_u,
+                morale: 100,
+                statuses: &[],
+                env: 1,
+            },
+            weapon: &w,
+            def_terrain_hit_mod: 0,
+            def_terrain_damage_mod: 0,
+            dmg_levels: DamageSpiritLevels::default(),
+            ecm_hit_mult: 1.0,
+        });
         assert_eq!(base.damage, 1250, "適応なし: 2000 - 750");
         assert_eq!(adapted.damage, 1500, "適応A: 2000×1.2 - 750×1.2");
     }
@@ -2774,23 +2838,27 @@ mod tests {
     fn ecm_hit_mult_scales_predicted_hit() {
         // ＥＣＭ 補正係数が予測命中率に乗る (必中/ひらめき の上書きより前)。
         let mk = |mult: f64| {
-            predict_with_status_terrain(
-                &p(200, 0, 100),
-                &u(0, vec![]),
-                &weapon(500, 1, 1, 0),
-                &p(0, 0, 0),
-                &u(0, vec![]),
-                0,
-                0,
-                100,
-                100,
-                &[],
-                &[],
-                -1,
-                -1,
-                DamageSpiritLevels::default(),
-                mult,
-            )
+            predict_strike(&StrikeInput {
+                atk: Combatant {
+                    pilot: &p(200, 0, 100),
+                    unit: &u(0, vec![]),
+                    morale: 100,
+                    statuses: &[],
+                    env: -1,
+                },
+                def: Combatant {
+                    pilot: &p(0, 0, 0),
+                    unit: &u(0, vec![]),
+                    morale: 100,
+                    statuses: &[],
+                    env: -1,
+                },
+                weapon: &weapon(500, 1, 1, 0),
+                def_terrain_hit_mod: 0,
+                def_terrain_damage_mod: 0,
+                dmg_levels: DamageSpiritLevels::default(),
+                ecm_hit_mult: mult,
+            })
             .hit_chance
         };
         let base = mk(1.0);

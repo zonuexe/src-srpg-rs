@@ -432,7 +432,7 @@ fn exec_join(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     if let Some(uid) = uid {
         app.database_mut().set_off_map(&uid, false);
         if let Some(u) = app.database_mut().unit_by_uid_mut(&uid) {
-            u.life_state = String::new();
+            u.life_state = crate::unit_instance::LifeState::Active;
         }
     }
     Ok(pc + 1)
@@ -564,7 +564,7 @@ fn exec_leave(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
         if let Some(uid) = uid {
             app.database_mut().set_off_map(&uid, true);
             if let Some(u) = app.database_mut().unit_by_uid_mut(&uid) {
-                u.life_state = "離脱".to_string();
+                u.life_state = crate::unit_instance::LifeState::Left;
             }
         }
     }

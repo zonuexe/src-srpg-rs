@@ -512,7 +512,7 @@ fn exec_upgrade(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     inst.weapons.clear(); // 弾薬全快 (空 = 残弾フル)
     inst.abilities.clear();
     inst.active_features.clear();
-    inst.life_state.clear(); // 破壊扱いを解除 (= 復活)
+    inst.life_state = crate::unit_instance::LifeState::Active; // 破壊扱いを解除 (= 復活)
     populate_active_features(&mut inst, app);
     app.database_mut().unit_instances[idx] = inst;
     Ok(pc + 1)

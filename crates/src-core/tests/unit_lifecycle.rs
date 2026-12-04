@@ -716,7 +716,11 @@ Join ブレイバー
     let u = find_unit_named(&app, "ブレイバー").unwrap();
     // 離脱解除 → off_map=false, life_state="" に戻る
     assert!(!u.off_map, "Join 後は off_map=false");
-    assert_eq!(u.life_state, "", "Join 後は life_state が空");
+    assert_eq!(
+        u.life_state,
+        src_core::LifeState::Active,
+        "Join 後は life_state が空"
+    );
     // パイロットは変わらない
     assert_eq!(u.pilot_name, "リオ");
 }
