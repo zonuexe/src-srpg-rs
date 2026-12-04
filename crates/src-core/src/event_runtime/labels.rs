@@ -121,8 +121,17 @@ pub(super) fn fire_total_annihilation_if_any(app: &mut App) {
             // 1 度でも当該陣営のユニットが配置されていた場合のみ意味あり。
             // 全滅 label が定義されていなければ no-op。章ローカルイベント。
             let label = format!("全滅 {party_label}");
+            // 敵対勢力の全滅は、イベントの完了後に勝敗を確かめる継続を先に積む
+            // (投函はスクリプト外なら即時に実行・消化まで進むため)。
+            let hostile = matches!(party, crate::Party::Enemy | crate::Party::Neutral);
+            if hostile {
+                app.push_flow_cont(crate::flow::FlowCont::AfterAnnihilationEvent);
+            }
             if app.post_stage_event_label(label) {
                 return;
+            }
+            if hostile {
+                app.pop_flow_cont(crate::flow::FlowCont::AfterAnnihilationEvent);
             }
         }
     }

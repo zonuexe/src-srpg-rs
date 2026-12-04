@@ -50,4 +50,10 @@ pub enum FlowCont {
     /// `StartScenario(次ステージ)` 相当。`Continue` コマンドが flow を
     /// 一括差し替え (旧ステージの継続を破棄) した上で積む。
     LoadNextStage,
+    /// `全滅 敵` / `全滅 中立` イベント完了後: 敵対勢力が全滅したまま Battle なら
+    /// 勝利にする (`game_clear`)。ハンドラが勝利演出・`Continue` などで進行を
+    /// 解決していればこの時点で Battle ではない (`Continue` なら継続ごと破棄される)
+    /// ので何もしない。原典は勝利を全面的にシナリオに任せるが、本移植は空の
+    /// ハンドラで詰まないよう組込みの勝利を補う (実機報告: 東方夢想伝01)。
+    AfterAnnihilationEvent,
 }

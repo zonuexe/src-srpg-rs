@@ -254,7 +254,9 @@ pub enum WaitKind {
   起動経路を通らない) の 2 件で、サンプルシナリオの通しテスト
   (`sample_scenario_smoke.rs`) は無変更で通った。スパロボ戦記 / musou202 /
   温泉旅館のブラウザ通し確認は未実施（手元にアーカイブが無い）。
-- 勝敗 → インターミッション/次ステージ遷移の継続化、`StageState` の表示専用化。
+- 勝敗: `全滅 敵` / `全滅 中立` の完了後の組込み勝利を継続
+  `FlowCont::AfterAnnihilationEvent` にした（2026-12。`check_victory` の idle 推定を削除）。
+  残りは勝利後のインターミッション/次ステージ遷移の継続化と、`StageState` の表示専用化。
 
 1. `start_scenario` → `AfterPrologue` → `AfterStartEvent` → `AfterTurnEvent` の
    チェーンを SRC.bas L1069-1400 と**行単位で突き合わせて**実装
