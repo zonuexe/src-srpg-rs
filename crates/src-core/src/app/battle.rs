@@ -116,7 +116,54 @@ pub(super) struct AttackOptions {
     pub reattack: bool,
 }
 
+/// 損傷を加えた結果 ([`App::apply_damage`])。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DamageOutcome {
+    /// 生存。`old_damage` は加える前の損傷、`remaining` は残り HP。
+    Survived { old_damage: i64, remaining: i64 },
+    /// HP 0 以下になったが、精神コマンド「復活」で全快した (1 回で消費)。
+    Revived,
+    /// 撃破。ユニットはまだ盤上にあり、除去・イベント・報酬は呼び出し側が行う。
+    Destroyed,
+}
+
 impl App {
+    /// 被弾側に損傷を加え、生存 / 復活 / 撃破を判定する (原典 `Unit.Damage` の後段)。
+    /// `max_hp` は被弾側の最大 HP。
+    pub(super) fn apply_damage(&mut self, target: usize, max_hp: i64, dmg: i64) -> DamageOutcome {
+        let old_damage = self.database.unit_instances[target].damage;
+        self.database.unit_instances[target].damage += dmg;
+        let remaining = max_hp - self.database.unit_instances[target].damage;
+        if remaining > 0 {
+            DamageOutcome::Survived {
+                old_damage,
+                remaining,
+            }
+        } else if self.revive_if_possible(target) {
+            DamageOutcome::Revived
+        } else {
+            DamageOutcome::Destroyed
+        }
+    }
+
+    /// 攻撃を受けて生存したときの後処理。
+    /// - 損傷率イベント (SRC `損傷率 <unit> <pct>:`): HP が閾値を割ったら発火する
+    ///   (サンプルの「不死身で耐える→損傷率 50% で回復＆不死身解除」演出が依存する)。
+    /// - 損傷による気力 +1 (SRC `Unit.cs`)。
+    /// - 命中時 / 損傷時の気力増加スキル (`attacker` が命中、`target` が損傷)。
+    pub(super) fn settle_survived(
+        &mut self,
+        attacker: usize,
+        target: usize,
+        max_hp: i64,
+        old_damage: i64,
+    ) {
+        self.fire_damage_threshold_for_unit(target, max_hp, old_damage);
+        let u = &mut self.database.unit_instances[target];
+        u.morale = (u.morale + 1).clamp(0, 150);
+        self.apply_combat_morale_skills(attacker, target, true);
+    }
+
     /// カーソル上のユニットで攻撃する。`opts` は攻撃の間だけ有効で、終われば元に戻す。
     /// 引数の意味は [`App::attack_resolve_and_run`] を参照。
     pub(super) fn execute_attack(
@@ -513,21 +560,16 @@ impl App {
                     def_unit.hp,
                     applied_damage,
                 );
-                let def_old_dmg = self.database.unit_instances[def_idx].damage;
-                self.database.unit_instances[def_idx].damage += applied_damage;
-                let remaining = def_unit.hp - self.database.unit_instances[def_idx].damage;
-                if remaining <= 0 {
-                    if self.revive_if_possible(def_idx) {
-                        // 精神コマンド「復活」: HP0 でも HP 全快で立ち上がる (1 回で消費)。
-                        format!(
-                            "{} ({}) → {} ({}) [{}]: 撃破… だが【復活】で立ち上がった！",
-                            atk_pilot.nickname,
-                            atk_unit.name,
-                            def_pilot.nickname,
-                            def_unit.name,
-                            weapon.name,
-                        )
-                    } else {
+                match self.apply_damage(def_idx, def_unit.hp, applied_damage) {
+                    DamageOutcome::Revived => format!(
+                        "{} ({}) → {} ({}) [{}]: 撃破… だが【復活】で立ち上がった！",
+                        atk_pilot.nickname,
+                        atk_unit.name,
+                        def_pilot.nickname,
+                        def_unit.name,
+                        weapon.name,
+                    ),
+                    DamageOutcome::Destroyed => {
                         // 精神コマンド「努力」: 次の戦闘で得る経験値 2 倍 (1 回で消費)。
                         let doubled = self
                             .database
@@ -577,83 +619,75 @@ impl App {
                         defender_killed = true;
                         m
                     }
-                } else {
-                    // 損傷率イベント (SRC `損傷率 <unit> <pct>:`): 戦闘ダメージで HP が
-                    // 閾値 (例 50%) を割ったら発火する。旧実装は `Damage` コマンド経由
-                    // (apply_damage) でしか発火せず、実戦闘では発火していなかった。
-                    // サンプルシナリオの「不死身で耐える→損傷率 50% で HP 回復＋不死身
-                    // 解除」演出はこの発火に依存する。
-                    self.fire_damage_threshold_for_unit(def_idx, def_unit.hp, def_old_dmg);
-                    // 攻撃を受けて生存したユニットは気力 +1 (SRC `Unit.cs`: 損傷による気力上昇)。
-                    {
-                        let dm = &mut self.database.unit_instances[def_idx];
-                        dm.morale = (dm.morale + 1).clamp(0, 150);
-                    }
-                    // 命中時/損傷時 気力増加スキル。
-                    self.apply_combat_morale_skills(atk_idx, def_idx, true);
-                    // 特殊効果攻撃属性: 命中かつ生存時に確率で状態異常を付与。
-                    // 切り払いで無効化された攻撃は特殊効果も発動しない。
-                    let inflicted = if parried {
-                        Vec::new()
-                    } else {
-                        self.apply_weapon_special_effects(
-                            def_idx, atk_idx, &weapon, &atk_pilot, &def_pilot,
-                        )
-                    };
-                    // 衰 / 滅: クリティカル時に対象の現在 HP / EN を割合減少させる。
-                    // 引 / 転: クリティカル時に対象の位置を移す。盗: 資金を奪う。
-                    // 写 / 化: 発動者が対象のユニットへ変化する。
-                    let decayed = if critical && !parried {
-                        let mut d = self.apply_weapon_crit_decay(def_idx, &weapon);
-                        d.extend(self.apply_weapon_crit_reposition(def_idx, (cx, cy), &weapon));
-                        d.extend(self.apply_weapon_crit_steal(
-                            def_idx,
-                            atk_party,
-                            def_unit.value,
-                            &weapon,
-                        ));
-                        d.extend(self.apply_weapon_crit_copy(atk_idx, def_idx, &weapon));
-                        // 習: クリティカル時に対象の「ラーニング可能技」を習得する。
-                        d.extend(self.apply_weapon_learning(atk_idx, def_idx, &weapon));
-                        d
-                    } else {
-                        Vec::new()
-                    };
-                    // 吹 / Ｋ: 命中時に対象を遠ざかる方向へ押し出す。
-                    let knocked = if parried {
-                        false
-                    } else {
-                        self.apply_weapon_knockback(
-                            def_idx,
-                            (cx, cy),
-                            &atk_unit_name,
-                            &weapon,
-                            critical,
-                        )
-                    };
-                    let mut m = format!(
-                        "{} → {} [{}]: 命中 {} ダメージ{} (残HP {})",
-                        atk_pilot.nickname,
-                        def_pilot.nickname,
-                        weapon.name,
-                        applied_damage,
-                        if critical {
-                            " クリティカル！"
+                    DamageOutcome::Survived {
+                        old_damage,
+                        remaining,
+                    } => {
+                        self.settle_survived(atk_idx, def_idx, def_unit.hp, old_damage);
+                        // 特殊効果攻撃属性: 命中かつ生存時に確率で状態異常を付与。
+                        // 切り払いで無効化された攻撃は特殊効果も発動しない。
+                        let inflicted = if parried {
+                            Vec::new()
                         } else {
-                            ""
-                        },
-                        remaining
-                    );
-                    if !inflicted.is_empty() {
-                        m.push_str(&format!(" → {}", inflicted.join("・")));
+                            self.apply_weapon_special_effects(
+                                def_idx, atk_idx, &weapon, &atk_pilot, &def_pilot,
+                            )
+                        };
+                        // 衰 / 滅: クリティカル時に対象の現在 HP / EN を割合減少させる。
+                        // 引 / 転: クリティカル時に対象の位置を移す。盗: 資金を奪う。
+                        // 写 / 化: 発動者が対象のユニットへ変化する。
+                        let decayed = if critical && !parried {
+                            let mut d = self.apply_weapon_crit_decay(def_idx, &weapon);
+                            d.extend(self.apply_weapon_crit_reposition(def_idx, (cx, cy), &weapon));
+                            d.extend(self.apply_weapon_crit_steal(
+                                def_idx,
+                                atk_party,
+                                def_unit.value,
+                                &weapon,
+                            ));
+                            d.extend(self.apply_weapon_crit_copy(atk_idx, def_idx, &weapon));
+                            // 習: クリティカル時に対象の「ラーニング可能技」を習得する。
+                            d.extend(self.apply_weapon_learning(atk_idx, def_idx, &weapon));
+                            d
+                        } else {
+                            Vec::new()
+                        };
+                        // 吹 / Ｋ: 命中時に対象を遠ざかる方向へ押し出す。
+                        let knocked = if parried {
+                            false
+                        } else {
+                            self.apply_weapon_knockback(
+                                def_idx,
+                                (cx, cy),
+                                &atk_unit_name,
+                                &weapon,
+                                critical,
+                            )
+                        };
+                        let mut m = format!(
+                            "{} → {} [{}]: 命中 {} ダメージ{} (残HP {})",
+                            atk_pilot.nickname,
+                            def_pilot.nickname,
+                            weapon.name,
+                            applied_damage,
+                            if critical {
+                                " クリティカル！"
+                            } else {
+                                ""
+                            },
+                            remaining
+                        );
+                        if !inflicted.is_empty() {
+                            m.push_str(&format!(" → {}", inflicted.join("・")));
+                        }
+                        if !decayed.is_empty() {
+                            m.push_str(&format!(" → {}", decayed.join("・")));
+                        }
+                        if knocked {
+                            m.push_str(" → 吹き飛ばし");
+                        }
+                        m
                     }
-                    if !decayed.is_empty() {
-                        m.push_str(&format!(" → {}", decayed.join("・")));
-                    }
-                    if knocked {
-                        m.push_str(" → 吹き飛ばし");
-                    }
-                    m
                 }
             }
         } else {
@@ -2053,8 +2087,7 @@ impl App {
             } else {
                 self.absorb_damage(def_idx, sup_idx, &weapon.class, def_unit.hp, dmg)
             };
-            let def_old_dmg = self.database.unit_instances[def_idx].damage;
-            self.database.unit_instances[def_idx].damage += dmg;
+            let outcome = self.apply_damage(def_idx, def_unit.hp, dmg);
             self.push_message(format!(
                 "{} の{label} [{}] → {}: {} ダメージ{}",
                 sup_pilot.nickname,
@@ -2067,8 +2100,7 @@ impl App {
                     ""
                 }
             ));
-            let remaining = def_unit.hp - self.database.unit_instances[def_idx].damage;
-            if remaining <= 0 && !self.revive_if_possible(def_idx) {
+            if outcome == DamageOutcome::Destroyed {
                 // 援護攻撃で撃破しても報酬は攻撃側へ。
                 let doubled = self.database.unit_instances[atk_idx].has_condition("努力");
                 let exp = def_pilot.exp_value * if doubled { 2 } else { 1 };
@@ -2083,16 +2115,8 @@ impl App {
                         self.push_message(format!("  援護撃破: 資金 +{money}"));
                     }
                 }
-            } else if remaining > 0 {
-                // 損傷率イベント (援護攻撃で HP が閾値を割った場合)。
-                self.fire_damage_threshold_for_unit(def_idx, def_unit.hp, def_old_dmg);
-                // 攻撃を受けて生存したユニットは気力 +1 (SRC: 損傷による気力上昇)。
-                {
-                    let dm = &mut self.database.unit_instances[def_idx];
-                    dm.morale = (dm.morale + 1).clamp(0, 150);
-                }
-                // 命中時/損傷時 気力増加スキル。
-                self.apply_combat_morale_skills(sup_idx, def_idx, true);
+            } else if let DamageOutcome::Survived { old_damage, .. } = outcome {
+                self.settle_survived(sup_idx, def_idx, def_unit.hp, old_damage);
                 // 生存: 援護武器の特殊効果攻撃属性 (状態異常付与) を防御側へ proc。
                 let inflicted = self.apply_weapon_special_effects(
                     def_idx, sup_idx, &weapon, &sup_pilot, &def_pilot,
@@ -2748,15 +2772,13 @@ impl App {
                 // 反撃の攻撃側は def_idx。
                 self.absorb_damage(atk_idx, def_idx, &weapon.class, atk_unit.hp, counter_dmg)
             };
-            let atk_old_dmg = self.database.unit_instances[atk_idx].damage;
-            self.database.unit_instances[atk_idx].damage += counter_dmg;
-            let remaining = atk_unit.hp - self.database.unit_instances[atk_idx].damage;
-            if remaining <= 0 && self.revive_if_possible(atk_idx) {
+            let outcome = self.apply_damage(atk_idx, atk_unit.hp, counter_dmg);
+            if outcome == DamageOutcome::Revived {
                 format!(
                     "  ↩ 反撃: {} → {} [{}]: 撃破… だが【復活】！",
                     def_pilot.nickname, atk_pilot.nickname, weapon.name
                 )
-            } else if remaining <= 0 {
+            } else if outcome == DamageOutcome::Destroyed {
                 // 反撃側 (def, 位置 dx,dy) が撃破 → 報酬は反撃側へ。
                 killed = true;
                 let doubled = self.database.unit_instances[def_idx].has_condition("努力");
@@ -2783,15 +2805,15 @@ impl App {
                 }
                 m
             } else {
-                // 損傷率イベント (反撃で HP が閾値を割った場合)。
-                self.fire_damage_threshold_for_unit(atk_idx, atk_unit.hp, atk_old_dmg);
-                // 反撃を受けて生存した攻撃側は気力 +1 (SRC: 損傷による気力上昇)。
-                {
-                    let am = &mut self.database.unit_instances[atk_idx];
-                    am.morale = (am.morale + 1).clamp(0, 150);
-                }
-                // 命中時/損傷時 気力増加スキル (反撃側=def が命中、被弾側=atk が損傷)。
-                self.apply_combat_morale_skills(def_idx, atk_idx, true);
+                let DamageOutcome::Survived {
+                    old_damage,
+                    remaining,
+                } = outcome
+                else {
+                    unreachable!("復活・撃破は上で処理済み")
+                };
+                // 反撃側=def が命中、被弾側=atk が損傷。
+                self.settle_survived(def_idx, atk_idx, atk_unit.hp, old_damage);
                 // 生存: 反撃武器の特殊効果攻撃属性 (状態異常付与) を被弾側へ proc。
                 // 反撃側 = def (atk_pilot=def_pilot)、被弾側 = atk (def_pilot=atk_pilot)。
                 let inflicted = self.apply_weapon_special_effects(
