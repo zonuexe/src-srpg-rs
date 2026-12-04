@@ -82,8 +82,9 @@ const MAX_CALL_ARGS: usize = 256;
 /// ユーザ応答時に `resume(app)` で続行する。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ScriptContext {
-    pub statements: Vec<EventStatement>,
-    pub labels: HashMap<String, usize>,
+    /// 起動時点のライブラリの全文 (`ScriptLibrary::statements` と `Rc` で共有)。
+    pub statements: std::rc::Rc<Vec<EventStatement>>,
+    pub labels: std::rc::Rc<HashMap<String, usize>>,
     pub pc: usize,
 }
 
@@ -386,25 +387,11 @@ thread_local! {
     static USER_FUNC_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// ネスト全体で共有するステップ予算の消費量。最外段の開始時に 0 へ戻す。
     static USER_FUNC_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// スクリプト本体 / ラベル表のスナップショット。
-    ///
-    /// `exec_command_pc` は `&mut App` と `&[EventStatement]` を同時に要求する
-    /// ため、実行には本体のコピーが要る。ユーザ定義関数は式のたびに呼ばれるので
-    /// 呼び出しごとに clone すると破綻する (実測で約 110 倍の減速)。
-    /// `Rc` で共有し、登録内容が変わったときだけ作り直す。
-    static USER_FUNC_SNAPSHOT: std::cell::RefCell<Option<ScriptSnapshot>> =
-        const { std::cell::RefCell::new(None) };
 }
 
-/// [`USER_FUNC_SNAPSHOT`] の中身。`len` の組を版数代わりの妥当性判定に使う。
-type ScriptSnapshot = (
-    usize,
-    usize,
-    std::rc::Rc<Vec<EventStatement>>,
-    std::rc::Rc<HashMap<String, usize>>,
-);
-
-/// スクリプト本体 / ラベル表の共有スナップショットを得る。
+/// スクリプト本体 / ラベル表の共有参照を得る。`exec_command_pc` は `&mut App` と
+/// `&[EventStatement]` を同時に要求するので、ライブラリの `Rc` を複製して持つ
+/// (ユーザ定義関数は式のたびに呼ばれるので、本体を毎回複製すると破綻する)。
 fn user_func_snapshot(
     app: &App,
 ) -> (
@@ -412,24 +399,10 @@ fn user_func_snapshot(
     std::rc::Rc<HashMap<String, usize>>,
 ) {
     let lib = app.script_library();
-    let (n_stmts, n_labels) = (lib.statements.len(), lib.labels.len());
-    USER_FUNC_SNAPSHOT.with(|cell| {
-        let mut slot = cell.borrow_mut();
-        if let Some((cs, cl, stmts, labels)) = slot.as_ref() {
-            if *cs == n_stmts && *cl == n_labels {
-                return (std::rc::Rc::clone(stmts), std::rc::Rc::clone(labels));
-            }
-        }
-        let stmts = std::rc::Rc::new(lib.statements.clone());
-        let labels = std::rc::Rc::new(lib.labels.clone());
-        *slot = Some((
-            n_stmts,
-            n_labels,
-            std::rc::Rc::clone(&stmts),
-            std::rc::Rc::clone(&labels),
-        ));
-        (stmts, labels)
-    })
+    (
+        std::rc::Rc::clone(&lib.statements),
+        std::rc::Rc::clone(&lib.labels),
+    )
 }
 
 /// ラベルがユーザ定義関数として呼び出せるか (script_library に定義済みか)。
@@ -683,8 +656,8 @@ pub fn run_from_pc(app: &mut App, pc: usize) -> Result<(), ScriptError> {
     }
     let lib = app.script_library();
     let ctx = ScriptContext {
-        statements: lib.statements.clone(),
-        labels: lib.labels.clone(),
+        statements: std::rc::Rc::clone(&lib.statements),
+        labels: std::rc::Rc::clone(&lib.labels),
         pc,
     };
     run_loop(app, ctx)
@@ -701,8 +674,8 @@ pub fn trigger_label(app: &mut App, name: &str) -> bool {
         return false;
     };
     let ctx = ScriptContext {
-        statements: lib.statements.clone(),
-        labels: lib.labels.clone(),
+        statements: std::rc::Rc::clone(&lib.statements),
+        labels: std::rc::Rc::clone(&lib.labels),
         pc,
     };
     // 引数無し `ClearEvent` が「いま実行中のイベントラベル」を消せるよう pc を記録。
@@ -728,8 +701,8 @@ pub fn trigger_label_in_file(app: &mut App, file_path: &str, label: &str) -> boo
         return false;
     };
     let ctx = ScriptContext {
-        statements: lib.statements.clone(),
-        labels: lib.labels.clone(),
+        statements: std::rc::Rc::clone(&lib.statements),
+        labels: std::rc::Rc::clone(&lib.labels),
         pc,
     };
     // 引数無し `ClearEvent` 用に実行中イベントラベルの pc を記録。

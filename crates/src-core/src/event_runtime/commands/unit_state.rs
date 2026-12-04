@@ -144,13 +144,13 @@ fn exec_restore(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
             .trim_end_matches(':')
             .to_string();
         let lib = app.script_library_mut();
-        let stmts = lib.statements.clone();
+        let stmts = std::rc::Rc::clone(&lib.statements);
         for (i, s) in stmts.iter().enumerate() {
             if let EventStatement::Command { name, .. } = s {
                 if let Some(canon) = canonical_label(name) {
                     if canon == key {
                         lib.labels_lower.insert(key.to_ascii_lowercase(), i);
-                        lib.labels.insert(key.clone(), i);
+                        std::rc::Rc::make_mut(&mut lib.labels).insert(key.clone(), i);
                         // ClearEvent で無効化されていた場合は再度有効化する。
                         lib.enable_pc(i);
                         break;

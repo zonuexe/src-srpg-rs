@@ -241,7 +241,7 @@ fn exec_clearevent(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
             if let Some(p) = resolved {
                 app.script_library_mut().disable_pc(p);
             }
-            app.script_library_mut().labels.remove(&key);
+            std::rc::Rc::make_mut(&mut app.script_library_mut().labels).remove(&key);
         }
         None => {
             if let Some(p) = app.current_event_label_pc() {

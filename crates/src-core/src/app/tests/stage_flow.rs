@@ -1299,3 +1299,20 @@ fn call_frames_survive_save_including_legacy_format() {
     );
     assert_eq!(resume(&v.to_string()), expected);
 }
+
+/// 実行コンテキストはライブラリの本体を `Rc` で共有する。中断中にライブラリへ
+/// 追記しても (共有中なので複製してから書く)、中断していたスクリプトは起動時点の
+/// 内容のまま続き、追記したラベルはライブラリから引ける。
+#[test]
+fn suspended_context_shares_library_and_survives_append() {
+    let mut app = App::new();
+    let stmts = crate::data::event::parse("Talk A\nhi\nEnd\nSet done 1\n").unwrap();
+    crate::event_runtime::execute(&mut app, &stmts).unwrap();
+    assert!(app.pending_dialog().is_some());
+    let more = crate::data::event::parse("later:\nSet later 1\n").unwrap();
+    crate::event_runtime::library_append(&mut app, &more);
+    app.respond_dialog(0);
+    assert_eq!(app.script_var("done"), "1");
+    assert!(crate::event_runtime::trigger_label(&mut app, "later"));
+    assert_eq!(app.script_var("later"), "1");
+}
