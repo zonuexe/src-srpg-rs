@@ -4,11 +4,11 @@ use super::*;
 
 impl App {
     /// 内部用: 中断中のスクリプトを保存 / 取り出し。
-    pub fn take_script_context(&mut self) -> Option<crate::event_runtime::ScriptContext> {
+    pub(crate) fn take_script_context(&mut self) -> Option<crate::event_runtime::ScriptContext> {
         self.script_ctx.take()
     }
 
-    pub fn set_script_context(&mut self, ctx: crate::event_runtime::ScriptContext) {
+    pub(crate) fn set_script_context(&mut self, ctx: crate::event_runtime::ScriptContext) {
         self.script_ctx = Some(ctx);
     }
 
@@ -19,7 +19,7 @@ impl App {
     /// 中断中スクリプトの再開 PC。`Wait` / 対話命令でサスペンド中のみ `Some`。
     /// 同一 PC で何度もサスペンドし続ける = スクリプトが進行不能ループに
     /// 陥っている指標になる (test_harness の `Drain` が利用)。
-    pub fn script_resume_pc(&self) -> Option<usize> {
+    pub(crate) fn script_resume_pc(&self) -> Option<usize> {
         self.script_ctx.as_ref().map(|c| c.pc)
     }
 
@@ -43,7 +43,7 @@ impl App {
     ///
     /// 継続実行中に内側で完了したスクリプトからの再帰呼び出しは
     /// `flow_draining` ガードで弾く (外側のループが続きを処理する)。
-    pub fn on_script_completed(&mut self) {
+    pub(crate) fn on_script_completed(&mut self) {
         if self.flow_draining {
             return;
         }
@@ -248,7 +248,7 @@ impl App {
     }
 
     /// flow 継続を積む (event_runtime / オーケストレーション用)。
-    pub fn push_flow_cont(&mut self, cont: crate::flow::FlowCont) {
+    pub(crate) fn push_flow_cont(&mut self, cont: crate::flow::FlowCont) {
         self.flow.push(cont);
     }
 
@@ -289,7 +289,7 @@ impl App {
     /// フェイズ」を駆動する者が居らず Briefing で停止していた。エントリ
     /// .eve を現ステージファイルとして `AfterStageFileRun` 継続を積み、
     /// idle なら即進行する (プロローグが suspend 中なら完了時に進行)。
-    pub fn bootstrap_stage_after_load(&mut self, entry_file: &str) {
+    pub(crate) fn bootstrap_stage_after_load(&mut self, entry_file: &str) {
         // インターミッション制はメニュー操作 (「次のステージへ」) で進行する。
         //
         // ただし `IntermissionCommand` は「インターミッションのメニューに項目を

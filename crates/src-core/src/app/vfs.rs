@@ -68,7 +68,7 @@ impl App {
     }
 
     /// `s` が開いているファイルハンドルか。
-    pub fn vfs_is_handle(&self, s: &str) -> bool {
+    pub(crate) fn vfs_is_handle(&self, s: &str) -> bool {
         self.vfs.open_files.contains_key(s)
     }
 
@@ -142,7 +142,7 @@ impl App {
     }
 
     /// 仮想ファイルが存在すれば basename を返す。`Dir(path, …)` 用。
-    pub fn virtual_file_basename_if_exists(&self, path: &str) -> Option<String> {
+    pub(crate) fn virtual_file_basename_if_exists(&self, path: &str) -> Option<String> {
         let norm = Self::vfs_normalize(path);
         if self.vfs.virtual_files.contains_key(&norm) {
             Some(norm.rsplit('/').next().unwrap_or(&norm).to_string())
@@ -152,14 +152,14 @@ impl App {
     }
 
     /// `FileExists(path)` — VFS に該当ファイルがあるなら true。
-    pub fn virtual_file_exists(&self, path: &str) -> bool {
+    pub(crate) fn virtual_file_exists(&self, path: &str) -> bool {
         let norm = Self::vfs_normalize(path);
         self.vfs.virtual_files.contains_key(&norm)
     }
 
     /// `FileLen(path)` — VFS 上のファイルサイズ (バイト数 = 行内 UTF-8 バイト
     /// + 改行 1 バイト/行)。未登録なら 0。
-    pub fn virtual_file_len(&self, path: &str) -> u64 {
+    pub(crate) fn virtual_file_len(&self, path: &str) -> u64 {
         let norm = Self::vfs_normalize(path);
         match self.vfs.virtual_files.get(&norm) {
             Some(lines) => lines.iter().map(|l| l.len() as u64 + 1).sum::<u64>(),
@@ -169,7 +169,7 @@ impl App {
 
     /// `Loc(handle)` — 開いているファイルの読み取りカーソル (行番号、0 起点)。
     /// 不正ハンドルなら 0。
-    pub fn vfs_loc(&self, handle: &str) -> u64 {
+    pub(crate) fn vfs_loc(&self, handle: &str) -> u64 {
         self.vfs
             .open_files
             .get(handle)
@@ -178,7 +178,7 @@ impl App {
     }
 
     /// `EOF(handle)` — 末尾 (= 読取可能な行が無い) なら true。
-    pub fn vfs_eof(&self, handle: &str) -> bool {
+    pub(crate) fn vfs_eof(&self, handle: &str) -> bool {
         let Some(h) = self.vfs.open_files.get(handle) else {
             return true;
         };
@@ -189,7 +189,7 @@ impl App {
     }
 
     /// `LOF(handle)` — 開いているファイルの総行数。不正ハンドルなら 0。
-    pub fn vfs_lof(&self, handle: &str) -> u64 {
+    pub(crate) fn vfs_lof(&self, handle: &str) -> u64 {
         let Some(h) = self.vfs.open_files.get(handle) else {
             return 0;
         };
@@ -202,7 +202,7 @@ impl App {
 
     /// `CreateFolder` — VFS に空フォルダエントリを作る。
     /// 実際の BTreeMap には `path/` キーで空 Vec を挿入する。
-    pub fn vfs_ensure_folder(&mut self, norm_path: &str) {
+    pub(crate) fn vfs_ensure_folder(&mut self, norm_path: &str) {
         self.vfs
             .virtual_files
             .entry(norm_path.to_string())
@@ -210,7 +210,7 @@ impl App {
     }
 
     /// `RemoveFolder` — 指定パス以下のファイルを全削除する。
-    pub fn vfs_remove_folder(&mut self, prefix: &str) {
+    pub(crate) fn vfs_remove_folder(&mut self, prefix: &str) {
         let prefix_slash = if prefix.ends_with('/') {
             prefix.to_string()
         } else {
@@ -222,13 +222,13 @@ impl App {
     }
 
     /// `RemoveFile` — 仮想ファイルを削除する。
-    pub fn vfs_remove_file(&mut self, path: &str) {
+    pub(crate) fn vfs_remove_file(&mut self, path: &str) {
         let norm = Self::vfs_normalize(path);
         self.vfs.virtual_files.remove(&norm);
     }
 
     /// `RenameFile` — 仮想ファイルのパスを変更する。
-    pub fn vfs_rename_file(&mut self, old_path: &str, new_path: &str) {
+    pub(crate) fn vfs_rename_file(&mut self, old_path: &str, new_path: &str) {
         let old_norm = Self::vfs_normalize(old_path);
         let new_norm = Self::vfs_normalize(new_path);
         if let Some(content) = self.vfs.virtual_files.remove(&old_norm) {
@@ -237,7 +237,7 @@ impl App {
     }
 
     /// `CopyFile` — 仮想ファイルをコピーする。
-    pub fn vfs_copy_file(&mut self, src_path: &str, dst_path: &str) {
+    pub(crate) fn vfs_copy_file(&mut self, src_path: &str, dst_path: &str) {
         let src_norm = Self::vfs_normalize(src_path);
         let dst_norm = Self::vfs_normalize(dst_path);
         if let Some(content) = self.vfs.virtual_files.get(&src_norm).cloned() {

@@ -79,7 +79,7 @@ impl App {
             .collect()
     }
 
-    pub fn runtime_prefs(&self) -> RuntimePrefs {
+    pub(crate) fn runtime_prefs(&self) -> RuntimePrefs {
         RuntimePrefs {
             animate_ai: self.animate_ai,
             animate_battle: self.animate_battle,
@@ -88,7 +88,7 @@ impl App {
         }
     }
 
-    pub fn apply_runtime_prefs(&mut self, p: RuntimePrefs) {
+    pub(crate) fn apply_runtime_prefs(&mut self, p: RuntimePrefs) {
         self.set_animate_ai(p.animate_ai);
         self.set_animate_battle(p.animate_battle);
         self.weapon_window_enabled = p.weapon_window;
@@ -119,7 +119,7 @@ impl App {
 
     /// SRC `再開:` ラベル (`再開イベント.md`) を auto-fire する。
     /// 既に script_ctx / pending_dialog が立っているなら何もせず `false`。
-    pub fn fire_resume_event(&mut self) -> bool {
+    pub(crate) fn fire_resume_event(&mut self) -> bool {
         crate::event_runtime::trigger_label(self, "再開")
     }
 }

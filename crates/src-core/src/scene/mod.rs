@@ -46,17 +46,8 @@ pub enum Scene {
     UnitDetail,
 }
 
-/// 描画が読む `App` 状態の種類。
-///
-/// `Scene::render_reads()` で「各シーンがどのフィールド種を読むか」を
-/// const 宣言する。render.rs 側 `match scene` の各 arm でこの宣言と
-/// 実装が齟齬を起こさないか視覚 review し、漏れがあれば追加する。
-///
-/// 例: `script_overlay` が MapView 以外で誤って描画される不具合
-/// (commit 414285e で修正) のような「シーン外フィールド誤参照」は、
-/// この宣言と render の実装を突き合わせれば気付きやすい。
-///
-/// `Overlay` 系は scene に依らず常時描画する点に注意。
+/// `App` の状態の種類。[`Scene::cleared_on_exit`] が「シーンを出るときに片付ける
+/// 状態」を宣言するのに使う。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SceneRead {
     /// 画像 / 音声アセット (`Assets`)。
@@ -91,16 +82,6 @@ pub enum SceneRead {
     Intermission,
 }
 
-/// シーン非依存のオーバーレイ。`Scene::overlays()` で宣言する。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Overlay {
-    /// `Hotpoint` クリック領域の可視化 (`App::hotpoints`)。
-    Hotpoints,
-    /// `Talk` / `Confirm` / `Menu` / `Input` の対話 UI
-    /// (`App::pending_dialog`)。
-    PendingDialog,
-}
-
 impl Scene {
     /// このシーン本体の論理サイズ（pixel）。
     /// Logical size of this scene in pixels (without surrounding letterbox).
@@ -122,47 +103,10 @@ impl Scene {
         }
     }
 
-    /// このシーンの描画が読むべき `App` フィールド種別。
-    ///
-    /// `render.rs` の `match scene` で実際にアクセスしているフィールドと
-    /// 突合し、宣言と実装が一致するよう保つ。新フィールドを App に追加
-    /// したときは、どの Scene で読むのか明確にしてここに反映する。
-    pub const fn render_reads(self) -> &'static [SceneRead] {
-        match self {
-            Scene::Title => &[SceneRead::Assets],
-            Scene::Configuration => &[SceneRead::Settings],
-            Scene::Intermission => &[SceneRead::Intermission],
-            Scene::MapView => &[
-                SceneRead::Assets,
-                SceneRead::Database,
-                SceneRead::Cursor,
-                SceneRead::Turn,
-                SceneRead::MapScroll,
-                SceneRead::Stage,
-                SceneRead::Messages,
-                SceneRead::SelectedWeapon,
-                SceneRead::ActionMode,
-                SceneRead::ScriptOverlay,
-                SceneRead::CommandMenu,
-                SceneRead::StageState,
-                SceneRead::Briefing,
-            ],
-            Scene::PilotList => &[SceneRead::Assets, SceneRead::Database],
-            Scene::UnitList => &[SceneRead::Assets, SceneRead::Database],
-            Scene::UnitDetail => &[SceneRead::Assets, SceneRead::Database],
-        }
-    }
-
-    /// シーンに依らず常時描画する overlay の宣言。
-    /// 現状: Hotpoint 可視化 + 対話 UI モーダル。
-    pub const fn overlays() -> &'static [Overlay] {
-        &[Overlay::Hotpoints, Overlay::PendingDialog]
-    }
-
     /// `MapView` から外れる scene 遷移で「クリアすべき」 transient state の宣言。
     /// 現状: `script_overlay` は MapView 専有なので、Title/Configuration へ
     /// 遷移する際は呼び出し側で明示的にクリアする (commit 414285e 参照)。
-    pub const fn cleared_on_exit(self) -> &'static [SceneRead] {
+    pub(crate) const fn cleared_on_exit(self) -> &'static [SceneRead] {
         match self {
             Scene::MapView => &[SceneRead::ScriptOverlay, SceneRead::CommandMenu],
             _ => &[],
@@ -173,46 +117,6 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn every_scene_has_reads_declared() {
-        // 新シーン追加時に「読むフィールドの宣言を忘れた」を検出。
-        // 「読まない」明示なら空 slice を返すが、現状は全 Scene に何か割当てている。
-        for scene in [
-            Scene::Title,
-            Scene::Configuration,
-            Scene::Intermission,
-            Scene::MapView,
-            Scene::PilotList,
-            Scene::UnitList,
-            Scene::UnitDetail,
-        ] {
-            let reads = scene.render_reads();
-            assert!(!reads.is_empty(), "{scene:?} の render_reads が空");
-        }
-    }
-
-    #[test]
-    fn script_overlay_only_in_mapview() {
-        // ScriptOverlay は MapView 専有。他 scene の reads に紛れ込ませない
-        // (Title 残留バグの再発防止チェック)。
-        for scene in [
-            Scene::Title,
-            Scene::Configuration,
-            Scene::Intermission,
-            Scene::PilotList,
-            Scene::UnitList,
-            Scene::UnitDetail,
-        ] {
-            assert!(
-                !scene.render_reads().contains(&SceneRead::ScriptOverlay),
-                "{scene:?} は ScriptOverlay を読むべきではない"
-            );
-        }
-        assert!(Scene::MapView
-            .render_reads()
-            .contains(&SceneRead::ScriptOverlay));
-    }
 
     #[test]
     fn map_view_cleared_includes_script_overlay() {

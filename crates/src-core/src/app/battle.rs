@@ -2908,7 +2908,7 @@ impl App {
     /// `(x, y)` の地形に対応する地形適応の環境インデックス (0=空/1=陸/2=海/3=宇)。
     /// 戦闘ダメージの地形適応 ([`crate::combat::predict_with_status_terrain`]) に渡す。
     /// マップ未ロード / 範囲外は -1 (地形適応なし=×1.0)。地形未定義は陸 (1) 扱い。
-    pub fn terrain_env_at(&self, x: u32, y: u32) -> i32 {
+    pub(crate) fn terrain_env_at(&self, x: u32, y: u32) -> i32 {
         let Some(map) = self.database.map.as_ref() else {
             return -1;
         };

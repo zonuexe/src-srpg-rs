@@ -472,7 +472,7 @@ impl App {
     ///
     /// `respond_dialog` / `respond_dialog_text` / `tick` の resume 後に
     /// 呼ばれ、サブコマンドの Exit を検出してメニューに復帰させる。
-    pub fn return_from_intermission_subcommand_if_idle(&mut self) {
+    pub(crate) fn return_from_intermission_subcommand_if_idle(&mut self) {
         if !self.intermission_running {
             return;
         }

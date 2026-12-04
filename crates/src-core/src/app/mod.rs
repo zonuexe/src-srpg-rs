@@ -809,7 +809,7 @@ impl App {
     }
 
     /// `.eve` 実行エラーを記録 (event_runtime から呼ばれる)。
-    pub fn set_last_script_error(&mut self, msg: String) {
+    pub(crate) fn set_last_script_error(&mut self, msg: String) {
         self.last_script_error = Some(msg);
     }
     /// `Case` の引数が文字列として固定済みか (原典 `ExecSwitchCmd`)。
@@ -844,19 +844,19 @@ impl App {
 
     /// `KeyState()` 呼び出し回数をインクリメントして返す。
     /// `Cell` による内部可変なので `&self` で呼べる（`eval_script_function` 対応）。
-    pub fn increment_keystate_call_count(&self) -> usize {
+    pub(crate) fn increment_keystate_call_count(&self) -> usize {
         let next = self.keystate_call_count.get() + 1;
         self.keystate_call_count.set(next);
         next
     }
 
     /// `KeyState()` 呼び出し回数をリセット（スクリプト実行開始時に呼ぶ）。
-    pub fn reset_keystate_call_count(&self) {
+    pub(crate) fn reset_keystate_call_count(&self) {
         self.keystate_call_count.set(0);
     }
 
     /// 実行中の .eve 文 pc を記録する (診断用、`run_loop_inner` が各文前に呼ぶ)。
-    pub fn set_exec_pc(&self, pc: usize) {
+    pub(crate) fn set_exec_pc(&self, pc: usize) {
         self.exec_pc.set(pc);
     }
 
@@ -876,13 +876,13 @@ impl App {
     }
 
     /// 直近の `Wait Click` を右クリックで解除したフラグを設定する。
-    pub fn set_wait_click_right(&self, v: bool) {
+    pub(crate) fn set_wait_click_right(&self, v: bool) {
         self.wait_click_right.set(v);
     }
     /// `KeyState(2)` 用: 右クリック解除フラグを **読んで消費** する (ワンショット)。
     /// 押下中状態の無い Web 環境で `Do While KeyState(2) Loop` (解放待ち) が
     /// 無限化しないよう、一度 true を返したら以降は false にする。
-    pub fn take_wait_click_right(&self) -> bool {
+    pub(crate) fn take_wait_click_right(&self) -> bool {
         let v = self.wait_click_right.get();
         if v {
             self.wait_click_right.set(false);
@@ -908,12 +908,8 @@ impl App {
             .push(IntermissionCommandEntry { name, file });
     }
 
-    pub fn remove_intermission_command(&mut self, name: &str) {
+    pub(crate) fn remove_intermission_command(&mut self, name: &str) {
         self.intermission_commands.retain(|e| e.name != name);
-    }
-
-    pub fn clear_intermission_commands(&mut self) {
-        self.intermission_commands.clear();
     }
 
     pub fn intermission_cursor(&self) -> usize {
@@ -929,7 +925,7 @@ impl App {
         self.status_detail_index
     }
 
-    pub fn push_audio_request(&mut self, req: crate::audio::AudioRequest) {
+    pub(crate) fn push_audio_request(&mut self, req: crate::audio::AudioRequest) {
         self.pending_audio.push(req);
     }
 
@@ -947,12 +943,12 @@ impl App {
         self.wall_clock_ms = ms;
     }
 
-    pub fn set_pending_timer(&mut self, seconds: f64) {
+    pub(crate) fn set_pending_timer(&mut self, seconds: f64) {
         self.pending_timer = if seconds > 0.0 { Some(seconds) } else { None };
     }
 
     /// `Wait Start`: スクリプト・タイムラインの基準時刻を現在位置にリセット。
-    pub fn reset_wait_clock(&mut self) {
+    pub(crate) fn reset_wait_clock(&mut self) {
         self.wait_clock = 0.0;
     }
 
@@ -1004,7 +1000,7 @@ impl App {
     }
 
     /// 「武器選択ウィンドウ」を切り替える (マップコマンド用)。戻り値は新しい値。
-    pub fn toggle_weapon_window(&mut self) -> bool {
+    pub(crate) fn toggle_weapon_window(&mut self) -> bool {
         self.weapon_window_enabled = !self.weapon_window_enabled;
         self.weapon_window_enabled
     }
@@ -1012,16 +1008,12 @@ impl App {
     /// `Wait Until target_secs`: 基準時刻から `target_secs` 秒経過時まで待つ。
     /// 直前の位置 (`wait_clock`) からの増分を返し、タイムラインを進める。
     /// 既に過ぎている場合は 0 を返す。
-    pub fn advance_wait_clock(&mut self, target_secs: f64) -> f64 {
+    pub(crate) fn advance_wait_clock(&mut self, target_secs: f64) -> f64 {
         let delta = (target_secs - self.wait_clock).max(0.0);
         if target_secs > self.wait_clock {
             self.wait_clock = target_secs;
         }
         delta
-    }
-
-    pub fn clear_pending_timer(&mut self) {
-        self.pending_timer = None;
     }
 
     /// 蓄積された AudioRequest 一覧を取り出して内部をクリア。
@@ -1037,15 +1029,15 @@ impl App {
     pub fn hotpoints(&self) -> &[crate::event_runtime::HotpointEntry] {
         &self.hotpoints
     }
-    pub fn push_hotpoint(&mut self, h: crate::event_runtime::HotpointEntry) {
+    pub(crate) fn push_hotpoint(&mut self, h: crate::event_runtime::HotpointEntry) {
         self.hotpoints.push(h);
     }
-    pub fn clear_hotpoints(&mut self) {
+    pub(crate) fn clear_hotpoints(&mut self) {
         self.hotpoints.clear();
     }
 
     /// `Wait Click` + `Hotpoint` の待ちか ([`crate::dialog::PendingDialog::awaits_hotpoint`])。
-    pub fn awaits_hotpoint_click(&self) -> bool {
+    pub(crate) fn awaits_hotpoint_click(&self) -> bool {
         self.pending_dialog
             .as_ref()
             .is_some_and(|d| d.awaits_hotpoint(&self.hotpoints))
@@ -1082,10 +1074,10 @@ impl App {
     pub const fn money(&self) -> i64 {
         self.money
     }
-    pub fn set_money(&mut self, n: i64) {
+    pub(crate) fn set_money(&mut self, n: i64) {
         self.money = n.clamp(0, 999_999_999);
     }
-    pub fn add_money(&mut self, delta: i64) {
+    pub(crate) fn add_money(&mut self, delta: i64) {
         self.money = self.money.saturating_add(delta).clamp(0, 999_999_999);
     }
 
@@ -1099,31 +1091,31 @@ impl App {
     pub fn script_overlay(&self) -> &crate::script_overlay::ScriptOverlay {
         &self.script_overlay
     }
-    pub fn script_overlay_mut(&mut self) -> &mut crate::script_overlay::ScriptOverlay {
+    pub(crate) fn script_overlay_mut(&mut self) -> &mut crate::script_overlay::ScriptOverlay {
         &mut self.script_overlay
     }
 
-    pub fn push_for_frame(&mut self, f: impl Into<crate::event_runtime::LoopFrame>) {
+    pub(crate) fn push_for_frame(&mut self, f: impl Into<crate::event_runtime::LoopFrame>) {
         self.script_for_stack.push(f.into());
     }
-    pub fn pop_for_frame(&mut self) -> Option<crate::event_runtime::LoopFrame> {
+    pub(crate) fn pop_for_frame(&mut self) -> Option<crate::event_runtime::LoopFrame> {
         self.script_for_stack.pop()
     }
-    pub fn last_for_frame(&self) -> Option<&crate::event_runtime::LoopFrame> {
+    pub(crate) fn last_for_frame(&self) -> Option<&crate::event_runtime::LoopFrame> {
         self.script_for_stack.last()
     }
     /// 末尾フレームに対し可変アクセス（ForEach の index 更新等で使用）。
-    pub fn last_for_frame_mut(&mut self) -> Option<&mut crate::event_runtime::LoopFrame> {
+    pub(crate) fn last_for_frame_mut(&mut self) -> Option<&mut crate::event_runtime::LoopFrame> {
         self.script_for_stack.last_mut()
     }
     /// `Call` のリターンアドレスと、呼び出し元の `Args(1..9)` スナップショットを
     /// 積む。ネストした `Call` が `Args` を破壊しても `Return` で復元するため。
-    pub fn push_call_return(&mut self, pc: usize, saved_args: Vec<String>) {
+    pub(crate) fn push_call_return(&mut self, pc: usize, saved_args: Vec<String>) {
         self.script_call_stack.push((pc, saved_args));
         // サブルーチンローカル変数のフレームを同時に積む (深さを揃える)。
         self.script_sublocal_stack.push(Vec::new());
     }
-    pub fn pop_call_return(&mut self) -> Option<(usize, Vec<String>)> {
+    pub(crate) fn pop_call_return(&mut self) -> Option<(usize, Vec<String>)> {
         // フレーム内で `Local` 宣言された変数を宣言前の状態へ巻き戻す。
         // 逆順に戻すことで、同名を複数回宣言した場合も最初の値に復帰する。
         if let Some(frame) = self.script_sublocal_stack.pop() {
@@ -1145,7 +1137,7 @@ impl App {
     /// フレームが無い (トップレベルの `Local`) 場合は何もしない — 原典でも
     /// イベント終了まで残るため、従来どおり通常の変数として振る舞う。
     /// 同一フレームで同名を再宣言しても、退避するのは **最初の 1 回だけ**。
-    pub fn record_sublocal(&mut self, name: &str) {
+    pub(crate) fn record_sublocal(&mut self, name: &str) {
         let Some(frame) = self.script_sublocal_stack.last_mut() else {
             return;
         };
@@ -1157,47 +1149,42 @@ impl App {
     }
     /// `UpVar` コマンドが使う: 現フレームの UpVar 呼び出し回数と、最初の
     /// UpVar 直前の ArgNum を取得・変更する。
-    pub fn upvar_level(&self) -> usize {
+    pub(crate) fn upvar_level(&self) -> usize {
         self.upvar_level
     }
-    pub fn upvar_base_argnum(&self) -> usize {
+    pub(crate) fn upvar_base_argnum(&self) -> usize {
         self.upvar_base_argnum
     }
-    pub fn set_upvar_level(&mut self, v: usize) {
+    pub(crate) fn set_upvar_level(&mut self, v: usize) {
         self.upvar_level = v;
     }
-    pub fn set_upvar_base_argnum(&mut self, v: usize) {
+    pub(crate) fn set_upvar_base_argnum(&mut self, v: usize) {
         self.upvar_base_argnum = v;
     }
 
     /// `Return <value>` コマンドで返された最後の値を設定する。
-    pub fn set_last_return_value(&mut self, v: String) {
+    pub(crate) fn set_last_return_value(&mut self, v: String) {
         self.last_return_value = v;
     }
-    /// 直近の Return 値を取り出してフィールドをリセットする。
-    pub fn last_return_value_str(&self) -> &str {
-        &self.last_return_value
-    }
-
-    pub fn take_last_return_value(&mut self) -> String {
+    pub(crate) fn take_last_return_value(&mut self) -> String {
         std::mem::take(&mut self.last_return_value)
     }
 
     /// `script_for_stack` の現在の深さ (条件評価のクリーンアップ用)。
-    pub fn for_stack_len(&self) -> usize {
+    pub(crate) fn for_stack_len(&self) -> usize {
         self.script_for_stack.len()
     }
     /// `script_for_stack` を `len` まで切り詰める (条件評価後のクリーンアップ用)。
-    pub fn truncate_for_stack(&mut self, len: usize) {
+    pub(crate) fn truncate_for_stack(&mut self, len: usize) {
         self.script_for_stack.truncate(len);
     }
     /// コールスタックの N 番目エントリ (0 = 最初に積まれた) の saved_args を参照する。
     /// `UpVar` が祖先フレームの引数を読むために使う。
-    pub fn call_stack_saved_args(&self, idx: usize) -> Option<&Vec<String>> {
+    pub(crate) fn call_stack_saved_args(&self, idx: usize) -> Option<&Vec<String>> {
         self.script_call_stack.get(idx).map(|(_, args)| args)
     }
     /// コールスタックの深さ (積まれているフレーム数)。
-    pub fn call_stack_depth(&self) -> usize {
+    pub(crate) fn call_stack_depth(&self) -> usize {
         self.script_call_stack.len()
     }
 
@@ -1208,7 +1195,7 @@ impl App {
 
     /// 変数が **キーとして** 定義されているか (空文字代入でも `true`)。
     /// SRC.Sharp `IsVariableDefined` 同等: `Set var ""` は defined 扱い。
-    pub fn is_script_var_defined(&self, name: &str) -> bool {
+    pub(crate) fn is_script_var_defined(&self, name: &str) -> bool {
         self.script_vars.contains_key(name)
     }
 
@@ -1220,7 +1207,7 @@ impl App {
     /// シナリオ変数を **完全に削除**。`Unset` コマンドから呼ぶ。
     /// SRC.Sharp `Expression.UndefineVariable` 同等: 削除後の
     /// `IsVarDefined` は 0 を返す (空文字代入とは異なる)。
-    pub fn unset_script_var(&mut self, name: &str) {
+    pub(crate) fn unset_script_var(&mut self, name: &str) {
         self.script_vars.remove(name);
     }
 
@@ -1237,7 +1224,11 @@ impl App {
     /// 中断した場合は `pending_dialog` がセットされ、呼び出し側が応答を
     /// 駆動する。該当コマンドが無い / 対象ユニット不在 / 既にモーダル中なら
     /// `false` を返す。
-    pub fn invoke_custom_unit_command(&mut self, unit_uid: &str, command_name: &str) -> bool {
+    pub(crate) fn invoke_custom_unit_command(
+        &mut self,
+        unit_uid: &str,
+        command_name: &str,
+    ) -> bool {
         let body_pc = self
             .script_library()
             .custom_commands
@@ -1277,7 +1268,7 @@ impl App {
     /// `相手パイロット` / `相手ユニットＩＤ` システム変数に carrier 情報をセット
     /// してから発火する。`unit_idx` は格納されたユニット、`carrier_idx` は母艦。
     /// 戻り値は発火したか (該当ラベル未定義なら false)。
-    pub fn fire_boarding_event(&mut self, unit_idx: usize, carrier_idx: usize) -> bool {
+    pub(crate) fn fire_boarding_event(&mut self, unit_idx: usize, carrier_idx: usize) -> bool {
         let Some(u) = self.database.unit_instances.get(unit_idx) else {
             return false;
         };
@@ -1403,7 +1394,7 @@ impl App {
     /// 新規 `UnitInstance.uid` を発行 (単調増加)。採番は `GameDatabase` の
     /// カウンタに一元化し、`register_unit` と同じ供給源を使う。
     /// SRC の `グループＩＤ` 相当の一意 ID 採番に使う。
-    pub fn next_unit_id(&mut self) -> String {
+    pub(crate) fn next_unit_id(&mut self) -> String {
         self.database.mint_uid()
     }
 
@@ -1413,12 +1404,12 @@ impl App {
     }
 
     /// 攻撃に加わっている合体技のパートナーの uid (原典 `SelectedPartners`)。
-    pub fn selected_partners(&self) -> &[String] {
+    pub(crate) fn selected_partners(&self) -> &[String] {
         &self.selected_partners
     }
 
     /// カレントユニットの `uid` を設定 (`Unit` 短い形式が呼ぶ)。
-    pub fn set_selected_unit_for_event(&mut self, uid: String) {
+    pub(crate) fn set_selected_unit_for_event(&mut self, uid: String) {
         self.selected_unit_for_event = uid;
     }
 
@@ -1436,7 +1427,7 @@ impl App {
         &self.stage
     }
 
-    pub fn set_stage(&mut self, name: String) {
+    pub(crate) fn set_stage(&mut self, name: String) {
         self.stage = name;
     }
 
@@ -1451,7 +1442,7 @@ impl App {
     }
 
     /// 時間帯を設定する。
-    pub fn set_time_of_day(&mut self, s: &str) {
+    pub(crate) fn set_time_of_day(&mut self, s: &str) {
         self.time_of_day = s.to_string();
     }
 
@@ -1461,17 +1452,17 @@ impl App {
     }
 
     /// タイトルリストへの変更可能参照を返す。
-    pub fn titles_mut(&mut self) -> &mut Vec<String> {
+    pub(crate) fn titles_mut(&mut self) -> &mut Vec<String> {
         &mut self.titles
     }
 
     /// 総ターン数を返す。
-    pub const fn total_turn(&self) -> u32 {
+    pub(crate) const fn total_turn(&self) -> u32 {
         self.total_turn
     }
 
     /// 総ターン数を設定する。
-    pub fn set_total_turn(&mut self, n: u32) {
+    pub(crate) fn set_total_turn(&mut self, n: u32) {
         self.total_turn = n;
     }
 
@@ -1488,7 +1479,7 @@ impl App {
         }
     }
 
-    pub fn set_turn_number(&mut self, n: u32) {
+    pub(crate) fn set_turn_number(&mut self, n: u32) {
         self.turn.number = n;
     }
 
@@ -1498,7 +1489,7 @@ impl App {
     }
 
     /// 目標地点 (原典 `SelectedX` / `SelectedY`、内部座標)。マップ攻撃で設定される。
-    pub const fn selected_point(&self) -> Option<(u32, u32)> {
+    pub(crate) const fn selected_point(&self) -> Option<(u32, u32)> {
         self.selected_point
     }
 
@@ -1517,7 +1508,7 @@ impl App {
     /// `(x, y)` を画面中央に表示し、カーソルを置く (原典 `GUI.Center`。`Center` コマンドと
     /// `Talk` の中央表示)。マップ範囲外は no-op。マップ端ではスクロールが範囲内に収まる。
     /// マップが無いときはカーソルだけ置く (`set_map_cursor` と同じ)。
-    pub fn center_map_on(&mut self, x: u32, y: u32) {
+    pub(crate) fn center_map_on(&mut self, x: u32, y: u32) {
         let Some(m) = self.database.map.as_ref() else {
             self.map_cursor = Some((x, y));
             return;

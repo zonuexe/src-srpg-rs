@@ -169,7 +169,8 @@ impl ConfigurationLayout {
     }
 
     /// レイアウト内の全コントロール矩形を順序付きで列挙（境界テスト用）。
-    pub fn all_bounds(&self) -> impl Iterator<Item = Rect> + '_ {
+    #[cfg(test)]
+    pub(crate) fn all_bounds(&self) -> impl Iterator<Item = Rect> + '_ {
         [
             self.message_speed_label.bounds,
             self.message_speed_combo,
@@ -220,7 +221,7 @@ pub enum CheckboxField {
 impl CheckboxField {
     /// 対応する Settings のフィールドを反転する。
     /// Toggle the corresponding bool field in `Settings`.
-    pub fn toggle(self, s: &mut Settings) {
+    pub(crate) fn toggle(self, s: &mut Settings) {
         let field = match self {
             Self::BattleAnimation => &mut s.battle_animation,
             Self::ExtendedAnimation => &mut s.extended_animation,

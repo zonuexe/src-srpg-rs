@@ -32,11 +32,11 @@ impl App {
         &self.briefing
     }
 
-    pub fn set_briefing(&mut self, text: String) {
+    pub(crate) fn set_briefing(&mut self, text: String) {
         self.briefing = text;
     }
 
-    pub fn set_stage_state(&mut self, s: crate::stage::StageState) {
+    pub(crate) fn set_stage_state(&mut self, s: crate::stage::StageState) {
         self.stage_state = s;
     }
 
@@ -720,7 +720,7 @@ impl App {
     /// 一気に進める。
     /// `respond_dialog` / `respond_dialog_text` / `tick` の resume 後 と
     /// `start_scenario` 末尾から呼ばれる。
-    pub fn auto_progress_stage_state_if_idle(&mut self) {
+    pub(crate) fn auto_progress_stage_state_if_idle(&mut self) {
         // flow 継続が残っていれば on_script_completed が処理する。
         // ここで begin_battle を呼ぶと スタート ラベルが二重発火する。
         if !self.flow.is_empty() {

@@ -8,13 +8,13 @@ impl App {
         self.pending_dialog.as_ref()
     }
 
-    pub fn set_pending_dialog(&mut self, d: crate::dialog::PendingDialog) {
+    pub(crate) fn set_pending_dialog(&mut self, d: crate::dialog::PendingDialog) {
         self.pending_dialog = Some(d);
     }
 
     /// Talk の段階表示 (`:`) の残りページを設定する。`speaker` は継続ページ共通の
     /// 話者名。先頭ページは別途 `set_pending_dialog` で出す想定。
-    pub fn set_talk_pages(&mut self, speaker: String, pages: Vec<String>) {
+    pub(crate) fn set_talk_pages(&mut self, speaker: String, pages: Vec<String>) {
         self.talk_pages_speaker = speaker;
         self.talk_pages = pages;
     }
@@ -23,7 +23,7 @@ impl App {
     /// SRC `Cancel` コマンドや、シナリオ強制中断時に使う。`respond_dialog` と
     /// 違い script_var への結果代入は行わない。戻り値はキャンセル対象が
     /// 存在したか。
-    pub fn cancel_pending_dialog(&mut self) -> bool {
+    pub(crate) fn cancel_pending_dialog(&mut self) -> bool {
         self.pending_dialog.take().is_some()
     }
 
