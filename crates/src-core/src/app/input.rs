@@ -792,13 +792,7 @@ impl App {
     /// ユニットコマンドメニューを開く（指定タイルにユニットがあること前提）。
     pub(super) fn open_unit_menu(&mut self, pos: (u32, u32)) {
         use crate::command_menu::{CommandMenu, UnitAction, UnitMenuItem};
-        let Some(u) = self
-            .database
-            .unit_instances
-            .iter()
-            .find(|u| u.x == pos.0 && u.y == pos.1)
-            .cloned()
-        else {
+        let Some(u) = self.database.unit_at(pos.0, pos.1).cloned() else {
             return;
         };
         let post_move = u.has_moved;
@@ -1237,11 +1231,7 @@ impl App {
     /// 条件: 同マス (`from` -> `to`) で別、from にユニット、to にユニットなし、
     /// to が from から MP 内、ユニットの所属が現フェーズと一致。
     pub(super) fn try_move_unit_to(&mut self, from: (u32, u32), to: (u32, u32)) -> bool {
-        let unit_idx = self
-            .database
-            .unit_instances
-            .iter()
-            .position(|u| u.x == from.0 && u.y == from.1);
+        let unit_idx = self.database.idx_at(from.0, from.1);
         let Some(idx) = unit_idx else {
             return false;
         };
@@ -1252,12 +1242,7 @@ impl App {
         }
 
         // to に既に別ユニットがいるなら移動不可
-        let occupied = self
-            .database
-            .unit_instances
-            .iter()
-            .enumerate()
-            .any(|(i, u)| i != idx && u.x == to.0 && u.y == to.1);
+        let occupied = self.database.idx_at(to.0, to.1).is_some_and(|i| i != idx);
         if occupied {
             return false;
         }

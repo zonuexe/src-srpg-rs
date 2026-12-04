@@ -135,9 +135,8 @@ impl App {
             // 最新のインデックスを引き直す（前手の攻撃で削除されている可能性）
             let idx = self
                 .database
-                .unit_instances
-                .iter()
-                .position(|u| u.x == sx && u.y == sy && u.party == party);
+                .idx_at(sx, sy)
+                .filter(|&i| self.database.unit_instances[i].party == party);
             let Some(idx) = idx else {
                 continue;
             };

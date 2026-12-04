@@ -217,11 +217,7 @@ impl App {
         };
 
         // カーソル上のユニット
-        let atk_idx = self
-            .database
-            .unit_instances
-            .iter()
-            .position(|u| u.x == cx && u.y == cy);
+        let atk_idx = self.database.idx_at(cx, cy);
         let Some(mut atk_idx) = atk_idx else {
             return false;
         };
@@ -437,20 +433,10 @@ impl App {
                 return true;
             }
             // 先制反撃で index がずれ得る (撃破/みがわり) ため位置で引き直す。
-            if let Some(i) = self
-                .database
-                .unit_instances
-                .iter()
-                .position(|u| u.x == cx && u.y == cy)
-            {
+            if let Some(i) = self.database.idx_at(cx, cy) {
                 atk_idx = i;
             }
-            if let Some(i) = self
-                .database
-                .unit_instances
-                .iter()
-                .position(|u| u.x == def_inst.x && u.y == def_inst.y)
-            {
+            if let Some(i) = self.database.idx_at(def_inst.x, def_inst.y) {
                 def_idx = i;
             }
         }
@@ -583,9 +569,7 @@ impl App {
                         // 精神コマンド「努力」: 次の戦闘で得る経験値 2 倍 (1 回で消費)。
                         let doubled = self
                             .database
-                            .unit_instances
-                            .iter()
-                            .find(|u| u.x == cx && u.y == cy)
+                            .unit_at(cx, cy)
                             .map(|u| u.has_condition("努力"))
                             .unwrap_or(false);
                         let exp = def_pilot.exp_value * if doubled { 2 } else { 1 };
@@ -610,12 +594,7 @@ impl App {
                         self.database.remove_unit_at(def_idx);
                         // 撃破側ユニットを位置で再特定し、経験値 / 育成 / 資金を付与する
                         // (PilotInstance 成長 + レベルアップイベント + 資金 + 努力/幸運 消費)。
-                        if let Some(killer_idx) = self
-                            .database
-                            .unit_instances
-                            .iter()
-                            .position(|u| u.x == cx && u.y == cy)
-                        {
+                        if let Some(killer_idx) = self.database.idx_at(cx, cy) {
                             let money = self.award_kill_rewards(
                                 killer_idx,
                                 exp,
@@ -2591,12 +2570,7 @@ impl App {
         if self.database.unit_instances[def_idx].attack_disabled() {
             return false;
         }
-        let Some(atk_idx) = self
-            .database
-            .unit_instances
-            .iter()
-            .position(|u| u.x == atk_pos.0 && u.y == atk_pos.1)
-        else {
+        let Some(atk_idx) = self.database.idx_at(atk_pos.0, atk_pos.1) else {
             return false;
         };
         if !self.database.unit_instances[def_idx]
@@ -2669,16 +2643,8 @@ impl App {
         second: bool,
         counter: bool,
     ) -> Option<(String, usize)> {
-        let def_idx = self
-            .database
-            .unit_instances
-            .iter()
-            .position(|u| u.x == dx && u.y == dy)?;
-        let atk_idx = self
-            .database
-            .unit_instances
-            .iter()
-            .position(|u| u.x == target.0 && u.y == target.1)?;
+        let def_idx = self.database.idx_at(dx, dy)?;
+        let atk_idx = self.database.idx_at(target.0, target.1)?;
         // 反撃が成立するのは敵対関係のときのみ (同盟同士は反撃しない)。
         if !self.database.unit_instances[def_idx]
             .party
@@ -2808,12 +2774,7 @@ impl App {
                 );
                 self.database.remove_unit_at(atk_idx);
                 self.fire_destruction_label(&atk_pilot.name, &atk_unit.name, victim_party);
-                if let Some(killer_idx) = self
-                    .database
-                    .unit_instances
-                    .iter()
-                    .position(|u| u.x == dx && u.y == dy)
-                {
+                if let Some(killer_idx) = self.database.idx_at(dx, dy) {
                     let money =
                         self.award_kill_rewards(killer_idx, exp, victim_value, victim_party);
                     if money > 0 {

@@ -5324,3 +5324,47 @@ fn apply_damage_never_goes_below_zero() {
         super::super::battle::DamageOutcome::Survived { .. }
     ));
 }
+
+/// 回帰: 同じ座標に盤外 (格納中など) のユニットがいても、攻撃するのは盤上のユニット
+/// (原典 `MapDataForUnit` は盤上だけを見る)。
+#[test]
+fn attacker_lookup_ignores_off_map_unit_on_same_tile() {
+    let mut app = App::new();
+    enter_mapview_with_demo_map(&mut app);
+    // 盤外のユニットを先に登録しておく (武器なし)。
+    place_player_unit(&mut app, "Stored", 5, 6);
+    let stored = first_player_uid(&app);
+    app.database_mut().set_off_map(&stored, true);
+    place_player_unit(&mut app, "Hero", 5, 6);
+    add_weapon(&mut app, "Hero", 3000, 1);
+    let hero = app
+        .database()
+        .unit_instances
+        .iter()
+        .find(|u| u.unit_data_name == "Hero")
+        .unwrap()
+        .uid
+        .clone();
+    app.database_mut()
+        .unit_by_uid_mut(&hero)
+        .unwrap()
+        .add_condition(crate::Condition::new("必中", -1));
+    register_enemy_data(&mut app, "Foe");
+    let foe = app.database_mut().register_unit(crate::UnitInstance::new(
+        "Foe",
+        "PILOT",
+        crate::Party::Enemy,
+        6,
+        6,
+    ));
+    app.set_stage_state(crate::stage::StageState::Battle);
+    let ok = app.attack_unit_at(&hero, (6, 6), false, AttackOptions::default());
+    assert!(ok, "攻撃できなかった: {:?}", app.messages());
+    assert!(
+        app.database()
+            .unit_by_uid(&foe)
+            .is_none_or(|u| u.damage > 0),
+        "盤上の Hero で攻撃していない: {:?}",
+        app.messages()
+    );
+}

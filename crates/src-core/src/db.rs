@@ -264,6 +264,17 @@ impl GameDatabase {
         self.pos_index.get(&(x, y)).map(String::as_str)
     }
 
+    /// 盤上の `(x, y)` にいるユニットの添字 (盤外・格納中のユニットは含まない。原典
+    /// `MapDataForUnit` と同じ)。
+    pub fn idx_at(&self, x: u32, y: u32) -> Option<usize> {
+        self.uid_at(x, y).and_then(|uid| self.idx_by_uid(uid))
+    }
+
+    /// 盤上の `(x, y)` にいるユニット ([`Self::idx_at`] の参照版)。
+    pub fn unit_at(&self, x: u32, y: u32) -> Option<&UnitInstance> {
+        self.idx_at(x, y).map(|i| &self.unit_instances[i])
+    }
+
     /// uid → `unit_instances` の現在インデックス。削除/並べ替えに強いよう
     /// 都度走査する (uid→idx の永続マップは持たない)。
     pub fn idx_by_uid(&self, uid: &str) -> Option<usize> {
