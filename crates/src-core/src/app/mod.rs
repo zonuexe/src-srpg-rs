@@ -1177,8 +1177,8 @@ impl App {
         // システム変数を SRC 規約に従ってセット
         self.set_script_var("相手パイロット".to_string(), carrier_pilot);
         self.set_script_var("相手ユニットＩＤ".to_string(), carrier_uid.clone());
-        // 格納されたユニットの life_state を更新
-        self.database.unit_instances[unit_idx].life_state = "格納".to_string();
+        // 格納されたユニットの状態を更新
+        self.database.unit_instances[unit_idx].life_state = crate::unit_instance::LifeState::Stored;
         let stored_uid = self.database.unit_instances[unit_idx].uid.clone();
         self.database.set_off_map(&stored_uid, true);
         // 母艦 ↔ 格納ユニットの相互リンクを張る (発進 / 毎ターン回復で使う)。

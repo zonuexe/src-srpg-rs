@@ -1013,7 +1013,7 @@ impl App {
         self.database.move_unit(stored, tx, ty);
         self.database.set_off_map(stored, false);
         if let Some(u) = self.database.unit_by_uid_mut(stored) {
-            u.life_state = String::new();
+            u.life_state = crate::unit_instance::LifeState::Active;
             u.stored_in = None;
             u.has_acted = false;
             u.has_moved = false;
@@ -1043,7 +1043,7 @@ impl App {
         self.database.move_unit(uid, tx, ty);
         self.database.set_off_map(uid, false);
         if let Some(u) = self.database.unit_by_uid_mut(uid) {
-            u.life_state = String::new();
+            u.life_state = crate::unit_instance::LifeState::Active;
             u.has_acted = false;
             u.has_moved = false;
         }
@@ -1237,7 +1237,7 @@ impl App {
         for p in &partners {
             self.database.set_off_map(p, true);
             if let Some(u) = self.database.unit_by_uid_mut(p) {
-                u.life_state = "合体".to_string();
+                u.life_state = crate::unit_instance::LifeState::Combined;
             }
         }
         // host の合体前形態を記録し、合体形態へ変身。

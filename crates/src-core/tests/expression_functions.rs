@@ -1135,7 +1135,7 @@ Return
         .iter()
         .find(|u| u.pilot_name == "リオ")
         .unwrap();
-    assert_eq!(amuro_unit.life_state, "格納");
+    assert_eq!(amuro_unit.life_state, src_core::LifeState::Stored);
     assert!(amuro_unit.off_map);
     // 相手パイロット システム変数が母艦パイロット名
     assert_eq!(app.script_var("相手パイロット"), "ノヴァ");
@@ -1467,7 +1467,7 @@ fn leave_command_sets_life_state_to_left() {
     let stmts = event::parse("Leave リオ\n").unwrap();
     event_runtime::execute(&mut app, &stmts).unwrap();
     let u = &app.database().unit_instances[0];
-    assert_eq!(u.life_state, "離脱");
+    assert_eq!(u.life_state, src_core::LifeState::Left);
     let stmts = event::parse("Set s Status(リオ)\n").unwrap();
     event_runtime::execute(&mut app, &stmts).unwrap();
     assert_eq!(app.script_var("s"), "離脱");
@@ -1476,7 +1476,7 @@ fn leave_command_sets_life_state_to_left() {
 #[test]
 fn status_returns_stored_when_life_state_is_stored() {
     let mut app = run_with_unit("\n");
-    app.database_mut().unit_instances[0].life_state = "格納".to_string();
+    app.database_mut().unit_instances[0].life_state = src_core::LifeState::Stored;
     let stmts = event::parse("Set s Status(リオ)\n").unwrap();
     event_runtime::execute(&mut app, &stmts).unwrap();
     assert_eq!(app.script_var("s"), "格納");

@@ -180,7 +180,9 @@ fn fn_status(app: &mut App, c: &FnCall) -> Option<String> {
     // off_map から `出撃` / `待機` を自動判定、未解決なら `破棄`。
     let key = args.first()?.to_string();
     Some(match find_unit(app, &key) {
-        Some(u) if !u.life_state.is_empty() => u.life_state.clone(),
+        Some(u) if u.life_state.status_label().is_some() => {
+            u.life_state.status_label().unwrap_or_default().to_string()
+        }
         Some(u) if u.off_map => "待機".to_string(),
         Some(_) => "出撃".to_string(),
         None => "破棄".to_string(),

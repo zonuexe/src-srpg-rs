@@ -79,6 +79,53 @@ impl Party {
 }
 
 /// マップ上に置かれたユニット / Unit placed on the map.
+/// `Status()` 関数 (`ユニット情報関数.md`) に明示する「ユニット状態」。
+///
+/// セーブ上は原典どおりの文字列 (`""` / `格納` / `合体` / `離脱`)。知らない文字列は
+/// `Active` として読む。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
+pub enum LifeState {
+    /// 明示なし。`Status()` は `off_map` から `出撃` / `待機` を返す。
+    #[default]
+    Active,
+    /// 母艦に格納されている。
+    Stored,
+    /// 合体して、合体後のユニットの中に温存されている。
+    Combined,
+    /// `Leave` コマンドで戦線から離れている。
+    Left,
+}
+
+impl LifeState {
+    /// `Status()` が返す文字列。`Active` は明示なしなので `None`。
+    pub fn status_label(self) -> Option<&'static str> {
+        match self {
+            Self::Active => None,
+            Self::Stored => Some("格納"),
+            Self::Combined => Some("合体"),
+            Self::Left => Some("離脱"),
+        }
+    }
+}
+
+impl From<String> for LifeState {
+    fn from(s: String) -> Self {
+        match s.as_str() {
+            "格納" => Self::Stored,
+            "合体" => Self::Combined,
+            "離脱" => Self::Left,
+            _ => Self::Active,
+        }
+    }
+}
+
+impl From<LifeState> for String {
+    fn from(s: LifeState) -> Self {
+        s.status_label().unwrap_or_default().to_string()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UnitInstance {
     /// `GameDatabase::units` を引くキー（`UnitData.name`）。
@@ -161,19 +208,10 @@ pub struct UnitInstance {
     /// `Pilot(unit)` / `Info(...)` で参照可能で、後段の `Launch` で再配置できる。
     #[serde(default)]
     pub off_map: bool,
-    /// SRC `Status` 関数 (`Statusコマンド`/`ユニット情報関数.md`) の返値
-    /// になる「ユニット状態」。
-    ///
-    /// 既定値は空 (= `出撃` (on map) / `待機` (off_map) を `Status()` 関数側で
-    /// `off_map` から自動判定)。明示的にセットされた場合はそちらを優先:
-    /// - `格納` ─ 母艦に収納されている (SRC: 収納イベント等)
-    /// - `離脱` ─ `Leave` コマンドで戦線から離れている
-    /// - `破壊` ─ HP 0 だが unit_instances には残している
-    ///   (Destruction 後のメタ参照用、本実装は通常 unit_instances から remove するため未使用)
-    ///
-    /// 値が `破棄` のときは Status() が unit_instances 不在と同じ扱い。
+    /// `Status()` 関数に明示する「ユニット状態」([`LifeState`])。`Active` のとき
+    /// `Status()` は `off_map` から `出撃` / `待機` を判定する。
     #[serde(default)]
-    pub life_state: String,
+    pub life_state: LifeState,
     /// 思考モード文字列 (`ChangeModeコマンド`)。
     /// 既定値は空 (= `通常` 扱い)。`待機` / `固定` / 陣営名 / メインパイロット名
     /// 等が入る。AI ロジックはこの値を読んで行動パターンを変える想定。
@@ -224,7 +262,7 @@ pub struct UnitInstance {
     #[serde(default)]
     pub summoned_by: Option<String>,
     /// 母艦 (`母艦` 特殊能力) に格納しているユニットの uid 列。格納ユニットは
-    /// `off_map=true` / `life_state="格納"` / `stored_in=Some(母艦uid)`。`発進` で
+    /// `off_map=true` / `life_state=Stored` / `stored_in=Some(母艦uid)`。`発進` で
     /// 出撃させ、毎ターン HP/EN/弾/回数を回復する。
     #[serde(default)]
     pub stored_units: Vec<String>,
@@ -233,7 +271,7 @@ pub struct UnitInstance {
     #[serde(default)]
     pub stored_in: Option<String>,
     /// 合体 (`合体` 特殊能力) によりこの機 (合体形態) に取り込まれた構成ユニットの
-    /// uid 列。構成ユニットは `off_map=true` / `life_state="合体"` で温存され、`分離`
+    /// uid 列。構成ユニットは `off_map=true` / `life_state=Combined` で温存され、`分離`
     /// で盤上へ復帰する。母艦の `stored_units` とは別系統 (発進対象にしない)。
     #[serde(default)]
     pub combined_from: Vec<String>,
@@ -314,7 +352,7 @@ impl UnitInstance {
             used_sync_attack: 0,
             used_counter_attack: 0,
             off_map: false,
-            life_state: String::new(),
+            life_state: LifeState::Active,
             ai_mode: String::new(),
             current_area: String::new(),
             charged: false,
@@ -603,5 +641,28 @@ mod tests {
         let mut unit = UnitInstance::new("テスト機", "Pilot1", Party::Player, 0, 0);
         unit.morale = 0;
         assert!(unit.morale_sufficient_for_power("_unknown_power"));
+    }
+}
+
+#[cfg(test)]
+mod life_state_tests {
+    use super::LifeState;
+
+    #[test]
+    fn life_state_keeps_the_original_strings_in_saves() {
+        for (state, text) in [
+            (LifeState::Active, "\"\""),
+            (LifeState::Stored, "\"格納\""),
+            (LifeState::Combined, "\"合体\""),
+            (LifeState::Left, "\"離脱\""),
+        ] {
+            assert_eq!(serde_json::to_string(&state).unwrap(), text);
+            assert_eq!(serde_json::from_str::<LifeState>(text).unwrap(), state);
+        }
+        // 知らない文字列は明示なしとして読む。
+        assert_eq!(
+            serde_json::from_str::<LifeState>("\"破壊\"").unwrap(),
+            LifeState::Active
+        );
     }
 }
