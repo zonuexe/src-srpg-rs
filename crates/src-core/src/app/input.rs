@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// 窓の行数とクリック座標から選択肢番号を返すヒットテスト。
+type ChoiceAt = fn(usize, i32, i32) -> Option<u32>;
+
 impl App {
     /// 入力を消費して状態を進める。redraw が必要なら `true` を返す。
     /// Consume an input. Returns `true` when a redraw is required.
@@ -18,33 +21,25 @@ impl App {
                 // クリック処理: Hotpoint 付きの Menu はヒット判定で確定、
                 // それ以外 (Talk / Confirm / 普通の Menu) はクリックで Advance。
                 Input::ClickAt { x, y } => {
-                    // 反撃ウィンドウ表示中は専用ジオメトリで選択肢行をクリック判定する
+                    // 反撃ウィンドウ・武器選択窓は専用ジオメトリで行をクリック判定する
                     // (プレーン Menu とは別配置のため menu_choice_at は使えない)。
-                    if self.pending_reaction.is_some() {
-                        let n =
-                            if let Some(crate::dialog::PendingDialog::Menu { options, .. }) =
-                                &self.pending_dialog
-                            {
+                    let window_choice: Option<ChoiceAt> = match self.engine_modal_kind() {
+                        Some(super::dialog::EngineModalKind::Reaction) => {
+                            Some(crate::scene::reaction::reaction_choice_at)
+                        }
+                        Some(super::dialog::EngineModalKind::WeaponSelect) => {
+                            Some(crate::scene::weapon_select::weapon_select_choice_at)
+                        }
+                        _ => None,
+                    };
+                    if let Some(choice_at) = window_choice {
+                        let n = match &self.pending_dialog {
+                            Some(crate::dialog::PendingDialog::Menu { options, .. }) => {
                                 options.len()
-                            } else {
-                                0
-                            };
-                        return match crate::scene::reaction::reaction_choice_at(n, x, y) {
-                            Some(c) => self.respond_dialog(c),
-                            None => false,
+                            }
+                            _ => 0,
                         };
-                    }
-                    // 武器選択窓も専用ジオメトリで武器行をクリック判定する。
-                    if self.pending_weapon_select.is_some() {
-                        let n =
-                            if let Some(crate::dialog::PendingDialog::Menu { options, .. }) =
-                                &self.pending_dialog
-                            {
-                                options.len()
-                            } else {
-                                0
-                            };
-                        return match crate::scene::weapon_select::weapon_select_choice_at(n, x, y) {
+                        return match choice_at(n, x, y) {
                             Some(c) => self.respond_dialog(c),
                             None => false,
                         };

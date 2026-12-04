@@ -27,6 +27,29 @@ impl App {
         self.pending_dialog.take().is_some()
     }
 
+    /// 開いているエンジン側のサブメニュー。メニュー窓は `pending_dialog` の
+    /// `Menu` を流用して出すので、応答をどこへ回すかはここで決める。同時に
+    /// 立つことは無い想定だが、立った場合はこの並びが優先順位になる。
+    pub(crate) fn engine_modal_kind(&self) -> Option<EngineModalKind> {
+        if self.pending_spirit.is_some() {
+            Some(EngineModalKind::Spirit)
+        } else if self.pending_transform.is_some() {
+            Some(EngineModalKind::Transform)
+        } else if self.pending_ability.is_some() {
+            Some(EngineModalKind::Ability)
+        } else if self.pending_launch.is_some() {
+            Some(EngineModalKind::Launch)
+        } else if self.pending_map_weapon.is_some() {
+            Some(EngineModalKind::MapWeapon)
+        } else if self.pending_reaction.is_some() {
+            Some(EngineModalKind::Reaction)
+        } else if self.pending_weapon_select.is_some() {
+            Some(EngineModalKind::WeaponSelect)
+        } else {
+            None
+        }
+    }
+
     /// 対話 UI に応答してスクリプトを再開する。
     ///
     /// - `Talk` の場合: `choice` は無視。任意キーで進行。
@@ -34,33 +57,18 @@ impl App {
     ///
     /// 戻り値: 応答した dialog がある場合 true。
     pub fn respond_dialog(&mut self, choice: u32) -> bool {
-        // 精神コマンドのサブメニューは SP 消費 / condition 付与へ委譲。
-        if self.pending_spirit.is_some() {
-            return self.resolve_spirit(choice);
-        }
-        // 変形先サブメニューは形態変更へ委譲。
-        if self.pending_transform.is_some() {
-            return self.resolve_transform(choice);
-        }
-        // アビリティ一覧サブメニューは効果適用へ委譲。
-        if self.pending_ability.is_some() {
-            return self.resolve_ability(choice);
-        }
-        // 発進サブメニューは格納ユニットの出撃へ委譲。
-        if self.pending_launch.is_some() {
-            return self.resolve_launch(choice);
-        }
-        // マップ兵器一覧サブメニューは目標地点選択へ委譲。
-        if self.pending_map_weapon.is_some() {
-            return self.resolve_map_weapon(choice);
-        }
-        // 反撃モードのメニューは戦闘解決へ委譲 (script_var ではなく攻撃を実行)。
-        if self.pending_reaction.is_some() {
-            return self.resolve_reaction(choice);
-        }
-        // 武器選択メニューは選んだ武器で攻撃解決へ委譲。
-        if self.pending_weapon_select.is_some() {
-            return self.resolve_weapon_select(choice);
+        // エンジン自身のサブメニューは、それぞれの処理へ委譲する
+        // (script_var への代入ではなく SP 消費・攻撃解決などを行う)。
+        if let Some(kind) = self.engine_modal_kind() {
+            return match kind {
+                EngineModalKind::Spirit => self.resolve_spirit(choice),
+                EngineModalKind::Transform => self.resolve_transform(choice),
+                EngineModalKind::Ability => self.resolve_ability(choice),
+                EngineModalKind::Launch => self.resolve_launch(choice),
+                EngineModalKind::MapWeapon => self.resolve_map_weapon(choice),
+                EngineModalKind::Reaction => self.resolve_reaction(choice),
+                EngineModalKind::WeaponSelect => self.resolve_weapon_select(choice),
+            };
         }
         let Some(d) = self.pending_dialog.take() else {
             return false;
@@ -189,4 +197,23 @@ impl App {
         self.resume_after_modal();
         true
     }
+}
+
+/// エンジン自身が出すサブメニューの種類 ([`App::engine_modal_kind`])。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EngineModalKind {
+    /// 精神コマンド
+    Spirit,
+    /// 変形先
+    Transform,
+    /// アビリティ一覧
+    Ability,
+    /// 発進
+    Launch,
+    /// マップ兵器一覧
+    MapWeapon,
+    /// 反撃手段 (反撃 / 回避 / 防御)
+    Reaction,
+    /// 武器選択窓
+    WeaponSelect,
 }
