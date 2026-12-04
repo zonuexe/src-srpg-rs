@@ -378,7 +378,7 @@ impl App {
     /// **AI / 内部専用**。プレイヤーのクリック攻撃は `attack_unit_at` (状態機械経由) を使う。
     pub(super) fn attack_target(&mut self) -> bool {
         // 自動 def_mode ("") = 防御側は自動反撃 (従来挙動)。
-        self.attack_resolve_and_run(None, false, "")
+        self.execute_attack(None, false, "", AttackOptions::default())
     }
 
     /// `a` キー (Input::AttackTarget) のプレイヤー用挙動。旧来は最寄り敵を直接攻撃して
@@ -409,12 +409,13 @@ impl App {
         atk_uid: &str,
         target: (u32, u32),
         post_move: bool,
+        opts: AttackOptions,
     ) -> bool {
         let Some((ax, ay)) = self.database.unit_by_uid(atk_uid).map(|u| (u.x, u.y)) else {
             return false;
         };
         self.map_cursor = Some((ax, ay));
-        self.attack_resolve_and_run(Some(target), post_move, "")
+        self.execute_attack(Some(target), post_move, "", opts)
     }
 
     pub(super) fn move_cursor(&mut self, dir: Direction) -> bool {
@@ -757,7 +758,7 @@ impl App {
                     && self.can_attack_target(&uid, target, post_move)
                 {
                     self.begin_weapon_select(uid.clone(), target, post_move);
-                } else if self.attack_unit_at(&uid, target, post_move) {
+                } else if self.attack_unit_at(&uid, target, post_move, AttackOptions::default()) {
                     // 攻撃したら行動終了 → has_acted、メニュー閉じる。
                     self.finish_player_attack(&uid);
                 }

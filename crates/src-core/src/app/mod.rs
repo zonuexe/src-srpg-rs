@@ -379,10 +379,9 @@ pub struct App {
     /// では従来どおり同期一括処理する。transient (フロントが起動時に true へ設定)。
     #[serde(skip)]
     animate_ai: bool,
-    /// 再攻撃 (`attack_resolve_and_run` の再帰呼び出し) 中フラグ。transient。
-    /// true の呼び出しは使用イベント再発火と 3回目の再攻撃を抑止する。
+    /// 解決中の攻撃に付いた指定 ([`App::execute_attack`] が攻撃の間だけ置く)。transient。
     #[serde(skip)]
-    reattack_in_progress: bool,
+    attack_opts: battle::AttackOptions,
     /// 攻撃に加わっている合体技のパートナーの uid (原典 `SelectedPartners`)。攻撃の間だけ
     /// 持ち、`Partner` / `CountPartner` 関数とダイアログの `@パートナー` が読む。transient。
     #[serde(skip)]
@@ -417,18 +416,6 @@ pub struct App {
     /// 武器選択待機中の攻撃文脈 (Some のとき武器選択待ち)。transient。
     #[serde(skip)]
     pending_weapon_select: Option<PendingWeaponSelect>,
-    /// プレイヤーが反撃武器選択で選んだ反撃武器 (0-based)。`try_counterattack` が
-    /// `take()` して 1 回だけ使い、無効/未設定なら自動選定にフォールバック。transient。
-    #[serde(skip)]
-    forced_counter_weapon: Option<usize>,
-    /// 反撃メニューで「援護防御：使用しない」を選んだ (原典 `UseSupportGuard = False`)。
-    /// その攻撃の解決中だけ立てる。transient。
-    #[serde(skip)]
-    support_guard_declined: bool,
-    /// 武器選択で「援護攻撃：使用しない」を選んだ (原典 `UseSupportAttack = False`)。
-    /// その攻撃の解決中だけ立てる。transient。
-    #[serde(skip)]
-    support_attack_declined: bool,
     /// 精神コマンドのサブメニュー選択待ち文脈 (Some のとき発動待ち)。transient。
     #[serde(skip)]
     pending_spirit: Option<PendingSpirit>,
@@ -733,6 +720,7 @@ mod map_attack;
 mod pilot_message;
 mod reaction;
 mod save;
+use battle::AttackOptions;
 pub use save::{LoadSource, RuntimePrefs};
 mod script_flow;
 mod spirit;
@@ -788,7 +776,7 @@ impl App {
             talk_pages_speaker: String::new(),
             wait_clock: 0.0,
             animate_ai: false,
-            reattack_in_progress: false,
+            attack_opts: battle::AttackOptions::default(),
             selected_partners: Vec::new(),
             ai_runner: None,
             animate_battle: false,
@@ -798,9 +786,6 @@ impl App {
             pending_reaction: None,
             weapon_window_enabled: true,
             pending_weapon_select: None,
-            forced_counter_weapon: None,
-            support_guard_declined: false,
-            support_attack_declined: false,
             pending_spirit: None,
             pending_transform: None,
             pending_ability: None,

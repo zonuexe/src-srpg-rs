@@ -48,7 +48,7 @@ impl App {
             .unwrap_or(false);
         if disabled {
             self.set_cursor_to_uid(&atk_uid);
-            self.attack_resolve_and_run(Some(tile), false, "");
+            self.execute_attack(Some(tile), false, "", AttackOptions::default());
             return;
         }
         // チャージ中は強制防御 (プロンプト無し)。
@@ -59,7 +59,7 @@ impl App {
             .unwrap_or(false);
         if charging {
             self.set_cursor_to_uid(&atk_uid);
-            self.attack_resolve_and_run(Some(tile), false, "防御");
+            self.execute_attack(Some(tile), false, "防御", AttackOptions::default());
             return;
         }
         self.show_reaction_prompt(atk_uid, def_uid, tile, true);
@@ -221,9 +221,15 @@ impl App {
                 }
             }
         }
-        self.support_guard_declined = !pr.use_support_guard;
-        self.attack_resolve_and_run(Some(pr.target_tile), false, &mode);
-        self.support_guard_declined = false;
+        self.execute_attack(
+            Some(pr.target_tile),
+            false,
+            &mode,
+            AttackOptions {
+                decline_support_guard: !pr.use_support_guard,
+                ..AttackOptions::default()
+            },
+        );
         // ランナーは pending_dialog が消えたので次 tick で継続する。
         true
     }
@@ -344,7 +350,7 @@ impl App {
             .map(|d| d.weapons.iter().map(|w| w.name.clone()).collect())
             .unwrap_or_default();
         if names.is_empty() {
-            if self.attack_unit_at(&atk_uid, target, post_move) {
+            if self.attack_unit_at(&atk_uid, target, post_move, AttackOptions::default()) {
                 self.finish_player_attack(&atk_uid);
             }
             return;
@@ -510,22 +516,30 @@ impl App {
         self.pending_dialog = None;
         if let Some(cc) = pws.counter {
             // 反撃武器選択: 選んだ武器を反撃武器に固定し、主攻撃を「反撃」で解決する
-            // (try_counterattack が forced_counter_weapon を take して使う)。
-            self.forced_counter_weapon = Some(widx - 1);
-            self.support_guard_declined = !cc.use_support_guard;
             self.set_cursor_to_uid(&cc.main_atk_uid);
-            self.attack_resolve_and_run(Some(cc.main_target), false, "反撃");
-            self.forced_counter_weapon = None;
-            self.support_guard_declined = false;
+            self.execute_attack(
+                Some(cc.main_target),
+                false,
+                "反撃",
+                AttackOptions {
+                    counter_weapon: Some(widx - 1),
+                    decline_support_guard: !cc.use_support_guard,
+                    ..AttackOptions::default()
+                },
+            );
             return true;
         }
         // 通常攻撃: 選んだ武器を固定して攻撃 (1回限り; 終了後に W キー設定へ戻す)。
-        let prev = self.selected_weapon_idx;
-        self.selected_weapon_idx = widx;
-        self.support_attack_declined = pws.use_support_attack == Some(false);
-        let attacked = self.attack_unit_at(&pws.atk_uid, pws.target, pws.post_move);
-        self.support_attack_declined = false;
-        self.selected_weapon_idx = prev;
+        let attacked = self.attack_unit_at(
+            &pws.atk_uid,
+            pws.target,
+            pws.post_move,
+            AttackOptions {
+                weapon: Some(widx),
+                decline_support_attack: pws.use_support_attack == Some(false),
+                ..AttackOptions::default()
+            },
+        );
         if attacked {
             self.finish_player_attack(&pws.atk_uid);
         }

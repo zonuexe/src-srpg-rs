@@ -99,7 +99,39 @@ impl GuardPick {
     }
 }
 
+/// 1 回の攻撃に付く指定。呼び出し側が [`App::execute_attack`] に渡し、攻撃を
+/// 解決している間だけ `App::attack_opts` に置く (援護・反撃の判定が読む)。
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct AttackOptions {
+    /// 攻撃武器 (1 始まり)。`None` なら W キーの選択 (`selected_weapon_idx`、0 = 自動)。
+    pub weapon: Option<usize>,
+    /// 「援護攻撃：使用しない」(原典 `UseSupportAttack = False`)。
+    pub decline_support_attack: bool,
+    /// 「援護防御：使用しない」(原典 `UseSupportGuard = False`)。
+    pub decline_support_guard: bool,
+    /// プレイヤーが選んだ反撃武器 (0 始まり)。反撃で `take()` して 1 回だけ使い、
+    /// 無効なら自動選定にフォールバックする。
+    pub counter_weapon: Option<usize>,
+    /// 再攻撃の 2 回目。使用・攻撃・攻撃後イベントの再発火と 3 回目の再攻撃を抑止する。
+    pub reattack: bool,
+}
+
 impl App {
+    /// カーソル上のユニットで攻撃する。`opts` は攻撃の間だけ有効で、終われば元に戻す。
+    /// 引数の意味は [`App::attack_resolve_and_run`] を参照。
+    pub(super) fn execute_attack(
+        &mut self,
+        desired_target: Option<(u32, u32)>,
+        post_move: bool,
+        def_mode: &str,
+        opts: AttackOptions,
+    ) -> bool {
+        let prev = std::mem::replace(&mut self.attack_opts, opts);
+        let attacked = self.attack_resolve_and_run(desired_target, post_move, def_mode);
+        self.attack_opts = prev;
+        attacked
+    }
+
     /// 攻撃の本体。`desired_target` が `Some(tile)` ならそのタイルの敵を対象に、
     /// `None` なら射程内最寄り敵を対象に攻撃を実行する。`post_move` は移動後攻撃
     /// (Ｐ属性制限) かどうか。
@@ -108,15 +140,15 @@ impl App {
     /// - `""` / `"反撃"`: 通常命中・ダメージ＋反撃 (自動反撃と同じ)。
     /// - `"回避"`: 命中率 ×0.5、反撃なし。
     /// - `"防御"`: ダメージ ×0.5、反撃なし。
-    pub(super) fn attack_resolve_and_run(
+    fn attack_resolve_and_run(
         &mut self,
         desired_target: Option<(u32, u32)>,
         post_move: bool,
         def_mode: &str,
     ) -> bool {
-        // 再攻撃 (VB5 begin ループ) の再帰呼び出しか。`reattack_in_progress` で受け渡し、
-        // この呼び出し内では使用イベント再発火と 3回目の再攻撃を抑止する。
-        let is_reattack = self.reattack_in_progress;
+        // 再攻撃 (VB5 begin ループ) の再帰呼び出しか。この呼び出し内では使用イベント
+        // 再発火と 3回目の再攻撃を抑止する。
+        let is_reattack = self.attack_opts.reattack;
         if self.scene != Scene::MapView {
             return false;
         }
@@ -149,11 +181,12 @@ impl App {
             return false;
         };
 
-        // 攻撃武器の固定指定 (selected_weapon_idx: 0=自動)。所有権ある複製にする。
-        let forced_weapon = if self.selected_weapon_idx == 0 {
+        // 攻撃武器の固定指定 (0=自動)。所有権ある複製にする。
+        let weapon_num = self.attack_opts.weapon.unwrap_or(self.selected_weapon_idx);
+        let forced_weapon = if weapon_num == 0 {
             None
         } else {
-            atk_unit.weapons.get(self.selected_weapon_idx - 1).cloned()
+            atk_unit.weapons.get(weapon_num - 1).cloned()
         };
         // SRC `Charge` フラグで Ｃ 属性武器が解禁される。
         let atk_charged = self.database.unit_instances[atk_idx].charged;
@@ -369,7 +402,7 @@ impl App {
         // 「援護攻撃：使用しない」を選んだときと合体技では援護攻撃しない。踊らされている
         // ユニットの攻撃も援護しない。
         let supporter_uid = (!is_reattack
-            && !self.support_attack_declined
+            && !self.attack_opts.decline_support_attack
             && !weapon.class.contains('合')
             && !self.database.unit_instances[atk_idx].has_condition("踊り"))
         .then(|| self.look_for_support_attack(atk_idx, Some(def_idx)))
@@ -696,7 +729,7 @@ impl App {
         // 再攻撃 (原典 `Unit.Attack` の `EndAttack`): 1 回の攻撃の中の繰り返しなので、
         // 本線攻撃の直後、同時援護攻撃・反撃・援護攻撃より前に行う。双方が生存し、合体技
         // でなく、同じ武器がまだ使えて射程内なら、再攻撃 技能 / 再属性 / SP効果「再攻撃」の
-        // 判定で 1 回だけもう一度攻撃する。再帰呼び出しは `reattack_in_progress` で
+        // 判定で 1 回だけもう一度攻撃する。再帰呼び出しは `AttackOptions::reattack` で
         // 使用・攻撃・攻撃後イベントの再発火と 3 回目の再攻撃を抑止する。
         if !is_reattack && !defender_killed && !weapon.class.contains('合') {
             let def_here = self
@@ -710,17 +743,18 @@ impl App {
                         self.database.unit_instances[ai].x,
                         self.database.unit_instances[ai].y,
                     ));
-                    // 原典の再攻撃は同じ武器 `w` を使う。
-                    let prev_weapon =
-                        std::mem::replace(&mut self.selected_weapon_idx, atk_weapon_num);
-                    self.reattack_in_progress = true;
+                    // 原典の再攻撃は同じ武器 `w` を使う。反撃武器などの指定は引き継ぐ
+                    // (2 回目で使い切った反撃武器は 1 回目に戻さない)。
+                    let prev = self.attack_opts;
+                    self.attack_opts.weapon = Some(atk_weapon_num);
+                    self.attack_opts.reattack = true;
                     self.attack_resolve_and_run(
                         Some((def_inst.x, def_inst.y)),
                         post_move,
                         def_mode,
                     );
-                    self.reattack_in_progress = false;
-                    self.selected_weapon_idx = prev_weapon;
+                    self.attack_opts.weapon = prev.weapon;
+                    self.attack_opts.reattack = prev.reattack;
                 }
             }
         }
@@ -2227,7 +2261,7 @@ impl App {
     ) -> Option<GuardPick> {
         let def_party = self.database.unit_instances[def_idx].party;
         let support_guard = (|| {
-            if self.support_guard_declined || def_party == self.turn.phase.party() {
+            if self.attack_opts.decline_support_guard || def_party == self.turn.phase.party() {
                 return None;
             }
             let (expected, statuses) = self.strike_preview(atk_idx, def_idx, setup, kind);
@@ -2622,7 +2656,7 @@ impl App {
         let dist = combat::manhattan((dx, dy), target);
         // プレイヤーが反撃武器選択で武器を指定していれば優先 (1 回限り。射程内 + 発射可能
         // でなければ自動選定へフォールバック)。
-        let forced = self.forced_counter_weapon.take().and_then(|idx| {
+        let forced = self.attack_opts.counter_weapon.take().and_then(|idx| {
             def_unit
                 .weapons
                 .get(idx)
@@ -2831,7 +2865,7 @@ impl App {
                     && self.rolls_reattack(ci, &def_pilot, &atk_pilot, &weapon)
                 {
                     self.push_message(format!("{} の再攻撃！", def_pilot.nickname));
-                    self.forced_counter_weapon = Some(weapon_num - 1);
+                    self.attack_opts.counter_weapon = Some(weapon_num - 1);
                     self.counter_strike(dx, dy, target, true, false);
                 }
             }
