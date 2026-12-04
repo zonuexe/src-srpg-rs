@@ -10,7 +10,7 @@ impl App {
     /// Consume an input. Returns `true` when a redraw is required.
     pub fn handle_input(&mut self, input: Input) -> bool {
         // 対話 UI が出ているうちは、それ以外の入力は喰わず dialog 操作のみ。
-        if self.pending_dialog.is_some() {
+        if self.pending_dialog().is_some() {
             return match input {
                 // Talk: 任意キーで進行。Confirm: Yes (0)。
                 Input::Advance | Input::DialogYes | Input::AttackTarget | Input::EndPhase => {
@@ -24,16 +24,16 @@ impl App {
                     // 反撃ウィンドウ・武器選択窓は専用ジオメトリで行をクリック判定する
                     // (プレーン Menu とは別配置のため menu_choice_at は使えない)。
                     let window_choice: Option<ChoiceAt> = match self.engine_modal_kind() {
-                        Some(super::dialog::EngineModalKind::Reaction) => {
+                        Some(crate::modal::EngineModalKind::Reaction) => {
                             Some(crate::scene::reaction::reaction_choice_at)
                         }
-                        Some(super::dialog::EngineModalKind::WeaponSelect) => {
+                        Some(crate::modal::EngineModalKind::WeaponSelect) => {
                             Some(crate::scene::weapon_select::weapon_select_choice_at)
                         }
                         _ => None,
                     };
                     if let Some(choice_at) = window_choice {
-                        let n = match &self.pending_dialog {
+                        let n = match self.pending_dialog() {
                             Some(crate::dialog::PendingDialog::Menu { options, .. }) => {
                                 options.len()
                             }
@@ -58,7 +58,7 @@ impl App {
                             prompt,
                             options,
                             ..
-                        }) = &self.pending_dialog
+                        }) = self.pending_dialog()
                         {
                             Some(crate::scene::dialog::menu_choice_at(
                                 prompt,
@@ -91,7 +91,7 @@ impl App {
                     if self.respond_dialog_right_click() {
                         true
                     } else if matches!(
-                        self.pending_dialog,
+                        self.pending_dialog(),
                         Some(crate::dialog::PendingDialog::Menu { .. })
                     ) {
                         self.respond_dialog(0)
@@ -498,7 +498,7 @@ impl App {
     /// 等が Configuration 画面に重なって操作不能になる (クリックは pending_dialog に
     /// 吸われる) ため。
     pub fn enter_configuration(&mut self) {
-        if self.pending_dialog.is_some() || self.has_script_context() {
+        if self.pending_dialog().is_some() || self.has_script_context() {
             return;
         }
         self.scene = Scene::Configuration;

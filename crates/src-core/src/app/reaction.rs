@@ -116,7 +116,7 @@ impl App {
             labels: options.clone(),
             use_support_guard,
         }));
-        self.set_pending_dialog(crate::dialog::PendingDialog::Menu {
+        self.set_engine_menu(crate::dialog::PendingDialog::Menu {
             prompt: format!("{nick} 反撃手段を選択"),
             options,
             var_name: String::new(),
@@ -164,7 +164,7 @@ impl App {
         let Some(pr) = take_engine_modal!(self, Reaction) else {
             return false;
         };
-        self.pending_dialog = None; // 反撃メニューを閉じる
+        self.engine_menu = None; // 反撃メニューを閉じる
         let idx = choice as usize;
         let mode = if idx >= 1 && idx <= pr.modes.len() {
             pr.modes[idx - 1].clone()
@@ -316,7 +316,7 @@ impl App {
             counter: None,
             use_support_attack,
         }));
-        self.set_pending_dialog(crate::dialog::PendingDialog::Menu {
+        self.set_engine_menu(crate::dialog::PendingDialog::Menu {
             prompt: "武器選択".to_string(),
             options: names,
             var_name: String::new(),
@@ -354,7 +354,7 @@ impl App {
             }),
             use_support_attack: None,
         }));
-        self.set_pending_dialog(crate::dialog::PendingDialog::Menu {
+        self.set_engine_menu(crate::dialog::PendingDialog::Menu {
             prompt: "反撃武器選択".to_string(),
             options: names,
             var_name: String::new(),
@@ -423,7 +423,7 @@ impl App {
         };
         let Some(atk_idx) = self.database.idx_by_uid(&pws.atk_uid) else {
             self.engine_modal = None;
-            self.pending_dialog = None;
+            self.engine_menu = None;
             return false;
         };
         let widx = choice as usize; // 1-based 武器番号
@@ -434,8 +434,7 @@ impl App {
         if let Some(on) = pws.use_support_attack.filter(|_| widx == weapon_count + 1) {
             // 援護攻撃の切り替え行: 使用する/しない を入れ替えて窓を継続する。
             let label = PendingWeaponSelect::support_attack_label(!on);
-            if let Some(crate::dialog::PendingDialog::Menu { options, .. }) =
-                &mut self.pending_dialog
+            if let Some(crate::dialog::PendingDialog::Menu { options, .. }) = &mut self.engine_menu
             {
                 if let Some(last) = options.last_mut() {
                     *last = label;
@@ -459,7 +458,7 @@ impl App {
             return true; // 無効選択 → 窓を継続
         }
         self.engine_modal = None;
-        self.pending_dialog = None;
+        self.engine_menu = None;
         if let Some(cc) = pws.counter {
             // 反撃武器選択: 選んだ武器を反撃武器に固定し、主攻撃を「反撃」で解決する
             self.set_cursor_to_uid(&cc.main_atk_uid);
@@ -496,7 +495,7 @@ impl App {
     /// 目標を選び直せるようにする。
     pub(super) fn cancel_weapon_select(&mut self) -> bool {
         if take_engine_modal!(self, WeaponSelect).is_some() {
-            self.pending_dialog = None;
+            self.engine_menu = None;
             true
         } else {
             false

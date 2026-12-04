@@ -371,7 +371,7 @@ impl App {
             entries,
             snapshot,
         }));
-        self.set_pending_dialog(crate::dialog::PendingDialog::Menu {
+        self.set_engine_menu(crate::dialog::PendingDialog::Menu {
             prompt: format!("{nick} マップ攻撃"),
             options,
             var_name: String::new(),
@@ -387,7 +387,7 @@ impl App {
         let Some(pm) = take_engine_modal!(self, MapWeapon) else {
             return false;
         };
-        self.pending_dialog = None;
+        self.engine_menu = None;
         let i = choice as usize;
         if i == 0 || i > pm.entries.len() {
             self.return_to_unit_menu(&pm.uid, pm.snapshot);
@@ -452,7 +452,7 @@ impl App {
 
     /// マップアビリティ (`Ｍ全` 以外) の目標地点選択を始める。
     pub(super) fn begin_map_ability_target(&mut self, caster: &str, ability_idx: usize) {
-        self.pending_dialog = None;
+        self.engine_menu = None;
         self.command_menu = None;
         self.action_mode = crate::command_menu::ActionMode::MapAbilitySelect {
             caster: caster.to_string(),

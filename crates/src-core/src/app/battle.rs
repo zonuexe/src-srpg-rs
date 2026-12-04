@@ -1370,7 +1370,7 @@ impl App {
         if !self.animate_battle || !self.settings.battle_animation {
             return false;
         }
-        if self.has_script_context() || self.pending_dialog.is_some() {
+        if self.has_script_context() || self.pending_dialog().is_some() {
             return false;
         }
         let calls = self.resolve_battle_anim_calls(atk_unit_data_name, weapon, hit);

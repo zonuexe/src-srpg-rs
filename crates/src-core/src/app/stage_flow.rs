@@ -664,7 +664,7 @@ impl App {
             // 演出は中断しない。
             let scenario_handles_victory =
                 self.stage_defines_label("全滅 敵") || self.stage_defines_label("全滅 中立");
-            let idle = self.pending_dialog.is_none()
+            let idle = self.pending_dialog().is_none()
                 && !self.has_script_context()
                 && self.script.flow.is_empty()
                 && self.script.event_queue.is_empty();

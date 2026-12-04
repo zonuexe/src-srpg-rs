@@ -258,8 +258,8 @@ struct SeparationLanding {
     host: String,
 }
 
-/// エンジン自身が出すサブメニューの選択待ち。メニュー窓は `pending_dialog` の
-/// `Menu` を流用して出し、応答は [`App::respond_dialog`] がここへ回す。
+/// エンジン自身が出すサブメニューの選択待ち。メニュー窓は `engine_menu` に置き、
+/// 応答は [`App::respond_dialog`] がここへ回す。
 #[derive(Debug, Clone)]
 enum EngineModal {
     Spirit(PendingSpirit),
@@ -316,7 +316,8 @@ pub struct App {
     stage_state: crate::stage::StageState,
     /// ステージ簡易説明（元 SRC `Briefing` 命令で設定）。
     briefing: String,
-    /// 表示中の対話 UI（Talk / Confirm）。`None` ならモーダル無し。
+    /// スクリプトが出して応答を待っている対話 UI (Talk / Confirm / Input / Menu)。
+    /// エンジン自身のサブメニューは `engine_menu` に置く。
     #[serde(default)]
     pending_dialog: Option<crate::dialog::PendingDialog>,
     /// 全ロード済み .eve を集約したスクリプトライブラリ。
@@ -408,6 +409,10 @@ pub struct App {
     /// 発進・マップ兵器・反撃手段・武器選択)。同時に 2 つは開かない。transient。
     #[serde(skip)]
     engine_modal: Option<EngineModal>,
+    /// `engine_modal` の窓 (表示用の `Menu`)。スクリプトの `pending_dialog` とは
+    /// 別に持ち、セーブしない (選択待ちの文脈 `engine_modal` もセーブしないため)。
+    #[serde(skip)]
+    engine_menu: Option<crate::dialog::PendingDialog>,
     /// スクリプト (`Quickload` / `Restart` / ゲームオーバー コンティニュー) が要求した
     /// 再ロード用 JSON。`core` は `self` を置換できないため、フロントエンドが
     /// [`App::take_pending_reload`] で取り出し `App::load_save(json, LoadSource::Snapshot)` で置換
@@ -654,6 +659,7 @@ impl App {
             auto_counter: false,
             weapon_window_enabled: true,
             engine_modal: None,
+            engine_menu: None,
             pending_reload: None,
             wall_clock_ms: 0.0,
             intermission_commands: Vec::new(),
@@ -1205,7 +1211,11 @@ impl App {
     /// 現在のモーダルゲート状態 (`ModalGate`) を読み出す。
     /// `pending_dialog` / `pending_timer` の組合せから純粋関数で導出する。
     pub fn modal_gate(&self) -> crate::modal::ModalGate {
-        crate::modal::classify(self.pending_dialog.as_ref(), self.pending_timer)
+        crate::modal::classify(
+            self.engine_modal_kind(),
+            self.pending_dialog.as_ref(),
+            self.pending_timer,
+        )
     }
 
     /// 1 フレーム分の時間を進める（アニメーション補間）。`dt_secs` は秒数。

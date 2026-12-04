@@ -260,7 +260,9 @@ impl Harness {
                     }
                     match gate {
                         ModalGate::Open => unreachable!(),
-                        ModalGate::Dialog(_) | ModalGate::DialogOverTimer { .. } => {
+                        ModalGate::Engine(_)
+                        | ModalGate::Dialog(_)
+                        | ModalGate::DialogOverTimer { .. } => {
                             self.app.respond_dialog(0);
                         }
                         ModalGate::Timer(_) => {

@@ -66,7 +66,7 @@ impl App {
         kind: crate::command_menu::SupportKind,
     ) {
         use crate::command_menu::ActionMode;
-        self.pending_dialog = None;
+        self.engine_menu = None;
         self.command_menu = None;
         self.action_mode = ActionMode::SupportTarget {
             caster: caster.to_string(),
@@ -182,7 +182,7 @@ impl App {
             uid: uid.to_string(),
             forms: forms.clone(),
         }));
-        self.set_pending_dialog(crate::dialog::PendingDialog::Menu {
+        self.set_engine_menu(crate::dialog::PendingDialog::Menu {
             prompt: format!("{nick} 変形先を選択"),
             options: forms,
             var_name: String::new(),
@@ -228,7 +228,7 @@ impl App {
         let Some(pt) = take_engine_modal!(self, Transform) else {
             return false;
         };
-        self.pending_dialog = None;
+        self.engine_menu = None;
         let idx = choice as usize;
         if idx == 0 || idx > pt.forms.len() {
             self.reopen_unit_menu_for(&pt.uid);
@@ -407,7 +407,7 @@ impl App {
             uid: uid.to_string(),
             entries,
         }));
-        self.set_pending_dialog(crate::dialog::PendingDialog::Menu {
+        self.set_engine_menu(crate::dialog::PendingDialog::Menu {
             prompt: format!("{nick} アビリティ"),
             options,
             var_name: String::new(),
@@ -422,7 +422,7 @@ impl App {
         let Some(pa) = take_engine_modal!(self, Ability) else {
             return false;
         };
-        self.pending_dialog = None;
+        self.engine_menu = None;
         let i = choice as usize;
         if i == 0 || i > pa.entries.len() {
             self.reopen_unit_menu_for(&pa.uid);
@@ -460,7 +460,7 @@ impl App {
     /// 射程≥1 アビリティの対象選択モードを開始する。
     pub(super) fn begin_ability_target(&mut self, caster: &str, ability_idx: usize) {
         use crate::command_menu::ActionMode;
-        self.pending_dialog = None;
+        self.engine_menu = None;
         self.command_menu = None;
         self.action_mode = ActionMode::AbilityTarget {
             caster: caster.to_string(),
@@ -907,7 +907,7 @@ impl App {
             carrier: carrier_uid.to_string(),
             stored,
         }));
-        self.set_pending_dialog(crate::dialog::PendingDialog::Menu {
+        self.set_engine_menu(crate::dialog::PendingDialog::Menu {
             prompt: "発進させるユニットを選択".to_string(),
             options,
             var_name: String::new(),
@@ -922,7 +922,7 @@ impl App {
         let Some(pl) = take_engine_modal!(self, Launch) else {
             return false;
         };
-        self.pending_dialog = None;
+        self.engine_menu = None;
         let i = choice as usize;
         if i == 0 || i > pl.stored.len() {
             self.reopen_unit_menu_for(&pl.carrier);

@@ -129,7 +129,7 @@ impl App {
             uid: uid.to_string(),
             commands,
         }));
-        self.set_pending_dialog(crate::dialog::PendingDialog::Menu {
+        self.set_engine_menu(crate::dialog::PendingDialog::Menu {
             prompt: format!("{nick} 精神コマンド (SP {remaining})"),
             options,
             var_name: String::new(),
@@ -147,7 +147,7 @@ impl App {
         let Some(ps) = take_engine_modal!(self, Spirit) else {
             return false;
         };
-        self.pending_dialog = None; // サブメニューを閉じる
+        self.engine_menu = None; // サブメニューを閉じる
         let idx = choice as usize;
         if idx == 0 || idx > ps.commands.len() {
             // キャンセル: ユニットメニューを再表示。
@@ -481,7 +481,7 @@ impl App {
         kind: SpiritTargetKind,
     ) {
         use crate::command_menu::ActionMode;
-        self.pending_dialog = None;
+        self.engine_menu = None;
         self.command_menu = None;
         let target_enemy = kind == SpiritTargetKind::SingleEnemy;
         self.action_mode = ActionMode::SpiritTarget {

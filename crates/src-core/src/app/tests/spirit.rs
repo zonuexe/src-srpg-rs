@@ -458,3 +458,51 @@ fn sacrifice_special_power_makes_selected_ally_a_substitute() {
         "みがわり の身代わりが選んだ味方 Ally でない"
     );
 }
+
+#[test]
+fn engine_submenu_is_its_own_gate_and_is_not_saved() {
+    use crate::command_menu::{MenuActionId, UnitMenuItem};
+    use crate::data::pilot::SpiritCommand;
+    let mut app = App::new();
+    enter_mapview_with_demo_map(&mut app);
+    place_player_unit(&mut app, "Hero", 2, 6);
+    app.database_mut().register_unit(crate::UnitInstance::new(
+        "Hero",
+        "PILOT",
+        crate::Party::Enemy,
+        10,
+        10,
+    ));
+    app.set_stage_state(crate::stage::StageState::Battle);
+    let uid = give_spirit_commands(
+        &mut app,
+        vec![SpiritCommand {
+            name: "集中".into(),
+            cost: Some(20),
+            level: 1,
+        }],
+        47,
+    );
+    let pos = {
+        let u = app.database().unit_by_uid(&uid).unwrap();
+        (u.x, u.y)
+    };
+    app.open_unit_menu(pos);
+    app.execute_menu_action(MenuActionId::Unit(UnitMenuItem::Spirit));
+
+    // 窓は表示されるが、スクリプトの対話ではなくエンジンのゲートとして見える。
+    assert!(matches!(
+        app.pending_dialog(),
+        Some(crate::dialog::PendingDialog::Menu { .. })
+    ));
+    assert_eq!(
+        app.modal_gate(),
+        crate::modal::ModalGate::Engine(crate::modal::EngineModalKind::Spirit)
+    );
+
+    // 選択待ちの文脈はセーブしないので、窓も一緒に消える
+    // (以前は窓だけが残り、選ぶとスクリプトの経路へ落ちていた)。
+    let restored = App::from_save_json(&app.to_save_json().unwrap()).unwrap();
+    assert!(restored.pending_dialog().is_none());
+    assert_eq!(restored.modal_gate(), crate::modal::ModalGate::Open);
+}

@@ -102,7 +102,7 @@ impl App {
     /// フロントエンドが `window.__srcDebug()` 経由で吸い出して
     /// シナリオ進行の詰まり箇所を診断する。
     pub fn debug_summary(&self) -> String {
-        let dialog = match &self.pending_dialog {
+        let dialog = match self.pending_dialog() {
             None => "none".to_string(),
             Some(crate::dialog::PendingDialog::Talk { speaker, .. }) => {
                 format!("Talk({speaker})")

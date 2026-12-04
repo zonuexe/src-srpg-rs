@@ -43,7 +43,7 @@ impl App {
             return false;
         }
         // modal (ターンイベントの Talk / 反撃プロンプト) や Wait タイマ中は待機。
-        if self.pending_dialog.is_some() || self.pending_timer.is_some() {
+        if self.pending_dialog().is_some() || self.pending_timer.is_some() {
             return false;
         }
         // 移動/戦闘演出の再生中は次の 1 体を動かさず、演出を見せきってから進める。

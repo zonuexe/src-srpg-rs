@@ -3206,7 +3206,7 @@ fn support_attack_kill_rewards_main_attacker() {
 /// 「使用しない」にして攻撃すると援護攻撃しない。
 #[test]
 fn weapon_select_offers_support_attack_toggle() {
-    let last_option = |app: &App| match &app.pending_dialog {
+    let last_option = |app: &App| match app.pending_dialog() {
         Some(crate::dialog::PendingDialog::Menu { options, .. }) => options.last().cloned(),
         _ => None,
     };

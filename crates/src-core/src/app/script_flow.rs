@@ -57,7 +57,7 @@ impl App {
         let mut steps: usize = 0;
         const DRAIN_STEP_LIMIT: usize = 256;
         while self.script.script_ctx.is_none()
-            && self.pending_dialog.is_none()
+            && self.pending_dialog().is_none()
             && self.pending_timer.is_none()
         {
             steps += 1;

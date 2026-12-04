@@ -3,13 +3,19 @@
 use super::*;
 
 impl App {
-    /// 表示中の対話 UI（`Talk` / `Confirm`）。
+    /// 表示中の対話窓。エンジンのサブメニューが開いていればそれ
+    /// ([`Self::respond_dialog`] が先に回す側)、無ければスクリプトの対話。
     pub fn pending_dialog(&self) -> Option<&crate::dialog::PendingDialog> {
-        self.pending_dialog.as_ref()
+        self.engine_menu.as_ref().or(self.pending_dialog.as_ref())
     }
 
     pub(crate) fn set_pending_dialog(&mut self, d: crate::dialog::PendingDialog) {
         self.pending_dialog = Some(d);
+    }
+
+    /// エンジンのサブメニューの窓を出す (`engine_modal` と対で使う)。
+    pub(super) fn set_engine_menu(&mut self, d: crate::dialog::PendingDialog) {
+        self.engine_menu = Some(d);
     }
 
     /// Talk の段階表示 (`:`) の残りページを設定する。`speaker` は継続ページ共通の
@@ -27,9 +33,9 @@ impl App {
         self.pending_dialog.take().is_some()
     }
 
-    /// 開いているエンジン側のサブメニューの種類。メニュー窓は `pending_dialog` の
-    /// `Menu` を流用して出すので、応答をどこへ回すかはここで決める。
-    pub(crate) fn engine_modal_kind(&self) -> Option<EngineModalKind> {
+    /// 開いているエンジン側のサブメニューの種類。応答をどこへ回すかはここで決める。
+    pub(crate) fn engine_modal_kind(&self) -> Option<crate::modal::EngineModalKind> {
+        use crate::modal::EngineModalKind;
         Some(match self.engine_modal.as_ref()? {
             EngineModal::Spirit(_) => EngineModalKind::Spirit,
             EngineModal::Transform(_) => EngineModalKind::Transform,
@@ -51,6 +57,7 @@ impl App {
         // エンジン自身のサブメニューは、それぞれの処理へ委譲する
         // (script_var への代入ではなく SP 消費・攻撃解決などを行う)。
         if let Some(kind) = self.engine_modal_kind() {
+            use crate::modal::EngineModalKind;
             return match kind {
                 EngineModalKind::Spirit => self.resolve_spirit(choice),
                 EngineModalKind::Transform => self.resolve_transform(choice),
@@ -188,23 +195,4 @@ impl App {
         self.resume_after_modal();
         true
     }
-}
-
-/// エンジン自身が出すサブメニューの種類 ([`App::engine_modal_kind`])。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum EngineModalKind {
-    /// 精神コマンド
-    Spirit,
-    /// 変形先
-    Transform,
-    /// アビリティ一覧
-    Ability,
-    /// 発進
-    Launch,
-    /// マップ兵器一覧
-    MapWeapon,
-    /// 反撃手段 (反撃 / 回避 / 防御)
-    Reaction,
-    /// 武器選択窓
-    WeaponSelect,
 }
