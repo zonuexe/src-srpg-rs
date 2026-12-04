@@ -399,8 +399,8 @@ impl App {
     ///
     /// MapView では **何もしない**。原典 SRC にはステージ進行をユーザの Enter
     /// 押下でゲートする仕様が無く（[`スタートイベント.md`] 参照）、
-    /// `Briefing → Sortie → Battle` は [`Self::auto_progress_stage_state_if_idle`]
-    /// が idle 時に自動進行させる。`Victory` / `Defeat` も独自オーバーレイと
+    /// `Briefing → Sortie → Battle` はステージを起動した側が積む継続
+    /// (`FlowCont::AfterStageFileRun` / `AfterStartEvent`) が自動で進める。`Victory` / `Defeat` も独自オーバーレイと
     /// Enter→タイトルのゲートを持たず、勝利/敗北/Ending ラベルの発火に委ねる。
     pub(super) fn advance(&mut self) -> bool {
         match self.scene {

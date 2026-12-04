@@ -24,13 +24,11 @@ impl App {
     }
 
     /// モーダル (対話・タイマー) が解けたあとにスクリプトを再開し、完了していれば
-    /// 継続を消化する。インターミッションのサブコマンドとステージ進行の自動遷移も
-    /// ここで拾う。
+    /// 継続を消化する。ステージ進行やメニュー復帰は、起動した側が積んだ継続
+    /// (`FlowCont`) が担う (docs/FLOW_REDESIGN.md)。
     pub(crate) fn resume_after_modal(&mut self) {
         let _ = crate::event_runtime::resume(self);
         self.on_script_completed();
-        self.return_from_intermission_subcommand_if_idle();
-        self.auto_progress_stage_state_if_idle();
     }
 
     /// スクリプト完了通知 (docs/FLOW_REDESIGN.md §2.1)。
@@ -198,13 +196,7 @@ impl App {
                 self.begin_phase(crate::Phase::Player);
                 self.center_view_on_first_player_unit();
             }
-            FlowCont::ReturnToIntermissionMenu => {
-                self.intermission_running = false;
-                self.scene = Scene::Intermission;
-                self.intermission_mode = IntermissionMode::Menu;
-                self.script_overlay.clear();
-                self.hotpoints.clear();
-            }
+            FlowCont::ReturnToIntermissionMenu => self.return_to_intermission_menu(),
             FlowCont::AfterStageFileRun => {
                 // `Continue` ループバック (ステージファイルが `次ステージ` を
                 // 再予約した) 場合はインターミッションに留まる。

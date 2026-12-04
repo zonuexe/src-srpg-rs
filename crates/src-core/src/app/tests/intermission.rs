@@ -567,30 +567,30 @@ Exit\n";
 }
 
 #[test]
-fn auto_progress_starts_battle_even_with_intermission_commands() {
+fn stage_file_run_starts_battle_even_with_intermission_commands() {
     // 回帰テスト: musou 系インターミッション制シナリオで `Continue` チェイン後に
     // 本編 (MapView / Briefing) へ入ると、`IntermissionCommand` が登録済みでも
-    // auto_progress が Battle まで進め、マップ未ロードならデフォルト 15×15
-    // マップが生成されること。手動 Enter 進行を撤去した後の停止バグの再発防止。
+    // `FlowCont::AfterStageFileRun` が Battle まで進め、マップ未ロードなら
+    // デフォルト 15×15 マップが生成されること。
+    let stage = crate::data::event::parse("Set 本編 1\n").unwrap();
     let mut app = App::new();
-    // musou 系は `Stage` コマンドを使わないため stage 表示名は空のまま、
-    // 本編突入は `Continue` チェイン (advance_to_next_stage) 経由で
-    // current_stage_file が立つことで判定する。該当ファイルは未登録なので
-    // ラベル発火は no-op だが current_stage_file は設定される。
-    app.set_script_var("次ステージ".to_string(), "東方夢想伝01.eve".to_string());
-    let _ = app.advance_to_next_stage();
-    app.set_scene(Scene::MapView);
-    assert!(app.stage().is_empty());
+    app.script_library_mut()
+        .append_with_name(&stage, "東方夢想伝01.eve");
     // プロローグで登録されたインターミッションコマンドはステージ突入後も残る。
     app.push_intermission_command(
         "プラクティス".to_string(),
         "Lib/プラクティス.eve".to_string(),
     );
-    assert_eq!(app.stage_state(), crate::stage::StageState::Briefing);
+    app.set_scene(Scene::MapView);
     assert!(app.database().map.is_none());
 
-    app.auto_progress_stage_state_if_idle();
+    // musou 系は `Stage` コマンドを使わないため stage 表示名は空のまま。
+    app.set_script_var("次ステージ".to_string(), "東方夢想伝01.eve".to_string());
+    assert!(app.advance_to_next_stage());
+    app.on_script_completed();
 
+    assert!(app.stage().is_empty());
+    assert_eq!(app.script_var("本編"), "1");
     assert_eq!(
         app.stage_state(),
         crate::stage::StageState::Battle,

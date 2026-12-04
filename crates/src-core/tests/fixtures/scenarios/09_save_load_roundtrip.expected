@@ -1,7 +1,7 @@
 == scene ==
 scene = Title
 stage = セーブ往復
-stage_state = Battle
+stage_state = Briefing
 turn = 1 / Player
 money = 0
 briefing = 
@@ -12,10 +12,8 @@ pending_dialog = None
 pending_timer = None
 pending_audio = 0
 
-== messages (3) ==
+== messages (1) ==
 [0] saved
-[1] 出撃準備フェーズ
-[2] ターン 1 開始: 味方フェーズ
 
 == vars (3) ==
 chapter = 3

@@ -308,7 +308,7 @@ impl App {
             && self.script.flow.last() == Some(&crate::flow::FlowCont::ReturnToIntermissionMenu)
         {
             self.script.flow.pop();
-            self.return_from_intermission_subcommand_if_idle();
+            self.return_to_intermission_menu();
         }
     }
 
@@ -471,23 +471,13 @@ impl App {
         self.push_message(format!("{src_name} と {dst_name} の搭乗を入れ替えました"));
     }
 
-    /// (dialog / timer / 中断コンテキスト) なら何もしない。
-    ///
-    /// `respond_dialog` / `respond_dialog_text` / `tick` の resume 後に
-    /// 呼ばれ、サブコマンドの Exit を検出してメニューに復帰させる。
-    pub(crate) fn return_from_intermission_subcommand_if_idle(&mut self) {
-        if !self.intermission_running {
-            return;
-        }
-        let idle = self.script.script_ctx.is_none()
-            && self.pending_dialog.is_none()
-            && self.pending_timer.is_none();
-        if idle {
-            self.intermission_running = false;
-            self.scene = Scene::Intermission;
-            self.intermission_mode = IntermissionMode::Menu;
-            self.script_overlay.clear();
-            self.hotpoints.clear();
-        }
+    /// インターミッションのサブコマンドを終えてメニューへ戻す
+    /// (`FlowCont::ReturnToIntermissionMenu` の本体)。
+    pub(super) fn return_to_intermission_menu(&mut self) {
+        self.intermission_running = false;
+        self.scene = Scene::Intermission;
+        self.intermission_mode = IntermissionMode::Menu;
+        self.script_overlay.clear();
+        self.hotpoints.clear();
     }
 }

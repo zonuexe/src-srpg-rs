@@ -1,7 +1,9 @@
 # ゲーム進行アーキテクチャ再設計案 — 「idle 推定」から「明示的継続」へ
 
 状態: **Phase 1 実装済み / Phase 2 一部実装済み**（§4 参照。2026-06-10）。
-Phase 2 残り（idle 述語 shim の削除＝実機検証後）と Phase 3 は未着手。
+2026-12: idle 述語 shim（`auto_progress_stage_state_if_idle` /
+`return_from_intermission_subcommand_if_idle`）を削除し、進行は継続のみで駆動する。
+Phase 2 の残り（勝敗遷移の継続化・`StageState` の表示専用化）と Phase 3 は未着手。
 対象: `crates/src-core` の大域進行制御（シーン/ステージ/イベント再開/インターミッション/AI）。
 
 ---
@@ -245,9 +247,12 @@ pub enum WaitKind {
 
 残り:
 
-- 実機（スパロボ戦記 84MB / musou202 / 温泉旅館）のブラウザ通し検証後、
-  `auto_progress_stage_state_if_idle` / `return_from_intermission_subcommand_if_idle`
-  shim を削除（archive ロード末尾のブートストラップ継続 push が前提）。
+- ~~idle 述語 shim の削除~~ **済（2026-12）**。`resume_after_modal` は resume と
+  継続の消化だけを行う。shim 無しで落ちたのは shim を直接呼ぶ単体テストと、
+  `Stage` コマンドだけの合成フィクスチャ (`09_save_load_roundtrip`、継続を積む
+  起動経路を通らない) の 2 件で、サンプルシナリオの通しテスト
+  (`sample_scenario_smoke.rs`) は無変更で通った。スパロボ戦記 / musou202 /
+  温泉旅館のブラウザ通し確認は未実施（手元にアーカイブが無い）。
 - 勝敗 → インターミッション/次ステージ遷移の継続化、`StageState` の表示専用化。
 
 1. `start_scenario` → `AfterPrologue` → `AfterStartEvent` → `AfterTurnEvent` の

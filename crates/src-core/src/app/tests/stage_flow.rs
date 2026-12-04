@@ -320,7 +320,7 @@ fn start_scenario_resets_state_and_enters_mapview() {
     assert_eq!(app.scene(), Scene::MapView);
     // 原典 SRC: Prologue → Start → Battle が自動進行する。
     // `Prologue` ラベルが script_library に未登録 (App::new() のまま) なので、
-    // start_scenario 後に auto_progress_stage_state_if_idle が走り Battle へ。
+    // start_scenario が積んだ AfterStageFileRun 継続が Battle へ進める。
     assert_eq!(app.stage_state(), crate::stage::StageState::Battle);
     assert_eq!(app.stage(), "テストステージ");
     assert_eq!(app.turn().number, 1);
