@@ -224,6 +224,14 @@ impl App {
                     self.begin_battle();
                 }
             }
+            FlowCont::AfterAnnihilationEvent => {
+                if self.stage_state == crate::stage::StageState::Battle
+                    && !self.hostile_alive()
+                    && self.player_alive()
+                {
+                    self.game_clear();
+                }
+            }
             FlowCont::LoadNextStage => {
                 // 原典: IsScenarioFinished → StartScenario(次ステージ)。
                 // 予約が無ければ no-op (シナリオ完結)。
@@ -242,6 +250,14 @@ impl App {
     }
 
     /// flow 継続を積む (event_runtime / オーケストレーション用)。
+    /// 直前に積んだ継続 `cont` を取り下げる (起動が空振りしたとき用)。先頭が
+    /// `cont` でなければ何もしない。
+    pub(crate) fn pop_flow_cont(&mut self, cont: crate::flow::FlowCont) {
+        if self.script.flow.last() == Some(&cont) {
+            self.script.flow.pop();
+        }
+    }
+
     pub(crate) fn push_flow_cont(&mut self, cont: crate::flow::FlowCont) {
         self.script.flow.push(cont);
     }

@@ -629,11 +629,7 @@ impl App {
             return;
         }
         // off_map (Escape 退避中) のユニットは勝敗判定から除外。
-        let player_alive = self
-            .database
-            .unit_instances
-            .iter()
-            .any(|u| u.party == crate::Party::Player && !u.off_map);
+        let player_alive = self.player_alive();
         // 味方全滅 = 敗北。敵/中立の生死に関わらず確実に発火する。
         //
         // 旧実装は「味方も敵も全滅 → 引き分けで無処理」で early return しており、
@@ -647,32 +643,35 @@ impl App {
         }
         // 勝利判定: 味方に敵対する陣営 (敵 + 中立) が全滅したか。中立を勝利条件に
         // 含めないと、敵対中立が残るのに早期勝利してしまう。
-        let hostile_alive =
-            self.database.unit_instances.iter().any(|u| {
-                !u.off_map && matches!(u.party, crate::Party::Enemy | crate::Party::Neutral)
-            });
+        let hostile_alive = self.hostile_alive();
         if !hostile_alive {
-            // シナリオの `全滅 敵` / `全滅 中立` ハンドラは破壊イベント経由
-            // (`fire_destruction_labels` → `fire_total_annihilation_if_any`) で発火する。
-            // それが勝利演出 (Talk) や次ステージ (Continue) を出していれば「idle ではない」
-            // ので組込み勝利は発火しない (委譲)。
-            //
-            // 逆に、ハンドラが無い / 空 / 進行を解決しないために **敵全滅 & Battle のまま
-            // idle** (dialog / script / flow / event_queue いずれも無し) になった場合は、
-            // 組込み `game_clear` (= `クリア` / `Victory` 発火) を呼んで soft-lock を防ぐ。
-            // 旧実装は `全滅 敵` 定義時に無条件委譲し、ハンドラが進行させないと敵全滅後も
-            // Battle のまま詰んでいた (実機報告: 東方夢想伝01)。idle 判定で進行中の勝利
-            // 演出は中断しない。
+            // シナリオが `全滅 敵` / `全滅 中立` を定義していれば勝利はそのハンドラに
+            // 任せる。ハンドラが進行を解決しなかったときの組込み勝利は、全滅イベントと
+            // 一緒に積む継続 (`FlowCont::AfterAnnihilationEvent`) がイベントの完了後に
+            // 判定する。
             let scenario_handles_victory =
                 self.stage_defines_label("全滅 敵") || self.stage_defines_label("全滅 中立");
-            let idle = self.pending_dialog().is_none()
-                && !self.has_script_context()
-                && self.script.flow.is_empty()
-                && self.script.event_queue.is_empty();
-            if !scenario_handles_victory || idle {
+            if !scenario_handles_victory {
                 self.game_clear();
             }
         }
+    }
+
+    /// 味方が盤上に 1 体でも残っているか (退避中 `off_map` は除く)。
+    pub(super) fn player_alive(&self) -> bool {
+        self.database
+            .unit_instances
+            .iter()
+            .any(|u| u.party == crate::Party::Player && !u.off_map)
+    }
+
+    /// 味方に敵対する陣営 (敵 + 中立) が盤上に残っているか。中立を含めないと、
+    /// 敵対中立が残るのに早期勝利してしまう。
+    pub(super) fn hostile_alive(&self) -> bool {
+        self.database
+            .unit_instances
+            .iter()
+            .any(|u| !u.off_map && matches!(u.party, crate::Party::Enemy | crate::Party::Neutral))
     }
 
     /// 配置済み (on_map) の最初の味方ユニットへカーソルを置き、ビューをスクロール

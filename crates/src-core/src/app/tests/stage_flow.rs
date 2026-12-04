@@ -153,13 +153,11 @@ fn defeat_without_gameover_label_offers_continue_then_title() {
     assert!(!app2.pending_game_over);
 }
 
-#[test]
-fn enemy_wipe_with_unresolving_zenmetsu_falls_back_to_game_clear() {
+/// `全滅 敵` ハンドラだけがある章で敵を最後の 1 体まで倒した状態を作る。
+fn app_with_annihilation_handler(handler: &str) -> App {
     use crate::stage::StageState;
-    // `全滅 敵` ハンドラはあるが空 (進行を解決しない) シナリオ。敵全滅後に idle なら
-    // 組込み game_clear で救済し、`クリア` を発火して Victory へ進む (実機報告: 東方夢想伝01)。
-    let stage =
-        crate::data::event::parse("全滅 敵:\nExit\nクリア:\nSet クリア発火 1\nExit\n").unwrap();
+    let src = format!("全滅 敵:\n{handler}\nExit\nクリア:\nSet クリア発火 1\nExit\n");
+    let stage = crate::data::event::parse(&src).unwrap();
     let mut app = App::new();
     app.script_library_mut()
         .append_with_name(&stage, "stage.eve");
@@ -173,17 +171,44 @@ fn enemy_wipe_with_unresolving_zenmetsu_falls_back_to_game_clear() {
             1,
             1,
         ));
+    app
+}
+
+/// 敵を撃破して破壊・全滅イベントを出す (盤面からは除いたあと)。
+fn destroy_last_enemy(app: &mut App) {
+    crate::event_runtime::fire_destruction_labels(app, "E", "U_E", crate::Party::Enemy);
     app.check_victory();
+}
+
+#[test]
+fn enemy_wipe_with_unresolving_zenmetsu_falls_back_to_game_clear() {
+    use crate::stage::StageState;
+    // `全滅 敵` ハンドラはあるが空 (進行を解決しない) シナリオ。イベントの完了後に
+    // 組込み game_clear で救済し、`クリア` を発火して Victory へ進む (実機報告: 東方夢想伝01)。
+    let mut app = app_with_annihilation_handler("");
+    destroy_last_enemy(&mut app);
     assert_eq!(
         app.stage_state(),
         StageState::Victory,
-        "全滅敵 が解決しない idle 状態は game_clear で救済"
+        "全滅敵 が解決しないときは game_clear で救済"
     );
     assert_eq!(
         app.script_var("クリア発火"),
         "1",
         "game_clear が クリア を発火"
     );
+}
+
+#[test]
+fn annihilation_handler_finishes_before_builtin_victory() {
+    use crate::stage::StageState;
+    // ハンドラが Talk で止まっているあいだは勝利にしない。応答して完了してから。
+    let mut app = app_with_annihilation_handler("Talk 艦長\n敵は全滅した\nEnd");
+    destroy_last_enemy(&mut app);
+    assert!(app.pending_dialog().is_some());
+    assert_eq!(app.stage_state(), StageState::Battle);
+    assert!(app.respond_dialog(0));
+    assert_eq!(app.stage_state(), StageState::Victory);
 }
 
 /// 現章に当該ステージイベントが無い場合は **何も発火しない** (別章へ漏れない)。
