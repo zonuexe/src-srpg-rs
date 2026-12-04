@@ -473,19 +473,13 @@ impl App {
                 cover.cover_message(pick.label(), &def_pilot.nickname)
             } else {
                 // 通常ダメージ: defender が受ける (防御選択時は applied_damage で半減済)。
-                // 不死身: 撃破させないよう被ダメージをキャップ (サンプルの「不死身で
-                // 耐える→損傷率 50% で回復＆不死身解除」演出を成立させる)。
-                // バリア吸収 (B): 防御側が バリアLv* を持てば 1000×Lv を吸収。
-                let applied_damage =
-                    self.apply_barrier_absorb(def_idx, atk_idx, &weapon.class, applied_damage);
-                // アクティブフィールド (B): 確率発動の 500×Lv 吸収。
-                let applied_damage =
-                    self.apply_active_field_absorb(def_idx, atk_idx, &weapon.class, applied_damage);
-                // シールド防御 (B): 防御側が Ｓ防御+シールドを持てば被ダメージ半減。
-                let applied_damage =
-                    self.apply_shield_defense(def_idx, &weapon.class, applied_damage);
-                let applied_damage =
-                    self.cap_damage_for_immortal(def_idx, def_unit.hp, applied_damage);
+                let applied_damage = self.absorb_damage(
+                    def_idx,
+                    atk_idx,
+                    &weapon.class,
+                    def_unit.hp,
+                    applied_damage,
+                );
                 let def_old_dmg = self.database.unit_instances[def_idx].damage;
                 self.database.unit_instances[def_idx].damage += applied_damage;
                 let remaining = def_unit.hp - self.database.unit_instances[def_idx].damage;
@@ -1178,10 +1172,7 @@ impl App {
             ));
             return;
         }
-        let dmg = self.apply_barrier_absorb(def_idx, atk_idx, &weapon.class, strike.damage);
-        let dmg = self.apply_active_field_absorb(def_idx, atk_idx, &weapon.class, dmg);
-        let dmg = self.apply_shield_defense(def_idx, &weapon.class, dmg);
-        let dmg = self.cap_damage_for_immortal(def_idx, def_unit.hp, dmg);
+        let dmg = self.absorb_damage(def_idx, atk_idx, &weapon.class, def_unit.hp, strike.damage);
         let u = &mut self.database.unit_instances[def_idx];
         u.damage = (u.damage + dmg).max(0);
         let destroyed = u.damage >= def_unit.hp;
@@ -1319,6 +1310,24 @@ impl App {
         true
     }
 
+    /// 命中後、損傷に加える前の軽減 (原典 `Unit.Damage` の前段)。順序は
+    /// バリア (1000×Lv 吸収) → アクティブフィールド (確率発動の 500×Lv 吸収) →
+    /// シールド防御 (Ｓ防御+シールドで半減) → 不死身 (撃破させない上限)。
+    /// `target` が被弾側、`attacker` が攻撃側、`max_hp` は被弾側の最大 HP。
+    pub(super) fn absorb_damage(
+        &mut self,
+        target: usize,
+        attacker: usize,
+        weapon_class: &str,
+        max_hp: i64,
+        dmg: i64,
+    ) -> i64 {
+        let dmg = self.apply_barrier_absorb(target, attacker, weapon_class, dmg);
+        let dmg = self.apply_active_field_absorb(target, attacker, weapon_class, dmg);
+        let dmg = self.apply_shield_defense(target, weapon_class, dmg);
+        self.cap_damage_for_immortal(target, max_hp, dmg)
+    }
+
     /// `不死身` (撃破阻止): `target_idx` が不死身なら、与ダメージを HP が 10 未満に
     /// ならないようキャップして返す (C# `Unit.attack.cs` の てかげん/不死身 と同一)。
     /// 通常攻撃・援護攻撃・援護防御・反撃の全ダメージ経路で共通に使う。
@@ -1436,10 +1445,7 @@ impl App {
         let sub_max_hp = self
             .database
             .effective_max_hp(&self.database.unit_instances[sub_idx]);
-        let dmg = self.apply_barrier_absorb(sub_idx, atk_idx, &weapon.class, dmg);
-        let dmg = self.apply_active_field_absorb(sub_idx, atk_idx, &weapon.class, dmg);
-        let dmg = self.apply_shield_defense(sub_idx, &weapon.class, dmg);
-        let dmg = self.cap_damage_for_immortal(sub_idx, sub_max_hp, dmg);
+        let dmg = self.absorb_damage(sub_idx, atk_idx, &weapon.class, sub_max_hp, dmg);
         // 吸収 (負のダメージ) は回復として扱い、損傷は 0 未満にしない。
         let old_dmg = self.database.unit_instances[sub_idx].damage;
         let new_dmg = (old_dmg + dmg).max(0);
@@ -2011,11 +2017,7 @@ impl App {
                 covered = true;
                 0
             } else {
-                // バリア/アクティブフィールド/シールド吸収 → 不死身キャップ。
-                let dmg = self.apply_barrier_absorb(def_idx, sup_idx, &weapon.class, dmg);
-                let dmg = self.apply_active_field_absorb(def_idx, sup_idx, &weapon.class, dmg);
-                let dmg = self.apply_shield_defense(def_idx, &weapon.class, dmg);
-                self.cap_damage_for_immortal(def_idx, def_unit.hp, dmg)
+                self.absorb_damage(def_idx, sup_idx, &weapon.class, def_unit.hp, dmg)
             };
             let def_old_dmg = self.database.unit_instances[def_idx].damage;
             self.database.unit_instances[def_idx].damage += dmg;
@@ -2709,12 +2711,8 @@ impl App {
                 covered = true;
                 0
             } else {
-                // バリア/アクティブフィールド/シールド吸収 → 不死身キャップ
-                // (反撃の攻撃側は def_idx)。
-                let d = self.apply_barrier_absorb(atk_idx, def_idx, &weapon.class, counter_dmg);
-                let d = self.apply_active_field_absorb(atk_idx, def_idx, &weapon.class, d);
-                let d = self.apply_shield_defense(atk_idx, &weapon.class, d);
-                self.cap_damage_for_immortal(atk_idx, atk_unit.hp, d)
+                // 反撃の攻撃側は def_idx。
+                self.absorb_damage(atk_idx, def_idx, &weapon.class, atk_unit.hp, counter_dmg)
             };
             let atk_old_dmg = self.database.unit_instances[atk_idx].damage;
             self.database.unit_instances[atk_idx].damage += counter_dmg;
