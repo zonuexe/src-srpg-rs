@@ -2,7 +2,7 @@
 //!
 //! 攻撃側が目標を確定した後・解決前に、使用武器を選ぶ (オリジナル SRC 武器選択窓)。
 //! `animate_battle`(UI モード) かつ「武器選択ウィンドウ」設定が ON のときに
-//! [`crate::App::weapon_select_window_data`] で構築する。front (src-web) は
+//! [`weapon_select_window_data`] で構築する。front (src-web) は
 //! `attacker` / `defender` のタイル位置から戦闘 HUD を解決し、各武器を表に描く。
 //!
 //! クリック当たり判定は [`weapon_select_choice_at`] と描画ジオメトリを
