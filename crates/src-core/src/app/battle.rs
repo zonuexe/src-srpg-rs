@@ -164,6 +164,13 @@ impl App {
         self.apply_combat_morale_skills(attacker, target, true);
     }
 
+    /// カーソル上の自勢力ユニットで、射程内の最寄りの敵対ユニットを攻撃する
+    /// (防御側は自動反撃)。**AI / 内部専用**。プレイヤーのクリック攻撃は
+    /// `attack_unit_at` (状態機械経由) を使う。
+    pub(super) fn attack_target(&mut self) -> bool {
+        self.execute_attack(None, false, "", AttackOptions::default())
+    }
+
     /// カーソル上のユニットで攻撃する。`opts` は攻撃の間だけ有効で、終われば元に戻す。
     /// 引数の意味は [`App::attack_resolve_and_run`] を参照。
     pub(super) fn execute_attack(

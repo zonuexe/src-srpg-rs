@@ -861,87 +861,6 @@ impl App {
         }
     }
 
-    /// `unit_idx` が `wd` (武器データ) を今発射できるか (残弾・EN・必要気力)。実行時資源を見る。
-    /// 該当 UnitWeapon が無い (未 populate) 場合は弾無制限とみなす (= 既存テストへ無影響)。
-    /// 武器の必要技能 / 必要条件 ((念力Lv3) 形式の括弧条件) を満たすか。資源 (EN/弾/
-    /// 気力) は判定しない使用「資格」のみのゲート。強制武器選択時にも必須。
-    pub(crate) fn weapon_skill_ok(
-        &self,
-        unit_idx: usize,
-        wd: &crate::data::unit::WeaponData,
-    ) -> bool {
-        let u = &self.database.unit_instances[unit_idx];
-        crate::necessary_skill::weapon_usable_by(wd, u, &self.database)
-    }
-
-    pub(crate) fn weapon_firable(
-        &self,
-        unit_idx: usize,
-        wd: &crate::data::unit::WeaponData,
-    ) -> bool {
-        // 合体技はパートナーの揃う地点が要る (原典 `IsWeaponAvailable` の「合体技の処理」)。
-        self.weapon_firable_base(unit_idx, wd)
-            && (!wd.class.contains('合') || self.combination_attack_available(unit_idx, wd))
-    }
-
-    /// `weapon_firable` から合体技のパートナー判定を除いたもの (パートナー側の判定用)。
-    pub(crate) fn weapon_firable_base(
-        &self,
-        unit_idx: usize,
-        wd: &crate::data::unit::WeaponData,
-    ) -> bool {
-        // イベントコマンド `Disable` で封印されている。
-        if self.is_disabled(&self.database.unit_instances[unit_idx], &wd.name) {
-            return false;
-        }
-        // 必要技能 / 必要条件 (使用資格)。
-        if !self.weapon_skill_ok(unit_idx, wd) {
-            return false;
-        }
-        let u = &self.database.unit_instances[unit_idx];
-        // 必要気力。
-        if wd.necessary_morale > 0 && u.morale < wd.necessary_morale {
-            return false;
-        }
-        // EN (術・技・ＥＮ消費減少 で減った消費量)。
-        let max_en = self.database.effective_max_en(u);
-        if max_en - u.en_consumed < self.weapon_en_cost(unit_idx, wd) {
-            return false;
-        }
-        // 霊力消費攻撃は霊力が 5×レベル 以上必要。
-        let plana_need = combat::class_level(&wd.class, "霊")
-            .filter(|_| combat::class_has(&wd.class, "霊"))
-            .or_else(|| combat::class_level(&wd.class, "プ"))
-            .unwrap_or(0.0);
-        if f64::from(u.plana) < plana_need * 5.0 {
-            return false;
-        }
-        // 属性使用不能 (剋 属性・沈黙)・攻撃不能・瀕死時限定・使用禁止・自動チャージ中。
-        if !self.weapon_unsealed(unit_idx, wd) {
-            return false;
-        }
-        // 資金消費攻撃は資金が足りなければ使えない (味方のみ)。
-        if u.party == crate::Party::Player
-            && combat::class_has(&wd.class, "銭")
-            && self.money < self.weapon_money_cost(unit_idx, wd)
-        {
-            return false;
-        }
-        // 残弾 (有限弾のみ)。武器を名前で unit_data → index 解決し、該当 UnitWeapon を見る。
-        if let Some(di) = self
-            .database
-            .unit_by_name(&u.unit_data_name)
-            .and_then(|d| d.weapons.iter().position(|w| w.name == wd.name))
-        {
-            if let Some(uw) = u.weapons.iter().find(|w| w.weapon_index == di) {
-                if !uw.has_ammo() {
-                    return false;
-                }
-            }
-        }
-        true
-    }
-
     /// 能力 (武器・アビリティ) `name` が `Disable` で封印されているか (原典 `IsDisabled`)。
     /// 全ユニット共通の `Disable(<name>)` と、ユニット名 (ユニットデータ名) 指定の
     /// `Disable(<ユニット名>,<name>)` を見る。
@@ -1113,7 +1032,7 @@ impl App {
     }
 
     /// 資金消費攻撃 (銭) で払う資金 (修理費の 10×レベル%、レベル省略は 10%)。
-    fn weapon_money_cost(&self, idx: usize, wd: &crate::data::unit::WeaponData) -> i64 {
+    pub(super) fn weapon_money_cost(&self, idx: usize, wd: &crate::data::unit::WeaponData) -> i64 {
         let u = &self.database.unit_instances[idx];
         let value = self
             .database
@@ -1126,7 +1045,7 @@ impl App {
     /// 原典 `IsWeaponAvailable` のうち、状態と属性で使えなくなる条件を満たしていないか:
     /// 属性使用不能 (剋 属性)・攻撃不能・沈黙 (術・音)・瀕死時限定 (瀕)・使用禁止 (禁)・
     /// 自動チャージ中 (Ａ。同じ「共」レベルの武器・アビリティが充填中のときも)。
-    fn weapon_unsealed(&self, idx: usize, wd: &crate::data::unit::WeaponData) -> bool {
+    pub(super) fn weapon_unsealed(&self, idx: usize, wd: &crate::data::unit::WeaponData) -> bool {
         let u = &self.database.unit_instances[idx];
         let class = &wd.class;
         const SEALS: [(&str, &str); 8] = [

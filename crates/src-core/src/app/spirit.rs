@@ -550,3 +550,14 @@ fn default_spirit_cost(name: &str) -> i32 {
         _ => 0,
     }
 }
+
+impl App {
+    /// ユニット `idx` が精神コマンド効果 `effect` (`識別攻撃` / `隠れ身` 等) の下にあるか。
+    /// 効果は付いている精神コマンド (状態) の sp.txt の効果名で判定する。
+    pub(super) fn unit_under_spirit_effect(&self, idx: usize, effect: &str) -> bool {
+        self.database.unit_instances[idx]
+            .conditions
+            .iter()
+            .any(|c| self.spirit_has_effect(&c.name, effect))
+    }
+}

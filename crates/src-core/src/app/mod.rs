@@ -719,6 +719,7 @@ mod spirit;
 mod stage_flow;
 mod unit_commands;
 mod vfs;
+mod weapon_rules;
 
 impl Default for App {
     fn default() -> Self {
