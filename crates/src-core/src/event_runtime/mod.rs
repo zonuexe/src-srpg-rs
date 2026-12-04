@@ -1516,14 +1516,7 @@ fn find_unit<'a>(app: &'a App, key: &str) -> Option<&'a UnitInstance> {
 }
 
 fn parse_party_label(s: &str) -> Option<crate::Party> {
-    match s {
-        "Player" | "味方" => Some(crate::Party::Player),
-        "Enemy" | "敵" => Some(crate::Party::Enemy),
-        "Neutral" | "中立" => Some(crate::Party::Neutral),
-        // SRC 正準は "ＮＰＣ"。"友軍"/"Allied" は旧移植の後方互換エイリアス。
-        "NPC" | "ＮＰＣ" | "Allied" | "友軍" => Some(crate::Party::Npc),
-        _ => None,
-    }
+    crate::Party::from_label(s)
 }
 
 /// `PaintString` の引数を解析して (x, y, text) を返す。
@@ -1745,16 +1738,7 @@ fn parse_i64_at(s: &str, line: usize) -> Result<i64, ScriptError> {
 /// 引数は評価済み (`GetArgAsString`) で渡る。未定義の名前は名前自身になるので、
 /// `Create 味方 …` のような定数指定は影響を受けない。
 fn parse_party(s: &str, line: usize) -> Result<Party, ScriptError> {
-    let resolved = s.to_string();
-    match resolved.as_str() {
-        "Player" | "味方" => Ok(Party::Player),
-        // ＮＰＣ はコンピューター操作のプレイヤー側陣営。SRC 正準名は "ＮＰＣ"。
-        // "友軍"/"Allied" は旧移植の後方互換エイリアス。
-        "NPC" | "ＮＰＣ" | "Allied" | "友軍" => Ok(Party::Npc),
-        "Enemy" | "敵" => Ok(Party::Enemy),
-        "Neutral" | "中立" => Ok(Party::Neutral),
-        _ => Err(err(line, &format!("Party 値が不正: {resolved:?}"))),
-    }
+    Party::from_label(s).ok_or_else(|| err(line, &format!("Party 値が不正: {s:?}")))
 }
 
 fn err(line_num: usize, message: &str) -> ScriptError {

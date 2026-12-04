@@ -49,13 +49,7 @@ impl App {
                             None => false,
                         };
                     }
-                    let is_hotpoint_menu = matches!(
-                        self.pending_dialog,
-                        Some(crate::dialog::PendingDialog::Menu {
-                            store_value: true,
-                            ..
-                        })
-                    ) && !self.hotpoints.is_empty();
+                    let is_hotpoint_menu = self.awaits_hotpoint_click();
                     if is_hotpoint_menu {
                         // ヒットすれば確定、外したら無反応 (キャンセルではない)
                         self.try_hotpoint_click(x, y)

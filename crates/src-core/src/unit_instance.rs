@@ -33,6 +33,18 @@ pub enum Party {
 }
 
 impl Party {
+    /// スクリプト・データ上の陣営名を読む。SRC の正準名は `味方` / `ＮＰＣ` / `敵` /
+    /// `中立`。英語名と `友軍` / `Allied` は旧移植の後方互換エイリアス。
+    pub fn from_label(s: &str) -> Option<Self> {
+        match s {
+            "Player" | "味方" => Some(Self::Player),
+            "NPC" | "ＮＰＣ" | "Allied" | "友軍" => Some(Self::Npc),
+            "Enemy" | "敵" => Some(Self::Enemy),
+            "Neutral" | "中立" => Some(Self::Neutral),
+            _ => None,
+        }
+    }
+
     pub const fn short_label(self) -> &'static str {
         match self {
             Self::Player => "味",

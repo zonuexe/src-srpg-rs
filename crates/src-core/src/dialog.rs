@@ -60,6 +60,19 @@ pub enum PendingDialog {
 }
 
 impl PendingDialog {
+    /// `Wait Click` + `Hotpoint` の待ち (`Menu { store_value: true }` で Hotpoint が
+    /// 1 つ以上ある) か。このときプレイヤーはキャンバス上の Hotpoint を直接クリック
+    /// して選ぶので、メニュー窓は描かない。
+    pub fn awaits_hotpoint(&self, hotpoints: &[crate::event_runtime::HotpointEntry]) -> bool {
+        matches!(
+            self,
+            Self::Menu {
+                store_value: true,
+                ..
+            }
+        ) && !hotpoints.is_empty()
+    }
+
     /// 簡易ラベル（デバッグ表示用）。
     pub const fn kind(&self) -> &'static str {
         match self {

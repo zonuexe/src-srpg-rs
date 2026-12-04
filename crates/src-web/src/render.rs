@@ -136,13 +136,8 @@ pub fn draw_scene(
         // Wait Click + Hotpoint 経由で生成された Menu (`store_value=true`) は、
         // ユーザがキャンバス上の Hotpoint を直接クリックして選ぶ前提なので、
         // ダイアログオーバーレイを描画しないでおく。
-        if let src_core::PendingDialog::Menu {
-            store_value: true, ..
-        } = d
-        {
-            if !hotpoints.is_empty() {
-                return;
-            }
+        if d.awaits_hotpoint(hotpoints) {
+            return;
         }
         draw_dialog_overlay(ctx, d, assets, database);
     }

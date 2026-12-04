@@ -647,14 +647,9 @@ pub struct IntermissionCommandEntry {
 /// `*ユニットコマンド` の対象指定 (`味方` / `敵` / 空 等) がこのユニットの
 /// 勢力に合致するか。ユニット名指定 (`ナデシコ` 等) は本実装では非対応 (false)。
 fn custom_command_targets_party(target: &str, party: crate::Party) -> bool {
-    use crate::Party;
     match target.trim() {
         "" | "全" | "全て" => true,
-        "味方" | "Player" => party == Party::Player,
-        "敵" | "Enemy" => party == Party::Enemy,
-        "中立" | "Neutral" => party == Party::Neutral,
-        "ＮＰＣ" | "NPC" | "友軍" | "Allied" => party == Party::Npc,
-        _ => false,
+        t => crate::Party::from_label(t) == Some(party),
     }
 }
 
@@ -1076,17 +1071,18 @@ impl App {
         self.hotpoints.clear();
     }
 
+    /// `Wait Click` + `Hotpoint` の待ちか ([`crate::dialog::PendingDialog::awaits_hotpoint`])。
+    pub fn awaits_hotpoint_click(&self) -> bool {
+        self.pending_dialog
+            .as_ref()
+            .is_some_and(|d| d.awaits_hotpoint(&self.hotpoints))
+    }
+
     /// `pending_dialog` が Menu（Hotpoint 経由）の場合に canvas クリック座標を
     /// Hotpoint 矩形と当たり判定し、ヒットしたら対応するメニュー番号で確定する。
     /// ヒットしなかった場合は `false` を返して入力を消費しない。
     fn try_hotpoint_click(&mut self, x: i32, y: i32) -> bool {
-        if !matches!(
-            self.pending_dialog,
-            Some(crate::dialog::PendingDialog::Menu { .. })
-        ) {
-            return false;
-        }
-        if self.hotpoints.is_empty() {
+        if !self.awaits_hotpoint_click() {
             return false;
         }
         // 後から登録された Hotpoint が手前にあると見做し、逆順で hit-test。

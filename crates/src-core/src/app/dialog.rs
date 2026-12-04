@@ -149,13 +149,7 @@ impl App {
         // 対象は Hotpoint 付き `Wait Click` (store_value Menu + hotpoints) と、
         // 描画なしの `WaitClick` のみ。Talk / Confirm / Ask / Input は右クリックを
         // 無視する (左クリック判定 `is_hotpoint_menu` と同じ条件で線引き)。
-        let is_hotpoint_menu = matches!(
-            self.pending_dialog,
-            Some(crate::dialog::PendingDialog::Menu {
-                store_value: true,
-                ..
-            })
-        ) && !self.hotpoints.is_empty();
+        let is_hotpoint_menu = self.awaits_hotpoint_click();
         let is_wait_click = matches!(
             self.pending_dialog,
             Some(crate::dialog::PendingDialog::WaitClick)
