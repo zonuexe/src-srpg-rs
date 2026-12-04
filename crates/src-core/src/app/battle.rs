@@ -934,23 +934,27 @@ impl App {
             dmg_levels.atk_increase = 0.0;
             dmg_levels.def_increase_taken = 0.0;
         }
-        let preview = combat::predict_with_status_terrain(
-            atk_pilot,
-            atk_unit,
+        let preview = combat::predict_strike(&combat::StrikeInput {
+            atk: combat::Combatant {
+                pilot: atk_pilot,
+                unit: atk_unit,
+                morale: atk_morale,
+                statuses: &atk_statuses,
+                env: atk_env,
+            },
+            def: combat::Combatant {
+                pilot: def_pilot,
+                unit: def_unit,
+                morale: def_morale,
+                statuses: &def_statuses,
+                env: def_env,
+            },
             weapon,
-            def_pilot,
-            def_unit,
-            def_hit_mod,
-            def_damage_mod,
-            atk_morale,
-            def_morale,
-            &atk_statuses,
-            &def_statuses,
-            atk_env,
-            def_env,
+            def_terrain_hit_mod: def_hit_mod,
+            def_terrain_damage_mod: def_damage_mod,
             dmg_levels,
-            self.ecm_hit_mult(def_idx, atk_idx, &weapon.class),
-        );
+            ecm_hit_mult: self.ecm_hit_mult(def_idx, atk_idx, &weapon.class),
+        });
         // 散 (散布) 属性武器の距離補正 (命中アップ・ダメージダウン)。
         let atk_def_dist = combat::manhattan(
             (
@@ -1845,7 +1849,7 @@ impl App {
     /// (中心からマンハッタン 3 以内かつ各軸 ±2 マス) を走査し、**防御側の味方**の最大
     /// ＥＣＭ Lv (ecm) と **攻撃側の味方**の最大 ＥＣＭ Lv (eccm) を求め、命中率に掛ける
     /// 係数 `(100 − f×max(ecm−eccm,0)) / 100` を返す (f は ホーミング `Ｈ` 武器で 10、他 5)。
-    /// 補正が無ければ 1.0。`predict_with_status_terrain` の `ecm_hit_mult` 引数へ渡す。
+    /// 補正が無ければ 1.0。`predict_strike` の `ecm_hit_mult` 引数へ渡す。
     pub(super) fn ecm_hit_mult(
         &self,
         def_idx: usize,
@@ -2909,7 +2913,7 @@ impl App {
     /// 勝敗確定時は `game_clear()` / `game_over()` を呼び、それぞれ
     /// `Victory`/`勝利` / `GameOver`/`ゲームオーバー` ラベルを自動発火する。
     /// `(x, y)` の地形に対応する地形適応の環境インデックス (0=空/1=陸/2=海/3=宇)。
-    /// 戦闘ダメージの地形適応 ([`crate::combat::predict_with_status_terrain`]) に渡す。
+    /// 戦闘ダメージの地形適応 ([`crate::combat::predict_strike`]) に渡す。
     /// マップ未ロード / 範囲外は -1 (地形適応なし=×1.0)。地形未定義は陸 (1) 扱い。
     pub(crate) fn terrain_env_at(&self, x: u32, y: u32) -> i32 {
         let Some(map) = self.database.map.as_ref() else {

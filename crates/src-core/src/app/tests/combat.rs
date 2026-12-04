@@ -3381,24 +3381,29 @@ fn critical_hit_multiplies_damage_by_one_point_five() {
         // 解決経路と同じ地形適応を適用して base を算出 (crit 比 1.5× を保つ)。
         let atk_env = app.terrain_env_at(hero.x, hero.y);
         let def_env = app.terrain_env_at(6, 6);
-        crate::combat::predict_with_status_terrain(
-            atk_pilot,
-            atk_unit,
+        crate::combat::predict_strike(&crate::combat::StrikeInput {
+            atk: crate::combat::Combatant {
+                pilot: atk_pilot,
+                unit: atk_unit,
+                morale: hero.morale,
+                statuses: &["必中".to_string()],
+                env: atk_env,
+            },
+            def: crate::combat::Combatant {
+                pilot: def_pilot,
+                unit: def_unit,
+                morale: foe.morale,
+                statuses: &[],
+                env: def_env,
+            },
             weapon,
-            def_pilot,
-            def_unit,
-            app.database().terrain_hit_mod(t),
-            app.database().terrain_damage_mod(t),
-            hero.morale,
-            foe.morale,
-            &["必中".to_string()],
-            &[],
-            atk_env,
-            def_env,
+            def_terrain_hit_mod: app.database().terrain_hit_mod(t),
+            def_terrain_damage_mod: app.database().terrain_damage_mod(t),
             // 必中 / 防御側無印 ＝ 与・被ダメージ修正なし。
-            crate::combat::DamageSpiritLevels::default(),
-            1.0, // ＥＣＭ 補正なし
-        )
+            dmg_levels: crate::combat::DamageSpiritLevels::default(),
+            // ＥＣＭ 補正なし
+            ecm_hit_mult: 1.0,
+        })
         .damage
     };
 
@@ -3490,24 +3495,29 @@ fn special_effect_weapon_does_not_crit_but_procs() {
         let t = app.database().map.as_ref().unwrap().cell(6, 6).terrain_id;
         let atk_env = app.terrain_env_at(hero.x, hero.y);
         let def_env = app.terrain_env_at(6, 6);
-        crate::combat::predict_with_status_terrain(
-            atk_pilot,
-            atk_unit,
+        crate::combat::predict_strike(&crate::combat::StrikeInput {
+            atk: crate::combat::Combatant {
+                pilot: atk_pilot,
+                unit: atk_unit,
+                morale: hero.morale,
+                statuses: &["必中".to_string()],
+                env: atk_env,
+            },
+            def: crate::combat::Combatant {
+                pilot: def_pilot,
+                unit: def_unit,
+                morale: foe.morale,
+                statuses: &[],
+                env: def_env,
+            },
             weapon,
-            def_pilot,
-            def_unit,
-            app.database().terrain_hit_mod(t),
-            app.database().terrain_damage_mod(t),
-            hero.morale,
-            foe.morale,
-            &["必中".to_string()],
-            &[],
-            atk_env,
-            def_env,
+            def_terrain_hit_mod: app.database().terrain_hit_mod(t),
+            def_terrain_damage_mod: app.database().terrain_damage_mod(t),
             // 必中 / 防御側無印 ＝ 与・被ダメージ修正なし。
-            crate::combat::DamageSpiritLevels::default(),
-            1.0, // ＥＣＭ 補正なし
-        )
+            dmg_levels: crate::combat::DamageSpiritLevels::default(),
+            // ＥＣＭ 補正なし
+            ecm_hit_mult: 1.0,
+        })
         .damage
     };
 

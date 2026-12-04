@@ -172,7 +172,7 @@ fn main() {
 
 /// `@predict <attacker> <defender> <weapon_index(1-based)> <field>` を 1 件評価する。
 /// 攻撃側/防御側はユニットデータ名で `unit_instances` を引き、effective なコンバットデータ
-/// (レベル成長 + 改造 + ボーナス込み) で `predict_with_status_terrain` を呼ぶ。
+/// (レベル成長 + 改造 + ボーナス込み) で `predict_strike` を呼ぶ。
 /// `terrain_id` >= 0 のとき防御側地形としてその地形の hit_mod/damage_mod/env を用いる
 /// (C# 側で防御側セルに敷く地形と対応)。terrain_id < 0 は中立 (hit_mod=0/damage_mod=0/env=1)。
 /// field: 命中率 → hit_chance / ダメージ → damage / クリティカル率 → critical_chance。
@@ -245,23 +245,28 @@ fn eval_predict(
     // シナリオ sp.txt から解決 (C# `Unit.SpecialPowerEffectLevel(...)` 相当)。攻撃側 4 種・
     // 防御側 4 種のうち該当タイプを攻撃側/防御側それぞれから引く。
     let dmg_levels = db.damage_spirit_levels(atk_statuses, def_statuses);
-    let preview = src_core::combat::predict_with_status_terrain(
-        &atk_pilot,
-        &atk_unit,
+    let preview = src_core::combat::predict_strike(&src_core::combat::StrikeInput {
+        atk: src_core::combat::Combatant {
+            pilot: &atk_pilot,
+            unit: &atk_unit,
+            morale: atk_morale,
+            statuses: atk_statuses,
+            env: 1,
+        },
+        def: src_core::combat::Combatant {
+            pilot: &def_pilot,
+            unit: &def_unit,
+            morale: def_morale,
+            statuses: def_statuses,
+            env: def_env,
+        },
         weapon,
-        &def_pilot,
-        &def_unit,
-        def_hit_mod,
-        def_damage_mod,
-        atk_morale,
-        def_morale,
-        atk_statuses,
-        def_statuses,
-        1,
-        def_env,
+        def_terrain_hit_mod: def_hit_mod,
+        def_terrain_damage_mod: def_damage_mod,
         dmg_levels,
-        1.0, // ＥＣＭ 補正なし (差分ツールは盤面非配置)
-    );
+        // ＥＣＭ 補正なし (差分ツールは盤面非配置)
+        ecm_hit_mult: 1.0,
+    });
     // 散 (散布) 属性武器の距離補正。攻撃側↔防御側の manhattan 距離 (C# placeattack の
     // StandBy 2 マス間隔と一致) で命中アップ・ダメージダウンを適用する。
     let dist = src_core::combat::manhattan(

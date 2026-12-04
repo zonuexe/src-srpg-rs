@@ -569,7 +569,7 @@ fn default_time_of_day() -> String {
 /// 戦闘判定 (`predict_*`) は status 名スライスのみを参照するため、特徴由来の戦闘修正
 /// 特殊能力 (分身 / ステルス) を condition 由来の status 一覧へ合流させる。これが無いと
 /// ユニットデータの特殊能力 (分身/ステルス) が戦闘の命中判定に反映されない
-/// (`predict_with_status_terrain` は条件名のみを見るため)。
+/// (`predict_strike` は条件名のみを見るため)。
 fn push_combat_feature_statuses(unit: &crate::UnitInstance, statuses: &mut Vec<String>) {
     use crate::feature::feature_name_matches_base as base_match;
     for f in &unit.active_features {

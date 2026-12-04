@@ -569,7 +569,7 @@ impl GameDatabase {
     ///
     /// caller は `ダメージ増加` (攻撃側) / `被ダメージ増加` (防御側) / `ダメージ低下`
     /// (攻撃側) / `被ダメージ低下` (防御側) を解決して
-    /// [`combat::DamageSpiritLevels`] を組み立て、`predict_with_status_terrain` へ渡す。
+    /// [`combat::DamageSpiritLevels`] を組み立て、`predict_strike` へ渡す。
     pub fn sp_effect_level(&self, active: &[String], effect_type: &str) -> f64 {
         let mut max_lv = 0.0f64;
         for name in active {
@@ -592,7 +592,7 @@ impl GameDatabase {
 
     /// 攻撃側 `atk` / 防御側 `def` の精神名スナップショットから、与/被ダメージ修正の
     /// 4 種レベル束 ([`combat::DamageSpiritLevels`]) を解決する。caller は結果を
-    /// `combat::predict_with_status_terrain` へ渡す。
+    /// `combat::predict_strike` へ渡す。
     pub fn damage_spirit_levels(
         &self,
         atk: &[String],
