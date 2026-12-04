@@ -564,18 +564,10 @@ pub struct App {
     /// top-level 実行が他ファイルの `スタート` を通過しても混同しないため。
     #[serde(default)]
     start_passed_pcs: Vec<usize>,
-    /// `Open` / `Print` / `Read` 用のインメモリ仮想ファイルシステム。
-    /// キー = 正規化パス (小文字 / `/` 区切り)、値 = 行リスト。
-    /// キャラメイキングの `Data\一時フォルダ\Pilot.txt` 書き出し等で使う。
-    /// save/load を生き残る。
-    #[serde(default)]
-    virtual_files: std::collections::BTreeMap<String, Vec<String>>,
-    /// 開いているファイルハンドル。スクリプト実行中のみ有効なので
-    /// save/load では持ち越さない。
-    #[serde(skip)]
-    open_files: std::collections::BTreeMap<String, OpenFileHandle>,
-    #[serde(skip)]
-    next_file_handle: u32,
+    /// `Open` / `Print` / `Read` 用の仮想ファイルシステム。セーブでは
+    /// 分割前と同じフィールド名 (`virtual_files`) で保存する。
+    #[serde(flatten)]
+    vfs: vfs::Vfs,
     /// `KeyState()` 関数の呼び出し回数。`run_loop` の開始時にリセットされ、
     /// Do While (KeyState()=0) ループが STEP_LIMIT まで走り続けるのを防ぐ。
     /// 一定回数を超えると `KeyState()` は「押された」を返してループを脱出させる。
@@ -617,20 +609,6 @@ pub struct App {
     /// `Set 総ターン数 N` / `Incr 総ターン数` で変更可能。
     #[serde(default)]
     total_turn: u32,
-}
-
-/// 仮想ファイルシステムの開いているハンドル 1 件。
-#[derive(Debug, Clone)]
-struct OpenFileHandle {
-    /// 正規化パス。
-    path: String,
-    /// 書き込みモード (`出力` / `追加`) なら `true`、読み込みモードなら `false`。
-    write: bool,
-    /// 読み込みカーソル (次に読む行 index)。
-    read_cursor: usize,
-    /// 直前の `Print` が改行しなかった (`Print F "…";`) なら `true`。次の `Print` は
-    /// 最終行の続きに書く。
-    line_open: bool,
 }
 
 /// `IntermissionCommand <name> <file>` の登録 1 件。
@@ -823,9 +801,7 @@ impl App {
             event_queue: std::collections::VecDeque::<(String, Option<String>)>::new(),
             script_depth: 0,
             start_passed_pcs: Vec::new(),
-            virtual_files: std::collections::BTreeMap::new(),
-            open_files: std::collections::BTreeMap::new(),
-            next_file_handle: 0,
+            vfs: vfs::Vfs::default(),
             time_of_day: "昼".to_string(),
             titles: Vec::new(),
             total_turn: 0,

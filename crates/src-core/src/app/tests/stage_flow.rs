@@ -1214,3 +1214,16 @@ fn load_save_fires_resume_only_for_battle_saves() {
         assert_eq!(app.script_var("resumed"), expect, "{state:?}");
     }
 }
+
+/// `Vfs` を切り出してもセーブの形 (`virtual_files` が App の直下) は変わらない。
+#[test]
+fn vfs_split_keeps_save_format() {
+    let mut app = App::new();
+    let stmts = crate::data::event::parse("Open \"a.txt\" For 出力 As f\nPrint f \"x\"\nClose f\n")
+        .unwrap();
+    crate::event_runtime::execute(&mut app, &stmts).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&app.to_save_json().unwrap()).unwrap();
+    assert_eq!(v["virtual_files"]["a.txt"], serde_json::json!(["x"]));
+    let loaded = App::from_save_json(&v.to_string()).unwrap();
+    assert!(loaded.to_save_json().unwrap().contains("\"virtual_files\""));
+}
