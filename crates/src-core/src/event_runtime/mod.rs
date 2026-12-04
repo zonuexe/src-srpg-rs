@@ -382,13 +382,6 @@ const MAX_USER_FUNC_DEPTH: u32 = 32;
 /// なる (実測: 100,000 ステップ × 32 段でハングした)。系列全体で共有する。
 const MAX_USER_FUNC_TOTAL_STEPS: usize = 200_000;
 
-thread_local! {
-    /// 実行中のユーザ定義関数のネスト段数。
-    static USER_FUNC_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-    /// ネスト全体で共有するステップ予算の消費量。最外段の開始時に 0 へ戻す。
-    static USER_FUNC_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 /// スクリプト本体 / ラベル表の共有参照を得る。`exec_command_pc` は `&mut App` と
 /// `&[EventStatement]` を同時に要求するので、ライブラリの `Rc` を複製して持つ
 /// (ユーザ定義関数は式のたびに呼ばれるので、本体を毎回複製すると破綻する)。
@@ -426,17 +419,17 @@ fn call_label_sync(app: &mut App, label_name: &str, args: &[String]) -> Option<S
     let lib = app.script_library();
     let pc = lib.label_pc(label_name)?;
     // 再帰段数の番人。超えたら空文字を返して打ち切る。
-    let depth = USER_FUNC_DEPTH.with(|d| d.get());
+    let depth = app.user_func_depth();
     if depth >= MAX_USER_FUNC_DEPTH {
         return Some(String::new());
     }
     if depth == 0 {
         // 最外段でのみ予算をリセットする。
-        USER_FUNC_STEPS.with(|c| c.set(0));
+        app.set_user_func_steps(0);
     }
-    USER_FUNC_DEPTH.with(|d| d.set(depth + 1));
+    app.set_user_func_depth(depth + 1);
     let result = call_label_sync_inner(app, pc, args);
-    USER_FUNC_DEPTH.with(|d| d.set(depth));
+    app.set_user_func_depth(depth);
     Some(result)
 }
 
@@ -455,11 +448,11 @@ fn call_label_sync_inner(app: &mut App, pc: usize, args: &[String]) -> String {
     let mut curr_pc = pc + 1; // ラベル行の次から実行
     loop {
         // ネスト全体で共有する予算。使い切ったら打ち切る。
-        let used = USER_FUNC_STEPS.with(|c| c.get());
+        let used = app.user_func_steps();
         if used >= MAX_USER_FUNC_TOTAL_STEPS {
             break;
         }
-        USER_FUNC_STEPS.with(|c| c.set(used + 1));
+        app.set_user_func_steps(used + 1);
         if curr_pc >= stmts.len() {
             break;
         }

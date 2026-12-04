@@ -307,8 +307,8 @@ pub struct App {
     /// イベント `Message` 命令や戦闘結果でつもる HUD ログ。
     messages: Vec<String>,
     /// 乱数 (splitmix64 状態)。戦闘のロールとスクリプトの `Random()` が共有する
-    /// (原典も VB の `Rnd` 1 本)。式の評価は `&App` で行うので `Cell` に持つ。
-    rng_state: std::cell::Cell<u64>,
+    /// (原典も VB の `Rnd` 1 本)。
+    rng_state: u64,
     /// 現在カーソル上のユニットで選択中の武器 index。
     /// 0 = 自動選択（射程内で最強）、1 以降 = `UnitData.weapons[i-1]` 固定。
     selected_weapon_idx: usize,
@@ -475,9 +475,9 @@ pub struct App {
     /// 右クリック応答で true、`KeyState(2)` が読むと **その場で false に消費** する
     /// ワンショット。Web には「ボタン押下中」状態が無いため、`Do While KeyState(2)`
     /// (ボタン解放待ちビジーループ) が無限化しないよう一度きりで返す必要がある。
-    /// `KeyState(2)` の評価が `&App` なので `Cell` で内部可変にする。transient。
+    /// transient。
     #[serde(skip)]
-    wait_click_right: std::cell::Cell<bool>,
+    wait_click_right: bool,
     /// マップの時間帯。`Sunset` / `Noon` / `Night` コマンドで設定。
     /// `Info(マップ, 時間帯)` が返す値。省略時は "昼"。
     #[serde(default = "default_time_of_day")]
@@ -628,7 +628,7 @@ impl App {
             map_scroll: (0, 0),
             stage: String::new(),
             messages: Vec::new(),
-            rng_state: std::cell::Cell::new(seed),
+            rng_state: seed,
             selected_weapon_idx: 0,
             stage_state: crate::stage::StageState::Briefing,
             briefing: String::new(),
@@ -665,7 +665,7 @@ impl App {
             scene_return_to: None,
             pending_game_over: false,
             intermission_running: false,
-            wait_click_right: std::cell::Cell::new(false),
+            wait_click_right: false,
             current_stage_file: String::new(),
             vfs: vfs::Vfs::default(),
             script: script_runtime::ScriptRuntime::default(),
@@ -709,27 +709,41 @@ impl App {
         self.script.last_script_error.as_deref()
     }
 
+    /// 実行中のユーザ定義関数のネスト段数 (`event_runtime::call_label_sync`)。
+    pub(crate) fn user_func_depth(&self) -> u32 {
+        self.script.user_func_depth
+    }
+    pub(crate) fn set_user_func_depth(&mut self, d: u32) {
+        self.script.user_func_depth = d;
+    }
+    /// ユーザ定義関数のステップ予算の消費量。
+    pub(crate) fn user_func_steps(&self) -> usize {
+        self.script.user_func_steps
+    }
+    pub(crate) fn set_user_func_steps(&mut self, n: usize) {
+        self.script.user_func_steps = n;
+    }
+
     /// `KeyState()` 呼び出し回数をインクリメントして返す。
-    /// `Cell` による内部可変なので `&self` で呼べる（`eval_script_function` 対応）。
-    pub(crate) fn increment_keystate_call_count(&self) -> usize {
-        let next = self.script.keystate_call_count.get() + 1;
-        self.script.keystate_call_count.set(next);
+    pub(crate) fn increment_keystate_call_count(&mut self) -> usize {
+        let next = self.script.keystate_call_count + 1;
+        self.script.keystate_call_count = next;
         next
     }
 
     /// `KeyState()` 呼び出し回数をリセット（スクリプト実行開始時に呼ぶ）。
-    pub(crate) fn reset_keystate_call_count(&self) {
-        self.script.keystate_call_count.set(0);
+    pub(crate) fn reset_keystate_call_count(&mut self) {
+        self.script.keystate_call_count = 0;
     }
 
     /// 実行中の .eve 文 pc を記録する (診断用、`run_loop_inner` が各文前に呼ぶ)。
-    pub(crate) fn set_exec_pc(&self, pc: usize) {
-        self.script.exec_pc.set(pc);
+    pub(crate) fn set_exec_pc(&mut self, pc: usize) {
+        self.script.exec_pc = pc;
     }
 
     /// 直近に実行した .eve 文の pc を返す (対話の発生元特定用)。
     pub fn current_exec_pc(&self) -> usize {
-        self.script.exec_pc.get()
+        self.script.exec_pc
     }
 
     /// 現在実行中の自動発火イベントラベルの pc を設定する (`trigger_label*` が起動時に呼ぶ)。
@@ -743,16 +757,16 @@ impl App {
     }
 
     /// 直近の `Wait Click` を右クリックで解除したフラグを設定する。
-    pub(crate) fn set_wait_click_right(&self, v: bool) {
-        self.wait_click_right.set(v);
+    pub(crate) fn set_wait_click_right(&mut self, v: bool) {
+        self.wait_click_right = v;
     }
     /// `KeyState(2)` 用: 右クリック解除フラグを **読んで消費** する (ワンショット)。
     /// 押下中状態の無い Web 環境で `Do While KeyState(2) Loop` (解放待ち) が
     /// 無限化しないよう、一度 true を返したら以降は false にする。
-    pub(crate) fn take_wait_click_right(&self) -> bool {
-        let v = self.wait_click_right.get();
+    pub(crate) fn take_wait_click_right(&mut self) -> bool {
+        let v = self.wait_click_right;
         if v {
-            self.wait_click_right.set(false);
+            self.wait_click_right = false;
         }
         v
     }
@@ -1281,9 +1295,9 @@ impl App {
     }
 
     /// splitmix64 ベースの PRNG。シードが同じなら同じ列を返す。
-    pub(crate) fn next_u32(&self) -> u32 {
-        let state = self.rng_state.get().wrapping_add(0x9E37_79B9_7F4A_7C15);
-        self.rng_state.set(state);
+    pub(crate) fn next_u32(&mut self) -> u32 {
+        let state = self.rng_state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        self.rng_state = state;
         let mut z = state;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);

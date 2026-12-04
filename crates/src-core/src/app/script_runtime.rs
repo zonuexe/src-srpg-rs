@@ -7,6 +7,12 @@
 /// スクリプト実行器の状態 (変数・実行位置・呼び出しスタック・継続・イベントキュー・診断)。
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct ScriptRuntime {
+    /// 実行中のユーザ定義関数のネスト段数。
+    #[serde(skip)]
+    pub(super) user_func_depth: u32,
+    /// ユーザ定義関数のネスト全体で共有するステップ予算の消費量。最外段の開始時に 0 へ戻す。
+    #[serde(skip)]
+    pub(super) user_func_steps: usize,
     /// `.eve` の `Set` / `Local` で代入されたシナリオ変数。
     /// 元 SRC では `Event.bas::SetVariable` 等で扱う動的シンボル表。
     pub(super) script_vars: std::collections::BTreeMap<String, String>,
@@ -101,16 +107,14 @@ pub(super) struct ScriptRuntime {
     /// `KeyState()` 関数の呼び出し回数。`run_loop` の開始時にリセットされ、
     /// Do While (KeyState()=0) ループが STEP_LIMIT まで走り続けるのを防ぐ。
     /// 一定回数を超えると `KeyState()` は「押された」を返してループを脱出させる。
-    ///
-    /// `eval_script_function` が `&App` しか持てないため `Cell` で内部可変にする。
     #[serde(skip)]
-    pub(super) keystate_call_count: std::cell::Cell<usize>,
+    pub(super) keystate_call_count: usize,
     /// 直近に実行した .eve 文の pc (script_library インデックス)。診断用 transient。
     /// `run_loop_inner` が各文の実行前に更新する。対話 (Ask/Menu) が中断したとき
     /// `current_exec_pc()` でその発生元 pc を取得し、`script_library().labels` の逆引きで
     /// 発生元ラベルを特定できる (動的構築されたメニューの源を追う triage 用)。
     #[serde(skip)]
-    pub(super) exec_pc: std::cell::Cell<usize>,
+    pub(super) exec_pc: usize,
     /// 現在実行中の自動発火イベントラベルの pc (`trigger_label*` で起動したもの)。
     /// 引数無し `ClearEvent` が「いま実行中のイベントラベルを消す」(SRC
     /// `Event.CurrentLabel` 相当) ために使う。trigger 時に設定し、最外殻 run_loop の
