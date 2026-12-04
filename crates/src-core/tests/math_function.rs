@@ -6,16 +6,9 @@
 //!
 //! 著作権配慮: SRC オリジナルコードは含まない。
 
-use src_core::data::event;
-use src_core::event_runtime;
-use src_core::App;
+mod common;
 
-fn run(src: &str) -> App {
-    let mut app = App::new();
-    let stmts = event::parse(src).expect("parse");
-    event_runtime::execute(&mut app, &stmts).expect("execute");
-    app
-}
+use common::run;
 
 fn parse_f64(s: &str) -> f64 {
     s.parse().unwrap_or(f64::NAN)

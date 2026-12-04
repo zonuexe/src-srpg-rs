@@ -7,17 +7,14 @@
 //! 著作権配慮: SRC オリジナルコードは含まない。Pilot/Unit データは inline
 //! の `.eve` 命令で生成する。
 
+mod common;
+
 use src_core::data::event;
 use src_core::data::special_power;
 use src_core::event_runtime;
 use src_core::App;
 
-fn run(src: &str) -> App {
-    let mut app = App::new();
-    let stmts = event::parse(src).expect("parse");
-    event_runtime::execute(&mut app, &stmts).expect("execute");
-    app
-}
+use common::run;
 
 // データ宣言用の inline 共通 prelude
 const PILOT_PRELUDE: &str = r#"

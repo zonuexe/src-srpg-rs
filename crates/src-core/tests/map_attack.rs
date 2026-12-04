@@ -5,8 +5,8 @@
 //! Rust 実装の動作 — 攻撃元と同陣営は除外、area 内の敵対勢力にのみダメージ、
 //! HP <= 0 でユニット除去、未知の unit / weapon は no-op — を確認する。
 
-use src_core::data::event;
-use src_core::event_runtime;
+mod common;
+
 use src_core::App;
 
 const PRELUDE: &str = r#"
@@ -21,11 +21,7 @@ Weapon "ブレイバー" "ビームライフル" 2500 2 5 +0 -1
 "#;
 
 fn run(extra: &str) -> App {
-    let mut app = App::new();
-    let src = format!("{PRELUDE}{extra}");
-    let stmts = event::parse(&src).expect("parse");
-    event_runtime::execute(&mut app, &stmts).expect("execute");
-    app
+    common::run(&format!("{PRELUDE}{extra}"))
 }
 
 fn alive_count(app: &App, party: src_core::Party) -> usize {

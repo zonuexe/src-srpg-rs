@@ -6,8 +6,8 @@
 //! - SP は PilotData.sp(最大値) − UnitInstance.sp_consumed
 //! - Plana / Relation は modeling していないため常に 0
 
-use src_core::data::event;
-use src_core::event_runtime;
+mod common;
+
 use src_core::App;
 
 const PRELUDE: &str = r#"
@@ -17,11 +17,7 @@ Unit "ブレイバー" リアル系 1 4 陸宇 5 M 3000 400 3500 120 1200 110 AA
 "#;
 
 fn run(extra: &str) -> App {
-    let mut app = App::new();
-    let src = format!("{PRELUDE}{extra}");
-    let stmts = event::parse(&src).expect("parse");
-    event_runtime::execute(&mut app, &stmts).expect("execute");
-    app
+    common::run(&format!("{PRELUDE}{extra}"))
 }
 
 // ──────────────────────────────────────────────

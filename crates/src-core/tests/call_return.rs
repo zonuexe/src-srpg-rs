@@ -1,15 +1,8 @@
 //! Call / Return / Goto / Exit の edge cases。
 
-use src_core::data::event;
-use src_core::event_runtime;
-use src_core::App;
+mod common;
 
-fn run(src: &str) -> App {
-    let mut app = App::new();
-    let stmts = event::parse(src).expect("parse");
-    event_runtime::execute(&mut app, &stmts).expect("execute");
-    app
-}
+use common::run;
 
 // ============================================================
 //  Goto / Label

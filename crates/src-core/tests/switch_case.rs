@@ -7,16 +7,9 @@
 //! - Case の値は 1 つずつ式の項として評価して、文字列として比べる (原典 `ExecSwitchCmd`)
 //! - ネスト Switch
 
-use src_core::data::event;
-use src_core::event_runtime;
-use src_core::App;
+mod common;
 
-fn run(src: &str) -> App {
-    let mut app = App::new();
-    let stmts = event::parse(src).expect("parse");
-    event_runtime::execute(&mut app, &stmts).expect("execute");
-    app
-}
+use common::run;
 
 #[test]
 fn switch_single_case_match() {

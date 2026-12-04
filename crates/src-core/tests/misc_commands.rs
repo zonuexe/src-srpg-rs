@@ -2,6 +2,8 @@
 //! `SetStock`, `Sunset`/`Noon`/`Night`, `ChangeUnitBitmap`, `ChangeUnitClass`,
 //! `ChangePilotBitmap`, `Debug`, `Quit`, `Pause`.
 
+mod common;
+
 use src_core::data::event;
 use src_core::event_runtime;
 use src_core::App;
@@ -16,11 +18,7 @@ Place "ブレイバー" "リオ" Player 0 0
 "#;
 
 fn run(extra: &str) -> App {
-    let mut app = App::new();
-    let src = format!("{SETUP}{extra}");
-    let stmts = event::parse(&src).expect("parse");
-    event_runtime::execute(&mut app, &stmts).expect("execute");
-    app
+    common::run(&format!("{SETUP}{extra}"))
 }
 
 // ============================================================
