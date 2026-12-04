@@ -80,12 +80,7 @@ fn exec_finish(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
         Some(u) => u.clone(),
         None => app.selected_unit_for_event().to_string(),
     };
-    if let Some(u) = app
-        .database_mut()
-        .unit_instances
-        .iter_mut()
-        .find(|u| matches_unit_handle(u, &key))
-    {
+    if let Some(u) = app.database_mut().unit_by_handle_mut(&key) {
         u.has_acted = true;
     }
     Ok(pc + 1)
@@ -460,12 +455,7 @@ fn exec_changemode(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
         }
     } else {
         // 単一ユニット指定
-        if let Some(u) = app
-            .database_mut()
-            .unit_instances
-            .iter_mut()
-            .find(|u| matches_unit_handle(u, &target))
-        {
+        if let Some(u) = app.database_mut().unit_by_handle_mut(&target) {
             u.ai_mode = mode;
         }
     }

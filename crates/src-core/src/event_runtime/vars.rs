@@ -100,12 +100,7 @@ pub(super) fn try_function_lhs_assign(app: &mut App, lhs: &str, value: &str) -> 
         "hp" => {
             // HP(unit) = n → damage = max_hp - clamp(n, 0, max_hp)
             // C# Unit.HP setter: max(0, min(MaxHP, value)) → HP=0 は有効 (ユニット撃墜状態)。
-            let Some(idx) = app
-                .database()
-                .unit_instances
-                .iter()
-                .position(|u| matches_unit_handle(u, arg))
-            else {
+            let Some(idx) = app.database().idx_by_handle(arg) else {
                 return true;
             };
             let max_hp = {
@@ -118,12 +113,7 @@ pub(super) fn try_function_lhs_assign(app: &mut App, lhs: &str, value: &str) -> 
         }
         "en" => {
             // EN(unit) = n → en_consumed = max_en - clamp(n, 0, max_en)
-            let Some(idx) = app
-                .database()
-                .unit_instances
-                .iter()
-                .position(|u| matches_unit_handle(u, arg))
-            else {
+            let Some(idx) = app.database().idx_by_handle(arg) else {
                 return true;
             };
             let max_en = {
@@ -137,12 +127,7 @@ pub(super) fn try_function_lhs_assign(app: &mut App, lhs: &str, value: &str) -> 
         "morale" => {
             // Morale(pilot_or_unit) = n → morale = clamp(n, 50, 150)
             // C# Pilot.SetMorale: clamp(MinMorale=50, MaxMorale=150)。
-            let Some(idx) = app
-                .database()
-                .unit_instances
-                .iter()
-                .position(|u| matches_unit_handle(u, arg))
-            else {
+            let Some(idx) = app.database().idx_by_handle(arg) else {
                 return true;
             };
             app.database_mut().unit_instances[idx].morale = (n as i32).clamp(50, 150);
@@ -151,12 +136,7 @@ pub(super) fn try_function_lhs_assign(app: &mut App, lhs: &str, value: &str) -> 
         "action" => {
             // Action(unit) = n → has_acted = (n <= 0)
             // n > 0: 行動可能 (has_acted = false)、n <= 0: 行動済 (has_acted = true)。
-            let Some(idx) = app
-                .database()
-                .unit_instances
-                .iter()
-                .position(|u| matches_unit_handle(u, arg))
-            else {
+            let Some(idx) = app.database().idx_by_handle(arg) else {
                 return true;
             };
             app.database_mut().unit_instances[idx].has_acted = n <= 0;
@@ -164,12 +144,7 @@ pub(super) fn try_function_lhs_assign(app: &mut App, lhs: &str, value: &str) -> 
         }
         "sp" => {
             // SP(pilot) = n → sp_consumed = max(0, max_sp - n)
-            let Some(idx) = app
-                .database()
-                .unit_instances
-                .iter()
-                .position(|u| matches_unit_handle(u, arg))
-            else {
+            let Some(idx) = app.database().idx_by_handle(arg) else {
                 return true;
             };
             let max_sp = {
@@ -185,12 +160,7 @@ pub(super) fn try_function_lhs_assign(app: &mut App, lhs: &str, value: &str) -> 
         }
         "plana" => {
             // Plana(pilot) = n → plana = n
-            let Some(idx) = app
-                .database()
-                .unit_instances
-                .iter()
-                .position(|u| matches_unit_handle(u, arg))
-            else {
+            let Some(idx) = app.database().idx_by_handle(arg) else {
                 return true;
             };
             app.database_mut().unit_instances[idx].plana = n as i32;

@@ -131,12 +131,7 @@ pub(super) fn info_dispatch(
 
 /// `Info(ユニット, name, ...)` — UnitInstance + 装備込み補正値を優先。
 pub(super) fn info_unit(app: &App, name: &str, info: &str, sub: &[&str]) -> String {
-    let inst = match app
-        .database()
-        .unit_instances
-        .iter()
-        .find(|u| matches_unit_handle(u, name))
-    {
+    let inst = match app.database().unit_by_handle(name) {
         Some(u) => u,
         None => return String::new(),
     };
@@ -181,9 +176,7 @@ pub(super) fn info_unit_data(app: &App, name: &str, info: &str, sub: &[&str]) ->
     // 仮想 instance を経由した名前指定にも対応 (Args(1) が unit_data_name の場合)
     let data = app.database().unit_by_name(n).or_else(|| {
         app.database()
-            .unit_instances
-            .iter()
-            .find(|u| matches_unit_handle(u, n))
+            .unit_by_handle(n)
             .and_then(|u| app.database().unit_by_name(&u.unit_data_name))
     });
     let Some(data) = data else {

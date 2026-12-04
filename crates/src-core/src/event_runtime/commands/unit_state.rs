@@ -53,12 +53,7 @@ fn exec_bossrank(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     // 原典は `CInt(GetArgAsString(i))`。
     let rank = eval::str_to_lng(&rank_str).clamp(0, 5) as i32;
     app.set_script_var(format!("__rank_{target}"), rank.to_string());
-    if let Some(u) = app
-        .database_mut()
-        .unit_instances
-        .iter_mut()
-        .find(|u| matches_unit_handle(u, &target))
-    {
+    if let Some(u) = app.database_mut().unit_by_handle_mut(&target) {
         u.boss_rank = rank;
     }
     Ok(pc + 1)
@@ -87,12 +82,7 @@ fn exec_setstatus(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
         (xargs[0].clone(), xargs[1].clone(), -1)
     };
     let lifetime = lifetime.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-    if let Some(u) = app
-        .database_mut()
-        .unit_instances
-        .iter_mut()
-        .find(|u| matches_unit_handle(u, &target))
-    {
+    if let Some(u) = app.database_mut().unit_by_handle_mut(&target) {
         u.add_condition(Condition::new(status, lifetime));
     }
     Ok(pc + 1)
@@ -111,12 +101,7 @@ fn exec_unsetstatus(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
         1 => (app.selected_unit_for_event().to_string(), xargs[0].clone()),
         _ => (xargs[0].clone(), xargs[1].clone()),
     };
-    if let Some(u) = app
-        .database_mut()
-        .unit_instances
-        .iter_mut()
-        .find(|u| matches_unit_handle(u, &target))
-    {
+    if let Some(u) = app.database_mut().unit_by_handle_mut(&target) {
         u.remove_condition(&status);
     }
     Ok(pc + 1)
@@ -282,12 +267,7 @@ fn exec_clearspecialpower(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> 
     }
     let target = xargs[0].clone();
     let sp_name = xargs.get(1).cloned();
-    if let Some(u) = app
-        .database_mut()
-        .unit_instances
-        .iter_mut()
-        .find(|u| matches_unit_handle(u, &target))
-    {
+    if let Some(u) = app.database_mut().unit_by_handle_mut(&target) {
         if let Some(name) = sp_name {
             u.remove_condition(&name);
         } else {
@@ -315,9 +295,7 @@ fn exec_setbullet(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     // unit_data_name か pilot_name で unit_data を引く
     let data_name = app
         .database()
-        .unit_instances
-        .iter()
-        .find(|u| matches_unit_handle(u, &unit_name))
+        .unit_by_handle(&unit_name)
         .map(|u| u.unit_data_name.clone());
     if let Some(d) = data_name {
         if let Some(unit_data) = app
@@ -523,12 +501,7 @@ fn exec_upgrade(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     if app.database().unit_by_name(&new_unit).is_none() {
         return Ok(pc + 1);
     }
-    let Some(idx) = app
-        .database()
-        .unit_instances
-        .iter()
-        .position(|u| matches_unit_handle(u, &target_key))
-    else {
+    let Some(idx) = app.database().idx_by_handle(&target_key) else {
         return Ok(pc + 1);
     };
     // インスタンスを取り出して機体データを差し替え、data 由来状態を再初期化。
@@ -571,11 +544,7 @@ fn exec_specialpower(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     };
     let uid_of = |app: &App, key: String| {
         let key = resolve_handle_var(app, key);
-        app.database()
-            .unit_instances
-            .iter()
-            .find(|u| matches_unit_handle(u, &key))
-            .map(|u| u.uid.clone())
+        app.database().unit_by_handle(&key).map(|u| u.uid.clone())
     };
     let Some(caster) = uid_of(app, caster_key) else {
         return Ok(pc + 1);
@@ -671,9 +640,7 @@ fn exec_setstock(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     let resolved_ability_name: Option<String> = if let Ok(n) = ability_key.parse::<usize>() {
         let idx = n.saturating_sub(1);
         app.database()
-            .unit_instances
-            .iter()
-            .find(|u| matches_unit_handle(u, &unit_key))
+            .unit_by_handle(&unit_key)
             .and_then(|u| app.database().unit_by_name(&u.unit_data_name))
             .and_then(|d| d.features.get(idx))
             .map(|(name, _)| name.clone())
@@ -681,12 +648,7 @@ fn exec_setstock(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
         Some(ability_key.clone())
     };
     if let Some(ability_name) = resolved_ability_name {
-        if let Some(u) = app
-            .database_mut()
-            .unit_instances
-            .iter_mut()
-            .find(|u| matches_unit_handle(u, &unit_key))
-        {
+        if let Some(u) = app.database_mut().unit_by_handle_mut(&unit_key) {
             u.ability_stocks.insert(ability_name, stock);
         }
     }
@@ -705,12 +667,7 @@ fn exec_charge(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     } else {
         xargs[0].clone()
     };
-    if let Some(u) = app
-        .database_mut()
-        .unit_instances
-        .iter_mut()
-        .find(|u| matches_unit_handle(u, &target))
-    {
+    if let Some(u) = app.database_mut().unit_by_handle_mut(&target) {
         u.charged = true;
     }
     Ok(pc + 1)
@@ -730,12 +687,7 @@ fn exec_decreasemorale(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     } else {
         5
     };
-    if let Some(u) = app
-        .database_mut()
-        .unit_instances
-        .iter_mut()
-        .find(|u| matches_unit_handle(u, &xargs[0]))
-    {
+    if let Some(u) = app.database_mut().unit_by_handle_mut(&xargs[0]) {
         // C# では DecreaseMorale は IncreaseMorale の逆で同じ Pilot.SetMorale を
         // 経由するため、下限は 50 (MinMorale 既定値)。
         u.morale = (u.morale - delta).clamp(50, 150);
@@ -879,12 +831,7 @@ fn exec_increasemorale(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     }
     let (target, delta) = target_and_amount(app, c, 5);
     let delta = delta as i32;
-    if let Some(u) = app
-        .database_mut()
-        .unit_instances
-        .iter_mut()
-        .find(|u| matches_unit_handle(u, &target))
-    {
+    if let Some(u) = app.database_mut().unit_by_handle_mut(&target) {
         // C# IncreaseMoraleCmd.cs: モラルは [50, 150] にクランプ。
         u.morale = (u.morale + delta).clamp(50, 150);
     }
@@ -901,11 +848,7 @@ fn exec_expup(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     }
     let (target, n) = target_and_amount(app, c, 0);
     let n = n as i32;
-    let target_idx = app
-        .database()
-        .unit_instances
-        .iter()
-        .position(|u| matches_unit_handle(u, &target));
+    let target_idx = app.database().idx_by_handle(&target);
     // `Level()` 関数の規約に合わせ、`level_from_exp` (SRC: 500 exp/level) で算出。
     // レベル繰り上がりは event 発火条件。
     let (old_level, new_level, pilot_ids): (i32, i32, Vec<String>) = if let Some(i) = target_idx {
@@ -981,12 +924,7 @@ fn exec_item(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
         .and_then(|it| SlotType::parse(&it.part))
         .unwrap_or(SlotType::Item);
     let mut equipped = false;
-    if let Some(u) = app
-        .database_mut()
-        .unit_instances
-        .iter_mut()
-        .find(|u| matches_unit_handle(u, &target))
-    {
+    if let Some(u) = app.database_mut().unit_by_handle_mut(&target) {
         if !u.has_item_equipped(&item_name) {
             u.equip_item(slot_type, item_name.clone());
             equipped = true;
@@ -1025,12 +963,7 @@ fn exec_equip(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
         .and_then(|it| SlotType::parse(&it.part))
         .unwrap_or(SlotType::Item);
     let mut equipped = false;
-    if let Some(u) = app
-        .database_mut()
-        .unit_instances
-        .iter_mut()
-        .find(|u| matches_unit_handle(u, &target))
-    {
+    if let Some(u) = app.database_mut().unit_by_handle_mut(&target) {
         if !u.has_item_equipped(&item_name) {
             u.equip_item(slot_type, item_name.clone());
             equipped = true;
@@ -1061,12 +994,7 @@ fn exec_removeitem(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
         // (4) unit + item: 指定アイテムを削除 (在庫には残さない)。
         let target = xargs[0].clone();
         let item = xargs[1].clone();
-        if let Some(u) = app
-            .database_mut()
-            .unit_instances
-            .iter_mut()
-            .find(|u| matches_unit_handle(u, &target))
-        {
+        if let Some(u) = app.database_mut().unit_by_handle_mut(&target) {
             u.unequip_item(&item);
         }
         return Ok(pc + 1);
@@ -1077,12 +1005,7 @@ fn exec_removeitem(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     } else {
         app.selected_unit_for_event().to_string()
     };
-    let removed: Vec<String> = if let Some(u) = app
-        .database_mut()
-        .unit_instances
-        .iter_mut()
-        .find(|u| matches_unit_handle(u, &target))
-    {
+    let removed: Vec<String> = if let Some(u) = app.database_mut().unit_by_handle_mut(&target) {
         let names: Vec<String> = u
             .equipped_item_names()
             .into_iter()
@@ -1109,12 +1032,7 @@ fn exec_exchangeitem(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     let target = xargs[0].clone();
     let old = xargs[1].clone();
     let new_item = xargs[2].clone();
-    if let Some(u) = app
-        .database_mut()
-        .unit_instances
-        .iter_mut()
-        .find(|u| matches_unit_handle(u, &target))
-    {
+    if let Some(u) = app.database_mut().unit_by_handle_mut(&target) {
         for slot in &mut u.item_slots {
             if slot.equipped_item.as_deref() == Some(&old) {
                 if !slot.is_fixed {
@@ -1151,9 +1069,7 @@ fn exec_levelup(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     }
     let pilot_ids: Vec<String> = app
         .database_mut()
-        .unit_instances
-        .iter_mut()
-        .find(|u| matches_unit_handle(u, &key))
+        .unit_by_handle_mut(&key)
         .map(|u| {
             u.total_exp += n * crate::pilot_instance::EXP_PER_LEVEL;
             u.pilot_ids.clone()

@@ -45,8 +45,8 @@ use crate::data::unit::{Size, UnitData};
 use crate::item_slot::SlotType;
 use crate::util::number::{format_num, format_with_pattern};
 use crate::util::text::{
-    fold_fullwidth_ascii, like_match, sjis_byte_len, sjis_instr, sjis_instrrev, sjis_left,
-    sjis_mid, sjis_right, str_display_width, to_fullwidth,
+    like_match, sjis_byte_len, sjis_instr, sjis_instrrev, sjis_left, sjis_mid, sjis_right,
+    str_display_width, to_fullwidth,
 };
 use crate::App;
 use crate::{Condition, Party, UnitInstance};
@@ -1004,14 +1004,7 @@ fn exec_command_pc(
 }
 
 fn matches_unit_handle(u: &UnitInstance, key: &str) -> bool {
-    if (!u.uid.is_empty() && u.uid == key) || u.unit_data_name == key || u.pilot_name == key {
-        return true;
-    }
-    // SRC 互換: 全角/半角を同一視して再照合（例: ハンドル `バ5` ↔ 参照 `バ５`）。
-    let k = fold_fullwidth_ascii(key);
-    (!u.uid.is_empty() && fold_fullwidth_ascii(&u.uid) == k)
-        || fold_fullwidth_ascii(&u.unit_data_name) == k
-        || fold_fullwidth_ascii(&u.pilot_name) == k
+    u.matches_handle(key)
 }
 
 /// 与えた名前のユニットが生存しているか。
@@ -1029,13 +1022,7 @@ fn unit_alive(app: &App, key: &str) -> bool {
 ///  - 2 引数: `ability target` (SelectedUnitForEvent が ability を持つ) / `unit ability`
 ///  - 3 引数: `unit ability target`
 fn resolve_data_ability(app: &App, xargs: &[String]) -> Option<(String, usize, String, String)> {
-    let uid_of = |key: &str| {
-        app.database()
-            .unit_instances
-            .iter()
-            .find(|u| matches_unit_handle(u, key))
-            .map(|u| u.uid.clone())
-    };
+    let uid_of = |key: &str| app.database().unit_by_handle(key).map(|u| u.uid.clone());
     let selected = uid_of(app.selected_unit_for_event());
     let (caster, name, target) = match xargs {
         [] => return None,
@@ -1293,10 +1280,7 @@ fn populate_active_features(inst: &mut UnitInstance, app: &App) {
 
 fn find_unit<'a>(app: &'a App, key: &str) -> Option<&'a UnitInstance> {
     let key = key.trim().trim_matches('"');
-    app.database()
-        .unit_instances
-        .iter()
-        .find(|u| matches_unit_handle(u, key))
+    app.database().unit_by_handle(key)
 }
 
 fn parse_party_label(s: &str) -> Option<crate::Party> {

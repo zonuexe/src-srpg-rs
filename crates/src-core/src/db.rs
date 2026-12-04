@@ -17,6 +17,34 @@ use crate::data::unit::UnitData;
 use crate::pilot_instance::PilotInstance;
 use crate::unit_instance::UnitInstance;
 
+/// 実行時の値 (育成・改造・強化パーツ・状態異常・特殊能力) を反映したデータ。
+/// [`GameDatabase::effective_combat_data`] が返す。素のカタログデータ
+/// (`unit_by_name` / `pilot_by_name`) と取り違えないよう型を分ける。読み取りは
+/// `Deref` で元の型として使える。
+#[derive(Debug, Clone, PartialEq)]
+pub struct Effective<T>(T);
+
+impl<T> Effective<T> {
+    /// 中身を取り出す (実効値を元の型のまま書き換えて使う場合)。
+    pub fn into_inner(self) -> T {
+        self.0
+    }
+}
+
+impl<T> std::ops::Deref for Effective<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+/// 実効値に 1 回の攻撃だけの補正 (装甲の増減など) を重ねるために書き換えを許す。
+impl<T> std::ops::DerefMut for Effective<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.0
+    }
+}
+
 /// 盤面に置かれたユニット実体の並び。スライスとして参照・要素の変更はできるが、追加・
 /// 削除は [`GameDatabase`] のメソッド (`register_unit` / `remove_unit*` /
 /// `replace_unit_instances`) だけが行う。位置索引 (`pos_index`) を常に同期させるための型。
@@ -240,6 +268,25 @@ impl GameDatabase {
     /// 都度走査する (uid→idx の永続マップは持たない)。
     pub fn idx_by_uid(&self, uid: &str) -> Option<usize> {
         self.unit_instances.iter().position(|u| u.uid == uid)
+    }
+
+    /// `.eve` のユニット指定 ([`UnitInstance::matches_handle`]) に最初に一致するユニット。
+    pub fn unit_by_handle(&self, key: &str) -> Option<&UnitInstance> {
+        self.unit_instances.iter().find(|u| u.matches_handle(key))
+    }
+
+    /// [`Self::unit_by_handle`] の可変参照版。座標は `move_unit` で変えること。
+    pub fn unit_by_handle_mut(&mut self, key: &str) -> Option<&mut UnitInstance> {
+        self.unit_instances
+            .iter_mut()
+            .find(|u| u.matches_handle(key))
+    }
+
+    /// [`Self::unit_by_handle`] の添字版。
+    pub fn idx_by_handle(&self, key: &str) -> Option<usize> {
+        self.unit_instances
+            .iter()
+            .position(|u| u.matches_handle(key))
     }
 
     /// uid でユニット実体を引く (不変参照)。
@@ -1034,7 +1081,10 @@ impl GameDatabase {
     /// パイロットはレベル成長 (`PilotInstance` または `total_exp` 由来) + 技能/特殊能力/
     /// 状態異常ボーナス、ユニットは強化パーツ込みの armor / mobility / hp / en + 状態異常・
     /// 特殊能力の装甲補正。これにより改造・強化パーツ・育成・装甲低下デバフ等が戦闘に効く。
-    pub fn effective_combat_data(&self, idx: usize) -> Option<(PilotData, UnitData)> {
+    pub fn effective_combat_data(
+        &self,
+        idx: usize,
+    ) -> Option<(Effective<PilotData>, Effective<UnitData>)> {
         let inst = self.unit_instances.get(idx)?;
         let base_pilot = self.pilot_by_name(&inst.pilot_name)?;
         // パイロットのレベル成長は、当該インスタンス固有の PilotInstance を最優先で、
@@ -1106,7 +1156,7 @@ impl GameDatabase {
         pilot.hit += b.hit;
         pilot.dodge += b.dodge;
         unit.armor = (unit.armor + b.armor).max(0);
-        Some((pilot, unit))
+        Some((Effective(pilot), Effective(unit)))
     }
 }
 

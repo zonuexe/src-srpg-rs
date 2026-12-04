@@ -242,11 +242,7 @@ fn fn_skill(app: &App, c: &FnCall) -> Option<String> {
         .iter()
         .find(|p| p.name == pilot_key || p.nickname == pilot_key)
         .or_else(|| {
-            let inst = app
-                .database()
-                .unit_instances
-                .iter()
-                .find(|u| matches_unit_handle(u, pilot_key))?;
+            let inst = app.database().unit_by_handle(pilot_key)?;
             app.database()
                 .catalog
                 .pilots

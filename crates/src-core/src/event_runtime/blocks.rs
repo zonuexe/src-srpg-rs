@@ -394,9 +394,7 @@ pub(super) fn foreach_status_mask(status_args: &[String]) -> (bool, bool) {
 pub(super) fn bind_foreach_unit(app: &mut App, ident: &str) {
     let (uid, pilot) = app
         .database()
-        .unit_instances
-        .iter()
-        .find(|u| matches_unit_handle(u, ident))
+        .unit_by_handle(ident)
         .map(|u| (u.uid.clone(), u.pilot_name.clone()))
         .unwrap_or_default();
     // uid 未採番のユニット (Place 由来) は識別子そのものを ID 扱いする。

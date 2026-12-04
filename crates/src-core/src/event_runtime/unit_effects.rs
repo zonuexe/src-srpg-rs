@@ -4,12 +4,7 @@ use super::*;
 
 /// `RecoverHP unit rate` の本処理。最大 HP の `rate`% を回復する (`None` は完全回復)。
 pub(super) fn recover_hp(app: &mut App, key: &str, rate: Option<f64>) {
-    let idx = match app
-        .database()
-        .unit_instances
-        .iter()
-        .position(|u| matches_unit_handle(u, key))
-    {
+    let idx = match app.database().idx_by_handle(key) {
         Some(i) => i,
         None => return,
     };
@@ -31,12 +26,7 @@ pub(super) fn recover_hp(app: &mut App, key: &str, rate: Option<f64>) {
 
 /// `RecoverEN unit rate` の本処理。最大 EN の `rate`% を回復する (`None` は完全回復)。
 pub(super) fn recover_en(app: &mut App, key: &str, rate: Option<f64>) {
-    let idx = match app
-        .database()
-        .unit_instances
-        .iter()
-        .position(|u| matches_unit_handle(u, key))
-    {
+    let idx = match app.database().idx_by_handle(key) {
         Some(i) => i,
         None => return,
     };
@@ -57,12 +47,7 @@ pub(super) fn recover_en(app: &mut App, key: &str, rate: Option<f64>) {
 
 /// 直接ダメージ / 回復を反映。HP <= 0 ならインスタンスを削除。
 pub(super) fn apply_damage(app: &mut App, key: &str, amount: i64) {
-    let Some(idx) = app
-        .database()
-        .unit_instances
-        .iter()
-        .position(|u| matches_unit_handle(u, key))
-    else {
+    let Some(idx) = app.database().idx_by_handle(key) else {
         return;
     };
     let max_hp = app

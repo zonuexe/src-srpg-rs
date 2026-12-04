@@ -8,9 +8,9 @@ use super::*;
 #[test]
 fn unit_handle_lookup_folds_fullwidth_to_halfwidth() {
     // 全角→半角畳み込みの基本
-    assert_eq!(fold_fullwidth_ascii("バ５"), "バ5");
-    assert_eq!(fold_fullwidth_ascii("ＡＢ12"), "AB12");
-    assert_eq!(fold_fullwidth_ascii("バ5"), "バ5"); // 既に半角は不変
+    assert_eq!(crate::util::text::fold_fullwidth_ascii("バ５"), "バ5");
+    assert_eq!(crate::util::text::fold_fullwidth_ascii("ＡＢ12"), "AB12");
+    assert_eq!(crate::util::text::fold_fullwidth_ascii("バ5"), "バ5"); // 既に半角は不変
 
     // ハンドル `バ5`(半角) を `バ５`(全角) で参照できる (SRC 互換)
     let mut u = UnitInstance::new("隕石バルアド５", "宇宙怪獣(ザコ)", Party::Enemy, 19, 20);

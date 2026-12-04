@@ -139,9 +139,7 @@ fn exec_stopsummoning(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     // 召喚親の uid を解決してから、その uid を親に持つ召喚ユニットを除去。
     let summoner_uid = app
         .database()
-        .unit_instances
-        .iter()
-        .find(|u| matches_unit_handle(u, &summoner_key))
+        .unit_by_handle(&summoner_key)
         .map(|u| u.uid.clone());
     if let Some(uid) = summoner_uid {
         // 空 uid は召喚親として無効 (誤一致防止)。
@@ -172,11 +170,7 @@ fn exec_attack(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     }
     let uid_of = |app: &App, arg: &str| {
         let key = arg.to_string();
-        app.database()
-            .unit_instances
-            .iter()
-            .find(|u| matches_unit_handle(u, &key))
-            .map(|u| u.uid.clone())
+        app.database().unit_by_handle(&key).map(|u| u.uid.clone())
     };
     if let (Some(atk), Some(def)) = (uid_of(app, &xargs[0]), uid_of(app, &xargs[2])) {
         app.script_attack(&atk, &xargs[1], &def, &xargs[3]);
@@ -219,12 +213,7 @@ fn exec_useability(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
             recover_en(app, &target_key, None);
         }
         "状態異常回復" | "状態回復" => {
-            if let Some(u) = app
-                .database_mut()
-                .unit_instances
-                .iter_mut()
-                .find(|u| matches_unit_handle(u, &target_key))
-            {
+            if let Some(u) = app.database_mut().unit_by_handle_mut(&target_key) {
                 u.conditions.clear();
             }
         }
@@ -233,9 +222,7 @@ fn exec_useability(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
             // Destruction を発火させる。
             let max_hp = app
                 .database()
-                .unit_instances
-                .iter()
-                .find(|u| matches_unit_handle(u, &unit_key))
+                .unit_by_handle(&unit_key)
                 .map(|u| app.database().effective_max_hp(u))
                 .unwrap_or(0);
             if max_hp > 0 {
@@ -245,42 +232,22 @@ fn exec_useability(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
         // 以下は condition として付与し、combat.rs / display 側で
         // 解釈する規約。`Condition()` 関数で参照可能。
         "バリア" | "バリア展開" | "シールド" => {
-            if let Some(u) = app
-                .database_mut()
-                .unit_instances
-                .iter_mut()
-                .find(|u| matches_unit_handle(u, &target_key))
-            {
+            if let Some(u) = app.database_mut().unit_by_handle_mut(&target_key) {
                 u.add_condition(crate::condition::Condition::new("バリア".to_string(), -1));
             }
         }
         "分身" | "ホログラム" => {
-            if let Some(u) = app
-                .database_mut()
-                .unit_instances
-                .iter_mut()
-                .find(|u| matches_unit_handle(u, &target_key))
-            {
+            if let Some(u) = app.database_mut().unit_by_handle_mut(&target_key) {
                 u.add_condition(crate::condition::Condition::new("分身".to_string(), -1));
             }
         }
         "集中" | "精神統一" => {
-            if let Some(u) = app
-                .database_mut()
-                .unit_instances
-                .iter_mut()
-                .find(|u| matches_unit_handle(u, &target_key))
-            {
+            if let Some(u) = app.database_mut().unit_by_handle_mut(&target_key) {
                 u.add_condition(crate::condition::Condition::new("集中".to_string(), -1));
             }
         }
         "ステルス" | "隠れ身" => {
-            if let Some(u) = app
-                .database_mut()
-                .unit_instances
-                .iter_mut()
-                .find(|u| matches_unit_handle(u, &target_key))
-            {
+            if let Some(u) = app.database_mut().unit_by_handle_mut(&target_key) {
                 u.add_condition(crate::condition::Condition::new("ステルス".to_string(), -1));
             }
         }
@@ -290,27 +257,15 @@ fn exec_useability(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
             // pilot_name = 発動側パイロット で乗り換え (簡略化)。
             let src_pilot = app
                 .database()
-                .unit_instances
-                .iter()
-                .find(|u| matches_unit_handle(u, &unit_key))
+                .unit_by_handle(&unit_key)
                 .map(|u| u.pilot_name.clone());
             if let Some(pilot) = src_pilot {
                 // ソース側を空にする
-                if let Some(u) = app
-                    .database_mut()
-                    .unit_instances
-                    .iter_mut()
-                    .find(|u| matches_unit_handle(u, &unit_key))
-                {
+                if let Some(u) = app.database_mut().unit_by_handle_mut(&unit_key) {
                     u.pilot_name = String::new();
                 }
                 // ターゲット側に乗せる
-                if let Some(u) = app
-                    .database_mut()
-                    .unit_instances
-                    .iter_mut()
-                    .find(|u| matches_unit_handle(u, &target_key))
-                {
+                if let Some(u) = app.database_mut().unit_by_handle_mut(&target_key) {
                     u.pilot_name = pilot;
                 }
             }
@@ -320,28 +275,16 @@ fn exec_useability(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
             // SRC 仕様の簡略化: 発動 sp_consumed += half, target -= half。
             let src_sp = app
                 .database()
-                .unit_instances
-                .iter()
-                .find(|u| matches_unit_handle(u, &unit_key))
+                .unit_by_handle(&unit_key)
                 .map(|u| u.sp_consumed);
             if let Some(consumed) = src_sp {
                 // 発動側の現在 SP を半分転送 (consumed を増やす)
                 let half = (100 - consumed).max(0) / 2;
                 if half > 0 {
-                    if let Some(u) = app
-                        .database_mut()
-                        .unit_instances
-                        .iter_mut()
-                        .find(|u| matches_unit_handle(u, &unit_key))
-                    {
+                    if let Some(u) = app.database_mut().unit_by_handle_mut(&unit_key) {
                         u.sp_consumed += half;
                     }
-                    if let Some(u) = app
-                        .database_mut()
-                        .unit_instances
-                        .iter_mut()
-                        .find(|u| matches_unit_handle(u, &target_key))
-                    {
+                    if let Some(u) = app.database_mut().unit_by_handle_mut(&target_key) {
                         u.sp_consumed = (u.sp_consumed - half).max(0);
                     }
                 }
@@ -349,12 +292,7 @@ fn exec_useability(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
         }
         "気力増加" | "気力上昇" => {
             // 対象 unit の士気を 10 上げる (clamp 0..=150)。
-            if let Some(u) = app
-                .database_mut()
-                .unit_instances
-                .iter_mut()
-                .find(|u| matches_unit_handle(u, &target_key))
-            {
+            if let Some(u) = app.database_mut().unit_by_handle_mut(&target_key) {
                 u.morale = (u.morale + 10).clamp(0, 150);
             }
         }
@@ -375,17 +313,12 @@ fn exec_useability(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
                 None
             } else {
                 let fresh = app.next_unit_id();
-                let p = app
-                    .database_mut()
-                    .unit_instances
-                    .iter_mut()
-                    .find(|u| matches_unit_handle(u, &unit_key))
-                    .map(|u| {
-                        if u.uid.is_empty() {
-                            u.uid = fresh;
-                        }
-                        (u.uid.clone(), u.party, u.x, u.y)
-                    });
+                let p = app.database_mut().unit_by_handle_mut(&unit_key).map(|u| {
+                    if u.uid.is_empty() {
+                        u.uid = fresh;
+                    }
+                    (u.uid.clone(), u.party, u.x, u.y)
+                });
                 p
             };
             if let Some((parent_uid, party, px, py)) = parent_pos {

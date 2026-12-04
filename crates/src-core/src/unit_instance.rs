@@ -258,6 +258,22 @@ pub struct UnitInstance {
 }
 
 impl UnitInstance {
+    /// `.eve` のユニット指定 (uid / ユニット名 / パイロット名) がこのユニットを指すか。
+    /// SRC 互換で全角/半角の英数字を同一視する (ハンドル `バ5` ↔ 参照 `バ５`)。
+    pub fn matches_handle(&self, key: &str) -> bool {
+        if (!self.uid.is_empty() && self.uid == key)
+            || self.unit_data_name == key
+            || self.pilot_name == key
+        {
+            return true;
+        }
+        let fold = crate::util::text::fold_fullwidth_ascii;
+        let k = fold(key);
+        (!self.uid.is_empty() && fold(&self.uid) == k)
+            || fold(&self.unit_data_name) == k
+            || fold(&self.pilot_name) == k
+    }
+
     /// ボスユニットか (即死/石化/憑依 を無効化、衰/滅 半減の判定)。
     pub fn is_boss(&self) -> bool {
         self.boss_rank > 0

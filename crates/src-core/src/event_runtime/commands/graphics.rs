@@ -637,12 +637,7 @@ fn exec_changeunitbitmap(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     } else {
         (app.selected_unit_for_event().to_string(), xargs[0].clone())
     };
-    if let Some(u) = app
-        .database_mut()
-        .unit_instances
-        .iter_mut()
-        .find(|u| matches_unit_handle(u, &unit_key))
-    {
+    if let Some(u) = app.database_mut().unit_by_handle_mut(&unit_key) {
         match bitmap.as_str() {
             "非表示" => u.is_bitmap_hidden = true,
             "非表示解除" => u.is_bitmap_hidden = false,
