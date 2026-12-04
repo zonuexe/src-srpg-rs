@@ -23,6 +23,16 @@ impl App {
         self.script_ctx.as_ref().map(|c| c.pc)
     }
 
+    /// モーダル (対話・タイマー) が解けたあとにスクリプトを再開し、完了していれば
+    /// 継続を消化する。インターミッションのサブコマンドとステージ進行の自動遷移も
+    /// ここで拾う。
+    pub(crate) fn resume_after_modal(&mut self) {
+        let _ = crate::event_runtime::resume(self);
+        self.on_script_completed();
+        self.return_from_intermission_subcommand_if_idle();
+        self.auto_progress_stage_state_if_idle();
+    }
+
     /// スクリプト完了通知 (docs/FLOW_REDESIGN.md §2.1)。
     ///
     /// `event_runtime::run_loop` がスクリプトの完了 (インライン完了 / resume

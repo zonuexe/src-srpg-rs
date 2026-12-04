@@ -295,7 +295,8 @@ pub struct App {
     /// `Call` のコールスタック。各フレームは (リターン PC, 呼び出し元の
     /// `Args(1..9)` スナップショット)。`Return` で Args を復元する。
     ///
-    /// saved_args の layout: [Args(1)..Args(9), ArgNum, upvar_level, upvar_base_argnum]  (長さ 12)
+    /// saved_args の layout は `event_runtime::vars::enter_call_args` を参照
+    /// (`[upvar_level, upvar_base_argnum, ArgNum, Args(1), ..., Args(ArgNum)]`、可変長)。
     #[serde(default)]
     script_call_stack: Vec<(usize, Vec<String>)>,
     /// 各コールフレームで `Local` により宣言されたサブルーチンローカル変数の
@@ -1397,10 +1398,7 @@ impl App {
                     self.pending_timer = None;
                     if !gate.awaits_dialog_response() {
                         // タイマだけが原因で中断していたスクリプトを再開。
-                        let _ = crate::event_runtime::resume(self);
-                        self.on_script_completed();
-                        self.return_from_intermission_subcommand_if_idle();
-                        self.auto_progress_stage_state_if_idle();
+                        self.resume_after_modal();
                     }
                     dirty = true;
                 } else {
@@ -1646,23 +1644,6 @@ impl App {
     pub fn database_mut(&mut self) -> &mut GameDatabase {
         &mut self.database
     }
-
-    // ── 武器選択ウィンドウ (攻撃側) ───────────────────────────────────────────
-
-    // ── 精神コマンド (SP コマンド) ───────────────────────────────────────────
-    //
-    // SRC ([精神コマンド.md] / [SPコマンド]) のユニットコマンド「精神」。パイロットが
-    // 習得済み (`level <= パイロットレベル`) の SP コマンドを、残り SP の範囲で発動する。
-    // 戦闘側の効果 (集中/熱血/魂/必中/ひらめき/不屈/鉄壁/気合 等) は `combat.rs`
-    // `predict_with_status` が `UnitInstance.conditions` を読んで反映するため、ここでは
-    // SP を消費して 1 ターン (lifetime=1) の condition を付与する。`begin_phase` が当該陣営の
-    // 次フェイズ開始で lifetime==1 の condition を解除する。
-
-    // ───────────────────────── アビリティ ─────────────────────────
-
-    // ───────────────────────── 母艦 / 発進 ─────────────────────────
-
-    // ───────────────────────── 合体 / 分離 ─────────────────────────
 }
 
 #[cfg(test)]

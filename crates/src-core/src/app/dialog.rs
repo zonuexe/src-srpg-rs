@@ -131,10 +131,7 @@ impl App {
         }
         // スクリプト再開（失敗しても無視: シナリオ次第）。完了していれば
         // run_loop が `on_script_completed` で flow 継続を消化する。
-        let _ = crate::event_runtime::resume(self);
-        self.on_script_completed();
-        self.return_from_intermission_subcommand_if_idle();
-        self.auto_progress_stage_state_if_idle();
+        self.resume_after_modal();
         true
     }
 
@@ -175,10 +172,7 @@ impl App {
         }
         // KeyState(2) (右ボタン) を立てる。スクリプト再開後に評価される。
         self.set_wait_click_right(true);
-        let _ = crate::event_runtime::resume(self);
-        self.on_script_completed();
-        self.return_from_intermission_subcommand_if_idle();
-        self.auto_progress_stage_state_if_idle();
+        self.resume_after_modal();
         true
     }
 
@@ -198,10 +192,7 @@ impl App {
                 return false;
             }
         }
-        let _ = crate::event_runtime::resume(self);
-        self.on_script_completed();
-        self.return_from_intermission_subcommand_if_idle();
-        self.auto_progress_stage_state_if_idle();
+        self.resume_after_modal();
         true
     }
 }
