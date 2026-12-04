@@ -158,7 +158,7 @@ impl App {
     }
 
     /// フロントエンドが再ロード要求を取り出す。`Some(json)` なら
-    /// [`App::from_save_json`] で `self` を置換し [`App::fire_resume_event`] を呼ぶこと。
+    /// [`App::load_save`] に [`LoadSource::Snapshot`](crate::LoadSource) で渡すこと。
     pub fn take_pending_reload(&mut self) -> Option<String> {
         self.pending_reload.take()
     }

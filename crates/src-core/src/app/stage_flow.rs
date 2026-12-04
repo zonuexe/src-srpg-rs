@@ -136,7 +136,7 @@ impl App {
         // SRC `Restartコマンド` 用に、戦闘開始時点のスナップショットを
         // `__restart_save` script_var に保存しておく。`_リスタート.src` 相当。
         // 失敗時は無視 (Restart コマンドが no-op になるだけ)。
-        if let Ok(json) = self.to_save_json() {
+        if let Ok(json) = self.snapshot_json() {
             self.set_script_var("__restart_save".to_string(), json);
         }
     }

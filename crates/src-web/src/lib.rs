@@ -941,7 +941,7 @@ fn quick_save_to_local_storage(app: &SharedApp) {
 }
 
 /// クイックセーブ地点から復元する (原典「クイックロード」相当)。
-/// ロード後は `再開` ラベルを発火して PaintPicture 等の画面描画を復元する。
+/// 戦闘中のセーブなら `再開` ラベルを発火して PaintPicture 等の画面描画を復元する。
 fn quick_load_from_local_storage(app: &SharedApp) -> bool {
     let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) else {
         return false;
@@ -954,14 +954,13 @@ fn quick_load_from_local_storage(app: &SharedApp) -> bool {
             return true;
         }
     };
-    match src_core::App::from_save_json(&json) {
-        Ok(loaded) => {
-            {
-                let mut a = app.borrow_mut();
-                *a = loaded;
-                a.fire_resume_event();
-                a.push_message("クイックロード完了".to_string());
-            }
+    let result = app
+        .borrow_mut()
+        .load_save(&json, src_core::LoadSource::SaveData);
+    match result {
+        Ok(()) => {
+            app.borrow_mut()
+                .push_message("クイックロード完了".to_string());
             true
         }
         Err(e) => {
@@ -974,19 +973,20 @@ fn quick_load_from_local_storage(app: &SharedApp) -> bool {
 
 /// スクリプト (`Quickload` / `Restart` / ゲームオーバー コンティニュー) が要求した
 /// 再ロードを処理する。`App::take_pending_reload` が `Some(json)` を返したら
-/// `from_save_json` で App 全体を置換し、`再開` ラベルを発火して画面を復元する。
+/// `App::load_save` で App 全体を置換し、`再開` ラベルを発火して画面を復元する。
 /// 置換した場合 `true` (呼び出し側で再描画する)。
 fn perform_pending_reload(app: &SharedApp) -> bool {
     let json = app.borrow_mut().take_pending_reload();
     let Some(json) = json else {
         return false;
     };
-    match src_core::App::from_save_json(&json) {
-        Ok(loaded) => {
-            let mut a = app.borrow_mut();
-            *a = loaded;
-            a.fire_resume_event();
-            a.push_message("コンティニュー: ステージを再開".to_string());
+    let result = app
+        .borrow_mut()
+        .load_save(&json, src_core::LoadSource::Snapshot);
+    match result {
+        Ok(()) => {
+            app.borrow_mut()
+                .push_message("コンティニュー: ステージを再開".to_string());
             true
         }
         Err(e) => {
@@ -1318,11 +1318,13 @@ fn load_from_local_storage(app: &SharedApp) -> bool {
             return true;
         }
     };
-    match src_core::App::from_save_json(&json) {
-        Ok(loaded) => {
-            *app.borrow_mut() = loaded;
-            let mut a = app.borrow_mut();
-            a.push_message(format!("ロード完了: slot {slot}"));
+    let result = app
+        .borrow_mut()
+        .load_save(&json, src_core::LoadSource::SaveData);
+    match result {
+        Ok(()) => {
+            app.borrow_mut()
+                .push_message(format!("ロード完了: slot {slot}"));
             true
         }
         Err(e) => {

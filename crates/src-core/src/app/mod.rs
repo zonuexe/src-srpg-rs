@@ -444,7 +444,7 @@ pub struct App {
     pending_map_weapon: Option<PendingMapWeapon>,
     /// スクリプト (`Quickload` / `Restart` / ゲームオーバー コンティニュー) が要求した
     /// 再ロード用 JSON。`core` は `self` を置換できないため、フロントエンドが
-    /// [`App::take_pending_reload`] で取り出し `from_save_json` で置換 + `fire_resume_event`
+    /// [`App::take_pending_reload`] で取り出し `App::load_save(json, LoadSource::Snapshot)` で置換
     /// する責務を持つ。transient。
     #[serde(skip)]
     pending_reload: Option<String>,
@@ -735,6 +735,8 @@ mod intermission;
 mod map_attack;
 mod pilot_message;
 mod reaction;
+mod save;
+pub use save::{LoadSource, RuntimePrefs};
 mod script_flow;
 mod spirit;
 mod stage_flow;
@@ -1295,35 +1297,8 @@ impl App {
         crate::event_runtime::run_from_pc(self, body_pc + 1).is_ok()
     }
 
-    // --- 仮想ファイルシステム (`Open` / `Print` / `Read` / `Close`) ---
-
     pub const fn selected_weapon_idx(&self) -> usize {
         self.selected_weapon_idx
-    }
-
-    /// 現状を JSON にシリアライズ（セーブデータ）。
-    pub fn to_save_json(&self) -> Result<String, String> {
-        serde_json::to_string(self).map_err(|e| e.to_string())
-    }
-
-    /// JSON からデシリアライズして App を復元。
-    ///
-    /// SRC `再開イベント` (`再開イベント.md`) は本関数では発火させない:
-    /// シリアライザ的な API として副作用無しを保つため。
-    /// 中断セーブから再開した場合は別途 [`App::fire_resume_event`] を呼ぶこと
-    /// (画面再描画用の `PaintPicture` 等が `再開:` ラベル経由で復元される)。
-    pub fn from_save_json(s: &str) -> Result<Self, String> {
-        let mut app: Self = serde_json::from_str(s).map_err(|e| e.to_string())?;
-        // pos_index は `#[serde(skip)]` のためロード後に再構築する。
-        app.database.rebuild_pos_index();
-        Ok(app)
-    }
-
-    /// SRC `再開:` ラベル (`再開イベント.md`) を auto-fire する。
-    /// `from_save_json` でロード完了後、フロントエンド (src-web) が呼ぶ想定。
-    /// 既に script_ctx / pending_dialog が立っているなら no-op で no-op を返す。
-    pub fn fire_resume_event(&mut self) -> bool {
-        crate::event_runtime::trigger_label(self, "再開")
     }
 
     /// SRC `収納 <unit>:` ラベル (`収納イベント.md`) を auto-fire する。

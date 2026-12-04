@@ -120,7 +120,7 @@ fn exec_savedata(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
         .first()
         .and_then(|s| s.parse::<u8>().ok())
         .unwrap_or(0);
-    if let Ok(json) = app.to_save_json() {
+    if let Ok(json) = app.snapshot_json() {
         app.push_message(format!("【セーブ】slot {slot} ({} bytes 想定)", json.len()));
         // 実保存はフロントエンド側 (localStorage) で行う。ここでは記録のみ。
         app.set_script_var(format!("__save_slot_{slot}"), json);
@@ -156,7 +156,7 @@ fn exec_restart(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     // SRC `Restart` (`リスタート.md`):
     // ステージをスタートイベント時点からやり直す。`begin_battle` で
     // 自動保存された `__restart_save` script_var を復元する責務を
-    // フロントエンド (`from_save_json` + `fire_resume_event`) に委任。
+    // フロントエンド (`App::load_save` + `LoadSource::Snapshot`) に委任。
     // QuickSave 後にリスタートすると QuickLoad は無効化される仕様
     // (本実装は `__quicksave` をクリアして同等の動作にする)。
     if !app.script_var("__restart_save").is_empty() {
@@ -177,7 +177,7 @@ fn exec_quicksave(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     // SRC `QuickSave` (`QuickSaveコマンド.md`):
     // クイックセーブ。`__quicksave` script_var に JSON を保存し、
     // フロントエンドが localStorage に永続化する責務。
-    if let Ok(json) = app.to_save_json() {
+    if let Ok(json) = app.snapshot_json() {
         app.set_script_var("__quicksave".to_string(), json);
     }
     Ok(pc + 1)
@@ -187,8 +187,8 @@ fn exec_quickload(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     let Cmd { pc, .. } = *c;
     // SRC `QuickLoad` (`QuickLoadコマンド.md`):
     // クイックロード。本実装は self 置換不可のため、フロントエンドが
-    // [`App::take_pending_reload`] で JSON を取り出し `from_save_json` で
-    // 置換 + `fire_resume_event` する責務を持つ。
+    // [`App::take_pending_reload`] で JSON を取り出し `App::load_save` で
+    // 置換する責務を持つ。
     //
     // `__quicksave` が無ければ、戦闘開始時の自動スナップショット
     // `__restart_save` (`enter_battle_state` が保存) をフォールバックに使う。

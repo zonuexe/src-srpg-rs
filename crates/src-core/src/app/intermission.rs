@@ -276,7 +276,7 @@ impl App {
     /// ミッションメニューの「データセーブ」と `.eve CallIntermissionCommand データセーブ`
     /// の両経路から共有する。
     pub(crate) fn intermission_data_save(&mut self) {
-        match self.to_save_json() {
+        match self.snapshot_json() {
             Ok(json) => {
                 self.set_script_var("__quicksave".to_string(), json);
                 self.push_message("データをセーブしました".to_string());

@@ -43,7 +43,7 @@ pub mod unit_instance;
 pub mod unit_weapon;
 pub mod util;
 
-pub use app::{App, Direction, Input, IntermissionCommandEntry};
+pub use app::{App, Direction, Input, IntermissionCommandEntry, LoadSource, RuntimePrefs};
 pub use audio::AudioRequest;
 pub use battle_anim::{AttackKind, BattleAnim, MoveAnim};
 pub use command_menu::{ActionMode, CommandMenu, MapAction, UnitAction, UnitMenuItem};

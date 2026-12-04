@@ -1300,7 +1300,7 @@ impl App {
                         // 現在の状態を JSON 化して script_var `__quicksave` に
                         // 保存。フロントエンド (src-web) は同 var を localStorage
                         // に永続化する責務を持つ。
-                        if let Ok(json) = self.to_save_json() {
+                        if let Ok(json) = self.snapshot_json() {
                             self.set_script_var("__quicksave".to_string(), json);
                             self.push_message("【クイックセーブ】".to_string());
                         }
@@ -1309,7 +1309,7 @@ impl App {
                     MapAction::QuickLoad => {
                         // 直前のクイックセーブを復元。本実装は self を置換できない
                         // ため、フロントエンドが `script_var("__quicksave")` から
-                        // JSON を取り出し `App::from_save_json` で復元 + `fire_resume_event`
+                        // JSON を取り出し `App::load_save` で復元
                         // を呼ぶ責務を持つ。ここでは表示のみ。
                         if !self.script_var("__quicksave").is_empty() {
                             self.push_message("【クイックロード要求】".to_string());
