@@ -1316,3 +1316,22 @@ fn suspended_context_shares_library_and_survives_append() {
     assert!(crate::event_runtime::trigger_label(&mut app, "later"));
     assert_eq!(app.script_var("later"), "1");
 }
+
+#[test]
+fn returning_to_title_clears_map_view_drawing() {
+    // 敗北 → タイトルへ戻るとき、マップ画面でスクリプトが描いたものを残さない
+    // (次のシナリオのマップ画面に前の描画が出ないように)。
+    use crate::stage::StageState;
+    let mut app = App::new();
+    app.set_scene(Scene::MapView);
+    app.stage_state = StageState::Battle;
+    app.current_stage_file = "stage.eve".to_string();
+    app.script_overlay_mut()
+        .push(crate::script_overlay::DrawCmd::SetColor {
+            color: "#fff".into(),
+        });
+    app.game_over();
+    app.game_over_continue();
+    assert_eq!(app.scene(), Scene::Title);
+    assert!(app.script_overlay().cmds.is_empty());
+}

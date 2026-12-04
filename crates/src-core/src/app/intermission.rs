@@ -475,9 +475,8 @@ impl App {
     /// (`FlowCont::ReturnToIntermissionMenu` の本体)。
     pub(super) fn return_to_intermission_menu(&mut self) {
         self.intermission_running = false;
-        self.detour_to(Scene::Intermission);
+        self.set_scene(Scene::Intermission);
         self.intermission_mode = IntermissionMode::Menu;
-        self.script_overlay.clear();
         self.hotpoints.clear();
     }
 }

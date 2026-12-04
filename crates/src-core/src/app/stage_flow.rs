@@ -478,7 +478,8 @@ impl App {
     /// タイトル画面へ戻る (敗北フォールバック / 汎用の終了)。
     pub(super) fn return_to_title(&mut self) {
         self.pending_game_over = false;
-        self.detour_to(Scene::Title);
+        // マップ画面から戻るときは、スクリプトの描画も set_scene が片付ける。
+        self.set_scene(Scene::Title);
         self.stage_state = crate::stage::StageState::Briefing;
         self.command_menu = None;
         self.action_mode = crate::command_menu::ActionMode::Browse;
@@ -495,7 +496,7 @@ impl App {
             return;
         }
         if !self.intermission_commands.is_empty() {
-            self.detour_to(Scene::Intermission);
+            self.set_scene(Scene::Intermission);
             self.intermission_cursor = 0;
             self.intermission_mode = IntermissionMode::Menu;
             self.stage_state = crate::stage::StageState::Briefing;
