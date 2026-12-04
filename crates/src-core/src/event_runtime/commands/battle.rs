@@ -2,16 +2,13 @@
 
 use super::*;
 
-pub(super) fn exec(app: &mut App, c: &Cmd) -> Option<Result<usize, ScriptError>> {
-    Some(match c.lname.as_str() {
-        "mapattack" | "mapweapon" => exec_mapattack(app, c),
-        "mapability" => exec_mapability(app, c),
-        "explode" => exec_explode(app, c),
-        "stopsummoning" => exec_stopsummoning(app, c),
-        "attack" => exec_attack(app, c),
-        "useability" => exec_useability(app, c),
-        _ => return None,
-    })
+command_table! {
+    "mapattack" | "mapweapon" => exec_mapattack(app, c),
+    "mapability" => exec_mapability(app, c),
+    "explode" => exec_explode(app, c),
+    "stopsummoning" => exec_stopsummoning(app, c),
+    "attack" => exec_attack(app, c),
+    "useability" => exec_useability(app, c),
 }
 
 fn exec_mapattack(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {

@@ -2,31 +2,28 @@
 
 use super::*;
 
-pub(super) fn exec(app: &mut App, c: &Cmd) -> Option<Result<usize, ScriptError>> {
-    Some(match c.lname.as_str() {
-        "suspend" => exec_suspend(app, c),
-        "win" | "gameclear" => exec_win(app, c),
-        "lose" | "gameover" => exec_lose(app, c),
-        "finish" => exec_finish(app, c),
-        "money" => exec_money(app, c),
-        "savedata" => exec_savedata(app, c),
-        "load" => exec_load(app, c),
-        "restart" => exec_restart(app, c),
-        "quicksave" => exec_quicksave(app, c),
-        "quickload" => exec_quickload(app, c),
-        "clearevent" => exec_clearevent(app, c),
-        "organize" => exec_organize(app, c),
-        "intermissioncommand" => exec_intermissioncommand(app, c),
-        "callintermissioncommand" => exec_callintermissioncommand(app, c),
-        "changemode" => exec_changemode(app, c),
-        "option" => exec_option(app, c),
-        "changeterrain" => exec_changeterrain(app, c),
-        "changemap" => exec_changemap(app, c),
-        "debug" => exec_debug(app, c),
-        "quit" => exec_quit(app, c),
-        "pause" => exec_pause(app, c),
-        _ => return None,
-    })
+command_table! {
+    "suspend" => exec_suspend(app, c),
+    "win" | "gameclear" => exec_win(app, c),
+    "lose" | "gameover" => exec_lose(app, c),
+    "finish" => exec_finish(app, c),
+    "money" => exec_money(app, c),
+    "savedata" => exec_savedata(app, c),
+    "load" => exec_load(app, c),
+    "restart" => exec_restart(app, c),
+    "quicksave" => exec_quicksave(app, c),
+    "quickload" => exec_quickload(app, c),
+    "clearevent" => exec_clearevent(app, c),
+    "organize" => exec_organize(app, c),
+    "intermissioncommand" => exec_intermissioncommand(app, c),
+    "callintermissioncommand" => exec_callintermissioncommand(app, c),
+    "changemode" => exec_changemode(app, c),
+    "option" => exec_option(app, c),
+    "changeterrain" => exec_changeterrain(app, c),
+    "changemap" => exec_changemap(app, c),
+    "debug" => exec_debug(app, c),
+    "quit" => exec_quit(app, c),
+    "pause" => exec_pause(app, c),
 }
 
 fn exec_suspend(_app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {

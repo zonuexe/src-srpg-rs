@@ -2,19 +2,16 @@
 
 use super::*;
 
-pub(super) fn exec(app: &mut App, c: &Cmd) -> Option<Result<usize, ScriptError>> {
-    Some(match c.lname.as_str() {
-        "print" | "write" => exec_print(app, c),
-        "open" => exec_open(app, c),
-        "read" | "lineread" => exec_read(app, c),
-        "close" => exec_close(app, c),
-        "createfolder" => exec_createfolder(app, c),
-        "removefolder" => exec_removefolder(app, c),
-        "removefile" => exec_removefile(app, c),
-        "renamefile" => exec_renamefile(app, c),
-        "copyfile" => exec_copyfile(app, c),
-        _ => return None,
-    })
+command_table! {
+    "print" | "write" => exec_print(app, c),
+    "open" => exec_open(app, c),
+    "read" | "lineread" => exec_read(app, c),
+    "close" => exec_close(app, c),
+    "createfolder" => exec_createfolder(app, c),
+    "removefolder" => exec_removefolder(app, c),
+    "removefile" => exec_removefile(app, c),
+    "renamefile" => exec_renamefile(app, c),
+    "copyfile" => exec_copyfile(app, c),
 }
 
 fn exec_print(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {

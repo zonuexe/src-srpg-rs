@@ -2,19 +2,16 @@
 
 use super::*;
 
-pub(super) fn exec(app: &mut App, c: &Cmd) -> Option<Result<usize, ScriptError>> {
-    Some(match c.lname.as_str() {
-        "set" | "local" | "__assign" => exec_set(app, c),
-        "incr" => exec_incr(app, c),
-        "unset" => exec_unset(app, c),
-        "sort" => exec_sort(app, c),
-        "array" => exec_array(app, c),
-        "swap" => exec_swap(app, c),
-        "copyarray" => exec_copyarray(app, c),
-        "global" => exec_global(app, c),
-        "upvar" => exec_upvar(app, c),
-        _ => return None,
-    })
+command_table! {
+    "set" | "local" | "__assign" => exec_set(app, c),
+    "incr" => exec_incr(app, c),
+    "unset" => exec_unset(app, c),
+    "sort" => exec_sort(app, c),
+    "array" => exec_array(app, c),
+    "swap" => exec_swap(app, c),
+    "copyarray" => exec_copyarray(app, c),
+    "global" => exec_global(app, c),
+    "upvar" => exec_upvar(app, c),
 }
 
 fn exec_set(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {

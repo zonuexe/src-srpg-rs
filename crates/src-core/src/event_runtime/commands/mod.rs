@@ -2,9 +2,25 @@
 //! まとめて [`dispatch`] に渡し、カテゴリ別のモジュールがコマンド名で振り分ける。
 //! 各コマンドは 1 関数で、戻り値は次に実行する pc (ジャンプ先を含む)。
 //! どのカテゴリにも無い名前は `None` を返し、`exec_command_pc` 側の
-//! CamelCase 互換コマンド / ラベル呼び出し / 未登録警告へ進む。
+//! 本移植独自の書式 ([`port_ext`]) / ラベル呼び出し / 未登録警告へ進む。
 
 use super::*;
+
+/// カテゴリモジュールのコマンド表。コマンド名 (小文字) と実行関数の対応から、
+/// 振り分けの `exec` と、名前の一覧 `NAMES` (カタログとの整合テスト用) を作る。
+macro_rules! command_table {
+    ($($($name:literal)|+ => $f:ident(app, c)),* $(,)?) => {
+        #[cfg(test)]
+        pub(super) const NAMES: &[&str] = &[$($($name),+),*];
+
+        pub(super) fn exec(app: &mut App, c: &Cmd) -> Option<Result<usize, ScriptError>> {
+            Some(match c.lname.as_str() {
+                $($($name)|+ => $f(app, c),)*
+                _ => return None,
+            })
+        }
+    };
+}
 
 mod audio;
 mod battle;
@@ -12,6 +28,7 @@ mod control;
 mod dialog;
 mod files;
 mod graphics;
+pub(super) mod port_ext;
 mod stage;
 mod unit_state;
 mod units;
@@ -75,4 +92,70 @@ pub(super) fn dispatch(app: &mut App, c: &Cmd) -> Option<Result<usize, ScriptErr
         .or_else(|| graphics::exec(app, c))
         .or_else(|| audio::exec(app, c))
         .or_else(|| files::exec(app, c))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::command_catalog::{CommandKind, COMMAND_CATALOG};
+    use std::collections::BTreeSet;
+
+    fn dispatched_names() -> BTreeSet<String> {
+        [
+            audio::NAMES,
+            battle::NAMES,
+            control::NAMES,
+            dialog::NAMES,
+            files::NAMES,
+            graphics::NAMES,
+            stage::NAMES,
+            unit_state::NAMES,
+            units::NAMES,
+            variables::NAMES,
+        ]
+        .concat()
+        .into_iter()
+        .map(str::to_string)
+        .collect()
+    }
+
+    fn reaches_handler(name: &str, dispatched: &BTreeSet<String>) -> bool {
+        dispatched.contains(&name.to_lowercase()) || port_ext::NAMES.contains(&name)
+    }
+
+    /// カタログで実装済みとしたコマンド (別名を含む) は、どれかの振り分けに届く。
+    #[test]
+    fn implemented_catalog_entries_are_dispatched() {
+        let dispatched = dispatched_names();
+        let missing: Vec<&str> = COMMAND_CATALOG
+            .iter()
+            .filter(|s| s.kind == CommandKind::Implemented)
+            .flat_map(|s| std::iter::once(s.name).chain(s.aliases.iter().copied()))
+            .filter(|n| !reaches_handler(n, &dispatched))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "カタログ上は実装済みだが振り分けに無い: {missing:?}"
+        );
+    }
+
+    /// 振り分けにあるコマンドは、カタログに実装済み (か制御フロー) として載っている。
+    #[test]
+    fn dispatched_commands_are_in_catalog() {
+        let unlisted: Vec<String> = dispatched_names()
+            .into_iter()
+            .chain(port_ext::NAMES.iter().map(|n| n.to_string()))
+            .filter(|n| !n.starts_with("__"))
+            .filter(|n| {
+                !matches!(
+                    crate::command_catalog::lookup(n).map(|s| s.kind),
+                    Some(CommandKind::Implemented | CommandKind::ControlFlow)
+                )
+            })
+            .collect();
+        assert!(
+            unlisted.is_empty(),
+            "振り分けにあるがカタログで実装済みでない: {unlisted:?}"
+        );
+    }
 }

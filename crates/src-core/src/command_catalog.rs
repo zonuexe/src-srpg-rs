@@ -4,7 +4,7 @@
 //! 構文受理する」「typo で silent に落ちる」といった配線不足を検出するため、
 //! 全コマンドを 1 箇所で宣言する。
 //!
-//! - **Implemented**: `event_runtime::exec_command_pc` に対応 match arm がある。
+//! - **Implemented**: `event_runtime::commands` のコマンド表 (か `port_ext`) にある。整合はテストで検査する。
 //! - **Stub**: 構文受理のみ (VB5 互換の no-op)。dispatcher が即 `Ok(pc+1)` で返す。
 //! - **ControlFlow**: 制御フロー (If/For/Goto 等)。dispatcher 前段で処理。
 //!
@@ -14,7 +14,7 @@
 /// コマンドの実装ステータス。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandKind {
-    /// `exec_command_pc` の match に対応 arm がある実装済コマンド。
+    /// `event_runtime::commands` のコマンド表にある実装済コマンド。
     Implemented,
     /// 構文受理のみ。実機能は未実装 (VB5 互換のため受理しないとシナリオが
     /// 全停止するもの)。
@@ -656,7 +656,14 @@ pub const COMMAND_CATALOG: &[CommandSpec] = &[
         CommandKind::Implemented,
         "状態異常クリア",
     ),
-    sp("Land", &[], CommandKind::Implemented, "着地命令"),
+    sp(
+        "Land",
+        &[
+            "air", "sea", "cosmos", "diving", "地上", "空中", "水中", "水上", "宇宙", "地中",
+        ],
+        CommandKind::Implemented,
+        "移動地形の切替 (着地・空中・水中等)",
+    ),
     sp("Move", &[], CommandKind::Implemented, "ユニット移動"),
     sp("Nop", &[], CommandKind::Stub, "No operation"),
     sp(
@@ -685,6 +692,19 @@ pub const COMMAND_CATALOG: &[CommandSpec] = &[
         "制限時間付き選択ダイアログ",
     ),
     sp("QuickLoad", &[], CommandKind::Implemented, "クイックロード"),
+    sp("QuickSave", &[], CommandKind::Implemented, "クイックセーブ"),
+    sp(
+        "Restart",
+        &[],
+        CommandKind::Implemented,
+        "ステージをスタート時点からやり直す",
+    ),
+    sp(
+        "Stow",
+        &[],
+        CommandKind::Implemented,
+        "ユニットを母艦に格納",
+    ),
     sp("Release", &[], CommandKind::Implemented, "Fix 固定解除"),
     sp("Select", &[], CommandKind::Implemented, "選択入力"),
     sp(

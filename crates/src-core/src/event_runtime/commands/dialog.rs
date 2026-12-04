@@ -2,20 +2,17 @@
 
 use super::*;
 
-pub(super) fn exec(app: &mut App, c: &Cmd) -> Option<Result<usize, ScriptError>> {
-    Some(match c.lname.as_str() {
-        "talk" => exec_talk(app, c),
-        "telop" | "displaymessage" => exec_telop(app, c),
-        "autotalk" => exec_autotalk(app, c),
-        "setmessage" => exec_setmessage(app, c),
-        "cancel" => exec_cancel(app, c),
-        "wait" => exec_wait(app, c),
-        "input" => exec_input(app, c),
-        "confirm" => exec_confirm(app, c),
-        "menu" | "ask" => exec_menu(app, c),
-        "question" => exec_question(app, c),
-        _ => return None,
-    })
+command_table! {
+    "talk" => exec_talk(app, c),
+    "telop" | "displaymessage" => exec_telop(app, c),
+    "autotalk" => exec_autotalk(app, c),
+    "setmessage" => exec_setmessage(app, c),
+    "cancel" => exec_cancel(app, c),
+    "wait" => exec_wait(app, c),
+    "input" => exec_input(app, c),
+    "confirm" => exec_confirm(app, c),
+    "menu" | "ask" => exec_menu(app, c),
+    "question" => exec_question(app, c),
 }
 
 fn exec_talk(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {

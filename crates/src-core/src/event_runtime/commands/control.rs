@@ -2,31 +2,28 @@
 
 use super::*;
 
-pub(super) fn exec(app: &mut App, c: &Cmd) -> Option<Result<usize, ScriptError>> {
-    Some(match c.lname.as_str() {
-        "goto" => exec_goto(app, c),
-        "if" => exec_if(app, c),
-        "elseif" => exec_elseif(app, c),
-        "else" => exec_else(app, c),
-        "endif" => exec_endif(app, c),
-        "end" => exec_end(app, c),
-        "exit" => exec_exit(app, c),
-        "return" => exec_return(app, c),
-        "call" => exec_call(app, c),
-        "switch" => exec_switch(app, c),
-        "case" | "caseelse" => exec_case(app, c),
-        "endsw" => exec_endsw(app, c),
-        "for" => exec_for(app, c),
-        "next" => exec_next(app, c),
-        "foreach" => exec_foreach(app, c),
-        "skip" => exec_skip(app, c),
-        "do" => exec_do(app, c),
-        "loop" => exec_loop(app, c),
-        "break" => exec_break(app, c),
-        "continue" => exec_continue(app, c),
-        "require" => exec_require(app, c),
-        _ => return None,
-    })
+command_table! {
+    "goto" => exec_goto(app, c),
+    "if" => exec_if(app, c),
+    "elseif" => exec_elseif(app, c),
+    "else" => exec_else(app, c),
+    "endif" => exec_endif(app, c),
+    "end" => exec_end(app, c),
+    "exit" => exec_exit(app, c),
+    "return" => exec_return(app, c),
+    "call" => exec_call(app, c),
+    "switch" => exec_switch(app, c),
+    "case" | "caseelse" => exec_case(app, c),
+    "endsw" => exec_endsw(app, c),
+    "for" => exec_for(app, c),
+    "next" => exec_next(app, c),
+    "foreach" => exec_foreach(app, c),
+    "skip" => exec_skip(app, c),
+    "do" => exec_do(app, c),
+    "loop" => exec_loop(app, c),
+    "break" => exec_break(app, c),
+    "continue" => exec_continue(app, c),
+    "require" => exec_require(app, c),
 }
 
 fn exec_goto(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
