@@ -18,25 +18,15 @@ pub(super) struct ScriptRuntime {
     /// `For` / `ForEach` ループのフレームスタック（ネスト対応）。
     #[serde(default)]
     pub(super) script_for_stack: Vec<crate::event_runtime::LoopFrame>,
-    /// `Call` のコールスタック。各フレームは (リターン PC, 呼び出し元の
-    /// `Args(1..9)` スナップショット)。`Return` で Args を復元する。
-    ///
-    /// saved_args の layout は `event_runtime::vars::enter_call_args` を参照
-    /// (`[upvar_level, upvar_base_argnum, ArgNum, Args(1), ..., Args(ArgNum)]`、可変長)。
+    /// `Call` のコールフレーム (戻り先・呼び出し元の引数・`Local` の退避)。
     #[serde(default)]
+    pub(super) script_call_frames: Vec<crate::event_runtime::CallFrame>,
+    /// 旧形式のセーブのコールスタック (`(戻り先, [upvar_level, upvar_base_argnum,
+    /// ArgNum, Args..])`)。読むだけで書かず、ロード時に `script_call_frames` へ移す。
+    #[serde(default, skip_serializing)]
     pub(super) script_call_stack: Vec<(usize, Vec<String>)>,
-    /// 各コールフレームで `Local` により宣言されたサブルーチンローカル変数の
-    /// 復元情報。`script_call_stack` と必ず同じ深さで push/pop される。
-    ///
-    /// 要素は (変数名, 宣言前の値)。`None` は「宣言前は未定義」を表し、
-    /// フレーム離脱時に変数ごと削除する。
-    ///
-    /// 原典は `VarStack` + `VarIndex` でサブルーチンローカル変数を管理し、
-    /// `Return` で `VarIndex` を復帰させることで自動的に破棄する
-    /// (`CmdData.cls::ExecLocalCmd` / `Expression.bas`)。本実装は
-    /// `script_vars` 1 枚に載せる構造なので、宣言時に旧値を退避して
-    /// フレーム離脱時に巻き戻すことで同じ可視性を得る。
-    #[serde(default)]
+    /// 旧形式のセーブの `Local` 退避 (`script_call_stack` と同じ深さ)。同上。
+    #[serde(default, skip_serializing)]
     pub(super) script_sublocal_stack: Vec<Vec<(String, Option<String>)>>,
     /// 現フレームで `UpVar` を呼び出した回数。`Call` 時に 0 へリセット、
     /// `Return` 時に呼び出し元の値へ復元する。
@@ -128,4 +118,25 @@ pub(super) struct ScriptRuntime {
     /// なので、その場合の引数無し ClearEvent は no-op (SRC 準拠)。transient。
     #[serde(skip)]
     pub(super) current_event_label_pc: Option<usize>,
+}
+
+impl ScriptRuntime {
+    /// 旧形式のセーブ (コールスタックと `Local` 退避が別の 2 本) を
+    /// `script_call_frames` に移す。新形式のセーブでは何もしない。
+    pub(super) fn migrate_legacy_call_stack(&mut self) {
+        if self.script_call_stack.is_empty() {
+            return;
+        }
+        let mut sublocals = std::mem::take(&mut self.script_sublocal_stack).into_iter();
+        self.script_call_frames = std::mem::take(&mut self.script_call_stack)
+            .into_iter()
+            .map(|(ret, saved)| {
+                crate::event_runtime::CallFrame::from_legacy(
+                    ret,
+                    &saved,
+                    sublocals.next().unwrap_or_default(),
+                )
+            })
+            .collect();
+    }
 }

@@ -975,29 +975,25 @@ impl App {
     pub(crate) fn last_for_frame_mut(&mut self) -> Option<&mut crate::event_runtime::LoopFrame> {
         self.script.script_for_stack.last_mut()
     }
-    /// `Call` のリターンアドレスと、呼び出し元の `Args(1..9)` スナップショットを
-    /// 積む。ネストした `Call` が `Args` を破壊しても `Return` で復元するため。
-    pub(crate) fn push_call_return(&mut self, pc: usize, saved_args: Vec<String>) {
-        self.script.script_call_stack.push((pc, saved_args));
-        // サブルーチンローカル変数のフレームを同時に積む (深さを揃える)。
-        self.script.script_sublocal_stack.push(Vec::new());
+    /// `Call` のフレームを積む (`event_runtime::enter_call` から)。
+    pub(crate) fn push_call_frame(&mut self, frame: crate::event_runtime::CallFrame) {
+        self.script.script_call_frames.push(frame);
     }
-    pub(crate) fn pop_call_return(&mut self) -> Option<(usize, Vec<String>)> {
-        // フレーム内で `Local` 宣言された変数を宣言前の状態へ巻き戻す。
-        // 逆順に戻すことで、同名を複数回宣言した場合も最初の値に復帰する。
-        if let Some(frame) = self.script.script_sublocal_stack.pop() {
-            for (name, prev) in frame.into_iter().rev() {
-                match prev {
-                    Some(v) => {
-                        self.script.script_vars.insert(name, v);
-                    }
-                    None => {
-                        self.script.script_vars.remove(&name);
-                    }
+    /// フレームを降ろし、フレーム内で `Local` 宣言された変数を宣言前の状態へ巻き戻す。
+    /// 逆順に戻すことで、同名を複数回宣言した場合も最初の値に復帰する。
+    pub(crate) fn pop_call_frame(&mut self) -> Option<crate::event_runtime::CallFrame> {
+        let mut frame = self.script.script_call_frames.pop()?;
+        for (name, prev) in std::mem::take(&mut frame.sublocals).into_iter().rev() {
+            match prev {
+                Some(v) => {
+                    self.script.script_vars.insert(name, v);
+                }
+                None => {
+                    self.script.script_vars.remove(&name);
                 }
             }
         }
-        self.script.script_call_stack.pop()
+        Some(frame)
     }
     /// `Local` による宣言を現在のコールフレームに記録する。
     ///
@@ -1005,14 +1001,14 @@ impl App {
     /// イベント終了まで残るため、従来どおり通常の変数として振る舞う。
     /// 同一フレームで同名を再宣言しても、退避するのは **最初の 1 回だけ**。
     pub(crate) fn record_sublocal(&mut self, name: &str) {
-        let Some(frame) = self.script.script_sublocal_stack.last_mut() else {
+        let prev = self.script.script_vars.get(name).cloned();
+        let Some(frame) = self.script.script_call_frames.last_mut() else {
             return;
         };
-        if frame.iter().any(|(n, _)| n == name) {
+        if frame.sublocals.iter().any(|(n, _)| n == name) {
             return;
         }
-        let prev = self.script.script_vars.get(name).cloned();
-        frame.push((name.to_string(), prev));
+        frame.sublocals.push((name.to_string(), prev));
     }
     /// `UpVar` コマンドが使う: 現フレームの UpVar 呼び出し回数と、最初の
     /// UpVar 直前の ArgNum を取得・変更する。
@@ -1045,14 +1041,14 @@ impl App {
     pub(crate) fn truncate_for_stack(&mut self, len: usize) {
         self.script.script_for_stack.truncate(len);
     }
-    /// コールスタックの N 番目エントリ (0 = 最初に積まれた) の saved_args を参照する。
-    /// `UpVar` が祖先フレームの引数を読むために使う。
-    pub(crate) fn call_stack_saved_args(&self, idx: usize) -> Option<&Vec<String>> {
-        self.script.script_call_stack.get(idx).map(|(_, args)| args)
+    /// N 番目のコールフレーム (0 = 最初に積まれた)。`UpVar` が祖先フレームの引数を
+    /// 読むために使う。
+    pub(crate) fn call_frame(&self, idx: usize) -> Option<&crate::event_runtime::CallFrame> {
+        self.script.script_call_frames.get(idx)
     }
     /// コールスタックの深さ (積まれているフレーム数)。
     pub(crate) fn call_stack_depth(&self) -> usize {
-        self.script.script_call_stack.len()
+        self.script.script_call_frames.len()
     }
 
     /// `.eve` シナリオ変数の値を取得（未定義は空文字）。

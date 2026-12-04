@@ -253,7 +253,7 @@ pub(super) fn system_variable_value(app: &App, name: &str) -> Option<String> {
         // `資金` は `App.money()` から動的に解決する。
         "資金" => Some(app.money().to_string()),
         // ArgNum はトップレベル (Call 外) でも "0" を返す。
-        // Call 中は enter_call_args が script_var("ArgNum") に引数数をセット済みなので
+        // Call 中は enter_call が script_var("ArgNum") に引数数をセット済みなので
         // script_var 値が空文字でなければそちらを優先する。
         "ArgNum" => {
             let v = app.script_var("ArgNum");
@@ -267,29 +267,28 @@ pub(super) fn system_variable_value(app: &App, name: &str) -> Option<String> {
     }
 }
 
-/// `Call` 時の Args 束縛: 呼び出し元の `Args(1..9)` / `ArgNum` / `upvar_level` /
-/// `upvar_base_argnum` をスナップショットして退避し、`new_args` を新しい
-/// `Args(1..)` / `ArgNum` として束縛する。退避した値を返す
-/// (`push_call_return` に渡し、`Return` で `restore_call_args` する)。
+/// `Call` の入口: 呼び出し元の `Args(1..ArgNum)` / `ArgNum` / `upvar_level` /
+/// `upvar_base_argnum` を [`CallFrame`] に退避して積み、`new_args` を新しい
+/// `Args(1..)` / `ArgNum` として束縛する。`Return` は [`leave_call`]。
 ///
 /// SRC の `Args` は呼び出しフレーム単位なので、ネストした `Call` が
-/// 呼び出し元の `Args` を破壊しないようこのスナップショット/復元が要る。
-///
-/// saved の layout (可変長):
-/// `[upvar_level, upvar_base_argnum, ArgNum, Args(1), ..., Args(ArgNum)]`
+/// 呼び出し元の `Args` を破壊しないようこの退避/復元が要る。
 ///
 /// 原典の引数配列は `ReDim strArgs(2 To ArgNum)` の動的配列で個数制限が無い
 /// (`CmdData.cls`)。旧実装は `Args(1..9)` 固定で 10 個目以降を取りこぼして
 /// いた (実コーパスのサンプル 79 件中 9 件が `Args(10)` 以上を参照し、
 /// 最大 `Args(14)` を確認)。
-pub(super) fn enter_call_args(app: &mut App, new_args: &[String]) -> Vec<String> {
+pub(super) fn enter_call(app: &mut App, new_args: &[String], return_pc: usize) {
     let prev_argnum = current_argnum(app);
-    let mut saved: Vec<String> = vec![
-        app.upvar_level().to_string(),
-        app.upvar_base_argnum().to_string(),
-        prev_argnum.to_string(),
-    ];
-    saved.extend((1..=prev_argnum).map(|k| app.script_var(&format!("Args({k})")).to_string()));
+    let frame = CallFrame {
+        return_pc,
+        caller_args: (1..=prev_argnum)
+            .map(|k| app.script_var(&format!("Args({k})")).to_string())
+            .collect(),
+        caller_upvar_level: app.upvar_level(),
+        caller_upvar_base: app.upvar_base_argnum(),
+        sublocals: Vec::new(),
+    };
 
     // 新フレーム用に Args をクリアして引数をセット。
     // 呼び出し元の分と新引数の分、両方を覆う範囲を消す。
@@ -306,31 +305,27 @@ pub(super) fn enter_call_args(app: &mut App, new_args: &[String]) -> Vec<String>
     // 新フレームの upvar 状態を初期化
     app.set_upvar_level(0);
     app.set_upvar_base_argnum(0);
-    saved
+    app.push_call_frame(frame);
 }
 
-/// `Return` 時に呼び出し元の `Args(..)` / `ArgNum` / `upvar_level` /
-/// `upvar_base_argnum` を復元する。layout は [`enter_call_args`] 参照。
-pub(super) fn restore_call_args(app: &mut App, saved: Vec<String>) {
-    let upvar_level = saved.first().and_then(|s| s.parse::<usize>().ok());
-    let upvar_base = saved.get(1).and_then(|s| s.parse::<usize>().ok());
-    let saved_argnum = saved
-        .get(2)
-        .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or(0)
-        .min(MAX_CALL_ARGS);
+/// `Return` の出口: フレームを降ろし、`Local` 変数を巻き戻して、呼び出し元の
+/// `Args(..)` / `ArgNum` / `upvar_level` / `upvar_base_argnum` を復元する。
+/// 戻り先の pc を返す (フレームが無ければ `None`)。
+pub(super) fn leave_call(app: &mut App) -> Option<usize> {
+    let frame = app.pop_call_frame()?;
+    let saved_argnum = frame.caller_args.len();
     // 呼び出された側が使っていた Args を消してから、呼び出し元の分を書き戻す。
     let callee_argnum = current_argnum(app);
     for k in (saved_argnum + 1)..=callee_argnum.max(saved_argnum) {
         app.set_script_var(format!("Args({k})"), String::new());
     }
-    for k in 1..=saved_argnum {
-        let v = saved.get(2 + k).cloned().unwrap_or_default();
-        app.set_script_var(format!("Args({k})"), v);
+    for (k, v) in frame.caller_args.into_iter().enumerate() {
+        app.set_script_var(format!("Args({})", k + 1), v);
     }
     app.set_script_var("ArgNum".to_string(), saved_argnum.to_string());
-    app.set_upvar_level(upvar_level.unwrap_or(0));
-    app.set_upvar_base_argnum(upvar_base.unwrap_or(0));
+    app.set_upvar_level(frame.caller_upvar_level);
+    app.set_upvar_base_argnum(frame.caller_upvar_base);
+    Some(frame.return_pc)
 }
 
 /// 現フレームの `ArgNum`。異常値は上限で頭打ちにする。

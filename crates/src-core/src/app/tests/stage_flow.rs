@@ -1247,3 +1247,55 @@ fn script_runtime_split_keeps_save_format() {
     loaded.respond_dialog(0);
     assert_eq!(loaded.script_var("x"), "2");
 }
+
+/// サブルーチンの中で中断したセーブは、コールフレーム (戻り先・呼び出し元の引数・
+/// `Local` の退避) ごと復元される。旧形式 (`script_call_stack` と
+/// `script_sublocal_stack` の 2 本) のセーブも同じように再開できる。
+#[test]
+fn call_frames_survive_save_including_legacy_format() {
+    let src = "Set a outer\nCall sub x y\nSet ra a\nSet rn ArgNum\nEnd\n\
+               sub:\nLocal a\nSet a inner\nTalk A\nhi\nEnd\nReturn\n";
+    let mut app = App::new();
+    let stmts = crate::data::event::parse(src).unwrap();
+    crate::event_runtime::execute(&mut app, &stmts).unwrap();
+    assert!(
+        app.pending_dialog().is_some(),
+        "サブルーチン内の Talk で中断"
+    );
+    let json = app.to_save_json().unwrap();
+
+    let resume = |json: &str| {
+        let mut loaded = App::from_save_json(json).unwrap();
+        loaded.respond_dialog(0);
+        let ra = loaded.script_var("ra").to_string();
+        let rn = loaded.script_var("rn").to_string();
+        (ra, rn)
+    };
+    // Return 後は Local 前の a と呼び出し元の ArgNum (0) が戻る。
+    let expected = ("outer".to_string(), "0".to_string());
+    assert_eq!(resume(&json), expected);
+
+    // 旧形式に書き換えたセーブ。
+    let mut v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let frames = v["script_call_frames"].as_array().unwrap().clone();
+    assert_eq!(frames.len(), 1);
+    let f = &frames[0];
+    let args = f["caller_args"].as_array().unwrap();
+    let mut saved = vec![
+        f["caller_upvar_level"].to_string(),
+        f["caller_upvar_base"].to_string(),
+        args.len().to_string(),
+    ];
+    saved.extend(args.iter().map(|a| a.as_str().unwrap().to_string()));
+    let obj = v.as_object_mut().unwrap();
+    obj.remove("script_call_frames");
+    obj.insert(
+        "script_call_stack".into(),
+        serde_json::json!([[f["return_pc"], saved]]),
+    );
+    obj.insert(
+        "script_sublocal_stack".into(),
+        serde_json::json!([f["sublocals"]]),
+    );
+    assert_eq!(resume(&v.to_string()), expected);
+}

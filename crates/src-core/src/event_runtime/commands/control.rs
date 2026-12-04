@@ -125,8 +125,7 @@ fn exec_return(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     // 原典の Return は値を取らない。返り値は本移植の拡張。
     let retval = xargs.first().cloned().unwrap_or_default();
     app.set_last_return_value(retval);
-    if let Some((ret, saved)) = app.pop_call_return() {
-        restore_call_args(app, saved);
+    if let Some(ret) = leave_call(app) {
         return Ok(ret);
     }
     Ok(stmts.len())
@@ -140,8 +139,7 @@ fn exec_call(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     // 戻りアドレスは現命令の次。Args(1).. をシナリオ変数として束縛。
     let target = expect_arg(xargs, 0, line, "Call <label> [args...]")?;
     let new_args: Vec<String> = xargs.iter().skip(1).cloned().collect();
-    let saved = enter_call_args(app, &new_args);
-    app.push_call_return(pc + 1, saved);
+    enter_call(app, &new_args, pc + 1);
     jump_to(app, pc, target, line)
 }
 

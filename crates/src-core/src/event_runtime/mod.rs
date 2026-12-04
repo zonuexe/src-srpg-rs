@@ -103,6 +103,47 @@ pub struct HotpointEntry {
     pub invisible: bool,
 }
 
+/// `Call` (とユーザ定義関数・暗黙の Call) で積むコールフレーム。`Return` で
+/// 呼び出し元の状態へ戻すための退避情報をまとめて持つ。
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CallFrame {
+    /// `Return` 後に実行を続ける pc。
+    pub return_pc: usize,
+    /// 呼び出し元の `Args(1)..Args(ArgNum)` (長さが呼び出し元の `ArgNum`)。
+    pub caller_args: Vec<String>,
+    /// 呼び出し元の `UpVar` 呼び出し回数。
+    pub caller_upvar_level: usize,
+    /// 呼び出し元で最初の `UpVar` を呼ぶ直前の `ArgNum`。
+    pub caller_upvar_base: usize,
+    /// このフレームで `Local` 宣言した変数と、宣言前の値 (`None` = 未定義)。
+    /// `Return` で逆順に巻き戻す。原典は `VarStack` + `VarIndex` で、`Return` が
+    /// `VarIndex` を戻すことで破棄する (`CmdData.cls::ExecLocalCmd`)。
+    pub sublocals: Vec<(String, Option<String>)>,
+}
+
+impl CallFrame {
+    /// 旧形式のセーブ (`script_call_stack` の `(return_pc, saved)` と
+    /// `script_sublocal_stack` の 1 要素) から復元する。`saved` の並びは
+    /// `[upvar_level, upvar_base_argnum, ArgNum, Args(1), ..., Args(ArgNum)]`。
+    pub(crate) fn from_legacy(
+        return_pc: usize,
+        saved: &[String],
+        sublocals: Vec<(String, Option<String>)>,
+    ) -> Self {
+        let num = |i: usize| saved.get(i).and_then(|s| s.parse::<usize>().ok());
+        let argnum = num(2).unwrap_or(0).min(MAX_CALL_ARGS);
+        Self {
+            return_pc,
+            caller_args: (0..argnum)
+                .map(|k| saved.get(3 + k).cloned().unwrap_or_default())
+                .collect(),
+            caller_upvar_level: num(0).unwrap_or(0),
+            caller_upvar_base: num(1).unwrap_or(0),
+            sublocals,
+        }
+    }
+}
+
 /// ループフレーム。`For var = start To end` / `ForEach var collection` を
 /// 統一スタックで管理する。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -433,9 +474,8 @@ fn call_label_sync_inner(app: &mut App, pc: usize, args: &[String]) -> String {
 
     // 戻り値フィールドをクリアしてフレームをセットアップ
     app.set_last_return_value(String::new());
-    let saved = enter_call_args(app, args);
     // 番兵 PC: stmts.len() を使うと Return 後のループ終了判定に便利
-    app.push_call_return(stmts.len(), saved);
+    enter_call(app, args, stmts.len());
     let call_depth_before = app.call_stack_depth();
     let for_depth_before = app.for_stack_len();
 
@@ -488,9 +528,7 @@ fn call_label_sync_inner(app: &mut App, pc: usize, args: &[String]) -> String {
     // コールスタックにフレームが残っていればクリーンアップ
     // (通常は Return でポップされているはず)
     while app.call_stack_depth() >= call_depth_before {
-        if let Some((_, s)) = app.pop_call_return() {
-            restore_call_args(app, s);
-        } else {
+        if leave_call(app).is_none() {
             break;
         }
     }
@@ -993,8 +1031,7 @@ fn exec_command_pc(
     if app.script_library().label_pc(name).is_some() {
         // 戻りアドレスは現命令の次。Args(1).. をシナリオ変数として
         // 束縛 (`call` arm と同じセマンティクス)。
-        let saved = enter_call_args(app, &xargs);
-        app.push_call_return(pc + 1, saved);
+        enter_call(app, &xargs, pc + 1);
         return jump_to(app, pc, name, line);
     }
     // 2) ラベルでもないなら catalog 問い合わせて Stub なら silent OK、

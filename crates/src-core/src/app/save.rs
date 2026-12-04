@@ -56,6 +56,7 @@ impl App {
         let mut app: Self = serde_json::from_str(s).map_err(|e| e.to_string())?;
         // pos_index は `#[serde(skip)]` のためロード後に再構築する。
         app.database.rebuild_pos_index();
+        app.script.migrate_legacy_call_stack();
         Ok(app)
     }
 
