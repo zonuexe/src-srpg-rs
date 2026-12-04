@@ -1046,13 +1046,35 @@ impl App {
     }
 
     /// 分離の構成ユニット列 `units` を `source` (host 位置) 起点で順次着地選択させる。
-    /// 最初に着地候補のあるユニットで `LandingSelect` へ移行し残りを `landing_queue` へ積む。
-    /// 候補の無いユニットは隣接自動配置でスキップ。全機 auto-place / 候補皆無なら `false`
-    /// (対話に入らない＝呼出側が従来どおりメニュー再表示する)。
-    pub(super) fn begin_landing_queue(&mut self, units: Vec<String>, source: (u32, u32)) -> bool {
-        self.landing_source = Some(source);
-        let mut remaining: std::collections::VecDeque<String> = units.into();
-        while let Some(uid) = remaining.pop_front() {
+    /// 着地候補のあるユニットで `LandingSelect` へ移行する。候補の無いユニットは隣接自動
+    /// 配置でスキップ。全機 auto-place / 候補皆無なら `false` (対話に入らない＝呼出側が
+    /// 従来どおりメニュー再表示する)。
+    pub(super) fn begin_landing_queue(
+        &mut self,
+        units: Vec<String>,
+        source: (u32, u32),
+        host: &str,
+    ) -> bool {
+        self.separation = Some(SeparationLanding {
+            source,
+            pending: units.into(),
+            host: host.to_string(),
+        });
+        if self.next_landing() {
+            true
+        } else {
+            self.separation = None;
+            false
+        }
+    }
+
+    /// 次に着地点を選ばせるユニットへ進む。選ばせるユニットがあれば `LandingSelect` に
+    /// して `true`。候補の無いユニットは隣接自動配置で飛ばす。
+    fn next_landing(&mut self) -> bool {
+        let Some(source) = self.separation.as_ref().map(|s| s.source) else {
+            return false;
+        };
+        while let Some(uid) = self.separation.as_mut().and_then(|s| s.pending.pop_front()) {
             let candidates = self.landing_candidates(&uid, source);
             if candidates.is_empty() {
                 if let Some((tx, ty)) = self.find_empty_adjacent_tile(source) {
@@ -1060,7 +1082,6 @@ impl App {
                 }
                 continue;
             }
-            self.landing_queue = remaining.into_iter().collect();
             self.action_mode = crate::command_menu::ActionMode::LandingSelect {
                 uid,
                 candidates,
@@ -1068,40 +1089,38 @@ impl App {
             };
             return true;
         }
-        self.landing_source = None;
         false
     }
 
-    /// 分離キューの次のユニットへ進む。候補があれば `LandingSelect`、無ければ隣接自動で
-    /// スキップ。キューが尽きたら `finish_landing_queue` で Browse へ戻し host メニューを再表示。
+    /// 分離キューの次のユニットへ進む。尽きたら `finish_landing_queue` で Browse へ戻し
+    /// host メニューを再表示。
     pub(super) fn advance_landing_queue(&mut self) {
-        let source = self.landing_source.unwrap_or((0, 0));
-        while !self.landing_queue.is_empty() {
-            let uid = self.landing_queue.remove(0);
-            let candidates = self.landing_candidates(&uid, source);
-            if candidates.is_empty() {
-                if let Some((tx, ty)) = self.find_empty_adjacent_tile(source) {
-                    self.place_separated_unit_at(&uid, tx, ty);
-                }
-                continue;
-            }
-            self.action_mode = crate::command_menu::ActionMode::LandingSelect {
-                uid,
-                candidates,
-                carrier: None,
-            };
-            return;
+        if !self.next_landing() {
+            self.finish_landing_queue();
         }
-        self.finish_landing_queue();
     }
 
     /// 分離キュー完了: Browse へ戻し、host のユニットメニューを再表示する。
     pub(super) fn finish_landing_queue(&mut self) {
         self.action_mode = crate::command_menu::ActionMode::Browse;
-        self.landing_source = None;
-        if let Some(host) = self.landing_menu_uid.take() {
-            self.reopen_unit_menu_for(&host);
+        if let Some(sep) = self.separation.take() {
+            self.reopen_unit_menu_for(&sep.host);
         }
+    }
+
+    /// 着地点選択の取りやめ (分離): 分離自体は成立済なので、選択中の `uid` と残り全機を
+    /// 隣接自動配置で確定する。
+    pub(super) fn cancel_separation_landing(&mut self, uid: &str) {
+        if let Some(sep) = self.separation.as_mut() {
+            let source = sep.source;
+            let remaining = std::mem::take(&mut sep.pending);
+            for u in std::iter::once(uid.to_string()).chain(remaining) {
+                if let Some((tx, ty)) = self.find_empty_adjacent_tile(source) {
+                    self.place_separated_unit_at(&u, tx, ty);
+                }
+            }
+        }
+        self.finish_landing_queue();
     }
 
     /// `pos` の 8 近傍からユニットの居ない盤内マスを 1 つ返す。発進の着地点用。
@@ -1322,12 +1341,10 @@ impl App {
         // 候補があればキュー化し、完了後に host メニューを再表示。候補が無い (狭所/map 無し)
         // ときは begin_landing_queue 内で隣接自動配置し false を返すので従来どおりメニュー再表示。
         if let Some(hpos) = self.database.unit_by_uid(host_uid).map(|u| (u.x, u.y)) {
-            self.landing_menu_uid = Some(host_uid.to_string());
-            if self.begin_landing_queue(staged, hpos) {
+            if self.begin_landing_queue(staged, hpos, host_uid) {
                 return; // 対話配置中 (完了で finish_landing_queue がメニュー再表示)。
             }
         }
-        self.landing_menu_uid = None;
         // 分離は行動を消費しないのでメニューを再表示。
         self.reopen_unit_menu_for(host_uid);
     }

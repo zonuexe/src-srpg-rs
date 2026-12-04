@@ -268,18 +268,7 @@ impl App {
                     // 発進: 配置せず格納のまま、母艦メニューへ戻す。
                     self.reopen_unit_menu_for(&carrier);
                 } else {
-                    // 分離: 分離自体は成立済なので、残り全機を隣接自動配置で確定する。
-                    let source = self.landing_source.unwrap_or((0, 0));
-                    if let Some((tx, ty)) = self.find_empty_adjacent_tile(source) {
-                        self.place_separated_unit_at(&uid, tx, ty);
-                    }
-                    let remaining = std::mem::take(&mut self.landing_queue);
-                    for ru in remaining {
-                        if let Some((tx, ty)) = self.find_empty_adjacent_tile(source) {
-                            self.place_separated_unit_at(&ru, tx, ty);
-                        }
-                    }
-                    self.finish_landing_queue();
+                    self.cancel_separation_landing(&uid);
                 }
                 true
             }

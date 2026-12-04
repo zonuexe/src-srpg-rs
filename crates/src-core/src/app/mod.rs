@@ -246,6 +246,18 @@ enum SpiritTargetKind {
     SingleEnemy,
 }
 
+/// 分離 (合体形態) の構成ユニットを 1 機ずつ着地させる文脈。`ActionMode::LandingSelect`
+/// の確定ごとに `pending` の先頭から次のユニットへ進む。
+#[derive(Debug, Clone)]
+struct SeparationLanding {
+    /// 着地候補の起点 (分離元 host の位置)。
+    source: (u32, u32),
+    /// まだ配置していない構成ユニットの uid。
+    pending: std::collections::VecDeque<String>,
+    /// 終わったらユニットメニューを開き直す host の uid。
+    host: String,
+}
+
 /// エンジン自身が出すサブメニューの選択待ち。メニュー窓は `pending_dialog` の
 /// `Menu` を流用して出し、応答は [`App::respond_dialog`] がここへ回す。
 #[derive(Debug, Clone)]
@@ -476,16 +488,9 @@ pub struct App {
     /// 0 始まり位置。`◀ / ▶` で更新する。transient。
     #[serde(skip)]
     status_detail_index: usize,
-    /// 分離 (合体形態) の着地点選択キュー: まだ配置していない構成ユニットの uid 列。
-    /// `LandingSelect` 確定ごとに先頭から取り出して次の選択へ進む。transient。
+    /// 分離した構成ユニットを順に着地させている間の文脈。transient。
     #[serde(skip)]
-    landing_queue: Vec<String>,
-    /// 着地点選択キューの起点 (合体元 host の位置)。候補算出に使う。transient。
-    #[serde(skip)]
-    landing_source: Option<(u32, u32)>,
-    /// 着地点選択キュー完了後にメニューを再表示する対象 uid (分離の host)。transient。
-    #[serde(skip)]
-    landing_menu_uid: Option<String>,
+    separation: Option<SeparationLanding>,
     /// 敗北 (`game_over`) でシナリオ / `GameOver.eve` の出口イベントが無く、組込みの
     /// コンティニュー/タイトル選択を待っている状態。soft-lock 防止のフォールバック。
     /// この間 Enter/クリック = コンティニュー、右クリック/Esc = タイトルへ。
@@ -799,9 +804,7 @@ impl App {
             intermission_commands: Vec::new(),
             intermission_cursor: 0,
             status_detail_index: 0,
-            landing_queue: Vec::new(),
-            landing_source: None,
-            landing_menu_uid: None,
+            separation: None,
             intermission_mode: IntermissionMode::Menu,
             ride_change_source: None,
             scene_return_to: None,
