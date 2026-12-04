@@ -717,6 +717,7 @@ pub use save::{LoadSource, RuntimePrefs};
 mod script_flow;
 mod spirit;
 mod stage_flow;
+mod target_select;
 mod unit_commands;
 mod vfs;
 mod weapon_rules;

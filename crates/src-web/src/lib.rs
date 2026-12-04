@@ -1377,6 +1377,8 @@ fn redraw(ctx: &SharedCtx, app: &SharedApp, assets: &SharedAssets) {
     let weapon_select_data = src_core::scene::weapon_select::weapon_select_window_data(&app_ref);
     // マップ攻撃の目標地点選択中なら (選べるマス, 効果範囲)。
     let map_attack_tiles = app_ref.map_attack_select_tiles();
+    // 対象選択中なら選べるマス (受付と同じ判定)。
+    let target_tiles = app_ref.target_select_tiles();
     render::draw_scene(
         ctx,
         app_ref.scene(),
@@ -1403,5 +1405,6 @@ fn redraw(ctx: &SharedCtx, app: &SharedApp, assets: &SharedAssets) {
         weapon_select_data.as_ref(),
         src_core::scene::map_view::status_panel_view(&app_ref).as_ref(),
         map_attack_tiles.as_ref(),
+        target_tiles.as_ref(),
     );
 }

@@ -252,3 +252,20 @@ pub struct MapAttackTiles {
     /// 仮決めした目標地点 (無ければカーソル位置が選べるマスならそこ) を狙ったときの効果範囲。
     pub area: Vec<(u32, u32)>,
 }
+
+/// 対象選択中 (攻撃 / 精神 / 修理・補給 / アビリティ) に光らせるマス
+/// (`App::target_select_tiles`)。クリックを受け付けるマスと一致する。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TargetTiles {
+    pub tiles: Vec<(u32, u32)>,
+    pub tint: TargetTint,
+}
+
+/// 対象マスの色分け。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetTint {
+    /// 敵を対象に取る (攻撃 / 敵対象の精神・アビリティ)。
+    Hostile,
+    /// 味方を対象に取る。
+    Friendly,
+}

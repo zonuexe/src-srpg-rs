@@ -202,6 +202,25 @@ impl App {
         true
     }
 
+    /// 単体対象の精神コマンドの対象に `target` を取れるか (盤上で、敵対象なら敵対、
+    /// 味方対象なら味方)。
+    pub(super) fn spirit_target_ok(
+        &self,
+        caster: &str,
+        target: &crate::UnitInstance,
+        target_enemy: bool,
+    ) -> bool {
+        let Some(cparty) = self.database.unit_by_uid(caster).map(|u| u.party) else {
+            return false;
+        };
+        !target.off_map
+            && if target_enemy {
+                cparty.is_hostile_to(target.party)
+            } else {
+                cparty.is_ally_of(target.party)
+            }
+    }
+
     /// 精神コマンド `name` の対象種別を解決する。sp.txt の `TargetType` を優先。
     pub(super) fn spirit_target_kind(&self, name: &str) -> SpiritTargetKind {
         if let Some(sp) = self

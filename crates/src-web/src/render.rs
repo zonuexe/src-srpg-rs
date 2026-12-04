@@ -63,6 +63,7 @@ pub fn draw_scene(
     weapon_select_data: Option<&src_core::scene::weapon_select::WeaponSelectWindowData>,
     status_panel: Option<&src_core::scene::map_view::StatusPanelView>,
     map_attack_tiles: Option<&src_core::scene::map_view::MapAttackTiles>,
+    target_tiles: Option<&src_core::scene::map_view::TargetTiles>,
 ) {
     clear(ctx, "#2a2a30"); // 周囲のレターボックスは暗色
     match scene {
@@ -100,7 +101,14 @@ pub fn draw_scene(
                     status_panel,
                 );
                 // 行動済みユニットのグレーアウト + ActionMode 範囲オーバーレイ
-                draw_action_overlays(ctx, database, scroll, action_mode, map_attack_tiles);
+                draw_action_overlays(
+                    ctx,
+                    database,
+                    scroll,
+                    action_mode,
+                    map_attack_tiles,
+                    target_tiles,
+                );
                 // .eve スクリプトの蓄積描画コマンドは MapView のみで表示。
                 // 設定画面 / タイトルへの透過を防ぐ。
                 draw_script_overlay(ctx, script_overlay, assets);
@@ -151,10 +159,11 @@ fn draw_action_overlays(
     scroll: (u32, u32),
     action_mode: src_core::ActionMode,
     map_attack_tiles: Option<&src_core::scene::map_view::MapAttackTiles>,
+    target_tiles: Option<&src_core::scene::map_view::TargetTiles>,
 ) {
-    let Some(map) = database.map.as_ref() else {
+    if database.map.is_none() {
         return;
-    };
+    }
     let (sx, sy) = scroll;
     // draw_map_view と同じオフセット計算 (canvas 中央寄せ)
     let ox = (i64::from(CANVAS_WIDTH) - i64::from(MAP_VIEW_WIDTH)) / 2;
@@ -205,127 +214,22 @@ fn draw_action_overlays(
                 );
             }
         }
-        ActionMode::AttackSelect { uid, .. } => {
-            // 武器射程範囲を簡易ハイライト（uid で実体解決、任意武器の min/max マンハッタン）
-            if let Some(u) = database.unit_by_uid(&uid) {
-                let unit_pos = (u.x, u.y);
-                if let Some(def) = database.unit_by_name(&u.unit_data_name) {
-                    let max_range = def.weapons.iter().map(|w| w.max_range).max().unwrap_or(0);
-                    for dy in -max_range..=max_range {
-                        for dx in -max_range..=max_range {
-                            let d = dx.abs() + dy.abs();
-                            if d == 0 || d > max_range {
-                                continue;
-                            }
-                            // 少なくとも 1 武器の射程内？
-                            let any = def
-                                .weapons
-                                .iter()
-                                .any(|w| d >= w.min_range && d <= w.max_range);
-                            if !any {
-                                continue;
-                            }
-                            let nx = unit_pos.0 as i32 + dx;
-                            let ny = unit_pos.1 as i32 + dy;
-                            if nx < 0 || ny < 0 {
-                                continue;
-                            }
-                            let (rx, ry) = (nx as u32, ny as u32);
-                            if rx >= map.width || ry >= map.height || !in_view(rx, ry) {
-                                continue;
-                            }
-                            let (px, py) = to_screen(rx, ry);
-                            ctx.set_fill_style_str("rgba(229,57,53,0.40)");
-                            ctx.fill_rect(
-                                px as f64,
-                                py as f64,
-                                f64::from(TILE_SIZE),
-                                f64::from(TILE_SIZE),
-                            );
-                        }
-                    }
-                }
-            }
-        }
-        ActionMode::SpiritTarget {
-            caster,
-            target_enemy,
-            ..
-        } => {
-            // 精神コマンドの対象候補をハイライト (味方=緑 / 敵=赤)。
-            if let Some(cp) = database.unit_by_uid(&caster).map(|u| u.party) {
-                let color = if target_enemy {
-                    "rgba(229,57,53,0.40)"
-                } else {
-                    "rgba(76,175,80,0.45)"
-                };
-                for u in &database.unit_instances {
-                    let valid = if target_enemy {
-                        cp.is_hostile_to(u.party)
-                    } else {
-                        cp.is_ally_of(u.party)
-                    };
-                    if !valid || !in_view(u.x, u.y) {
+        ActionMode::AttackSelect { .. }
+        | ActionMode::SpiritTarget { .. }
+        | ActionMode::SupportTarget { .. }
+        | ActionMode::AbilityTarget { .. } => {
+            // 対象選択: core が受付と同じ判定で求めたマスを塗る (敵対象=赤 / 味方対象=緑)。
+            if let Some(t) = target_tiles {
+                use src_core::scene::map_view::TargetTint;
+                ctx.set_fill_style_str(match t.tint {
+                    TargetTint::Hostile => "rgba(229,57,53,0.40)",
+                    TargetTint::Friendly => "rgba(76,175,80,0.45)",
+                });
+                for &(rx, ry) in &t.tiles {
+                    if !in_view(rx, ry) {
                         continue;
                     }
-                    let (px, py) = to_screen(u.x, u.y);
-                    ctx.set_fill_style_str(color);
-                    ctx.fill_rect(
-                        px as f64,
-                        py as f64,
-                        f64::from(TILE_SIZE),
-                        f64::from(TILE_SIZE),
-                    );
-                }
-            }
-        }
-        ActionMode::SupportTarget { caster, .. } => {
-            // 修理 / 補給 の対象候補 (隣接する味方ユニット) を緑でハイライト。
-            if let Some(c) = database.unit_by_uid(&caster) {
-                let cparty = c.party;
-                let (cx, cy) = (c.x as i32, c.y as i32);
-                for u in &database.unit_instances {
-                    if u.off_map || u.uid == caster {
-                        continue;
-                    }
-                    let d = (u.x as i32 - cx).abs() + (u.y as i32 - cy).abs();
-                    if d != 1 || !cparty.is_ally_of(u.party) || !in_view(u.x, u.y) {
-                        continue;
-                    }
-                    let (px, py) = to_screen(u.x, u.y);
-                    ctx.set_fill_style_str("rgba(76,175,80,0.45)");
-                    ctx.fill_rect(
-                        px as f64,
-                        py as f64,
-                        f64::from(TILE_SIZE),
-                        f64::from(TILE_SIZE),
-                    );
-                }
-            }
-        }
-        ActionMode::AbilityTarget {
-            caster,
-            ability_idx,
-        } => {
-            // アビリティの対象候補 (射程内の味方ユニット) を緑でハイライト。
-            if let Some(c) = database.unit_by_uid(&caster) {
-                let range = database
-                    .unit_by_name(&c.unit_data_name)
-                    .and_then(|d| d.abilities.get(ability_idx))
-                    .map(|a| a.range)
-                    .unwrap_or(0);
-                let cparty = c.party;
-                let (cx, cy) = (c.x as i32, c.y as i32);
-                for u in &database.unit_instances {
-                    if u.off_map {
-                        continue;
-                    }
-                    let d = (u.x as i32 - cx).abs() + (u.y as i32 - cy).abs();
-                    if d > range || !cparty.is_ally_of(u.party) || !in_view(u.x, u.y) {
-                        continue;
-                    }
-                    let (px, py) = to_screen(u.x, u.y);
-                    ctx.set_fill_style_str("rgba(76,175,80,0.45)");
+                    let (px, py) = to_screen(rx, ry);
                     ctx.fill_rect(
                         px as f64,
                         py as f64,

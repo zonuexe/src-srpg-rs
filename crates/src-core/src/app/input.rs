@@ -697,25 +697,17 @@ impl App {
                 // クリックしたタイルのユニットを精神コマンドの対象に取る。
                 let clicked = self
                     .database
-                    .uid_at(target.0, target.1)
-                    .and_then(|uid| self.database.unit_by_uid(uid))
-                    .map(|u| (u.uid.clone(), u.party));
-                let caster_party = self.database.unit_by_uid(&caster).map(|u| u.party);
-                if let (Some((target_uid, tparty)), Some(cparty)) = (clicked, caster_party) {
-                    let valid = if target_enemy {
-                        cparty.is_hostile_to(tparty)
-                    } else {
-                        cparty.is_ally_of(tparty)
-                    };
-                    if valid {
-                        self.apply_spirit_to_target(&caster, &target_uid, &spirit, cost);
-                        self.action_mode = ActionMode::Browse;
-                        // 発動主体のメニューを再表示し連続発動 / 行動を可能にする。
-                        if let Some(pos) = self.database.unit_by_uid(&caster).map(|u| (u.x, u.y)) {
-                            self.open_unit_menu(pos);
-                        }
+                    .unit_at(target.0, target.1)
+                    .filter(|t| self.spirit_target_ok(&caster, t, target_enemy))
+                    .map(|t| t.uid.clone());
+                // 無効な対象 (陣営違い) のクリックは no-op で選択モード継続。
+                if let Some(target_uid) = clicked {
+                    self.apply_spirit_to_target(&caster, &target_uid, &spirit, cost);
+                    self.action_mode = ActionMode::Browse;
+                    // 発動主体のメニューを再表示し連続発動 / 行動を可能にする。
+                    if let Some(pos) = self.database.unit_by_uid(&caster).map(|u| (u.x, u.y)) {
+                        self.open_unit_menu(pos);
                     }
-                    // 無効な対象 (陣営違い) のクリックは no-op で選択モード継続。
                 }
                 true
             }

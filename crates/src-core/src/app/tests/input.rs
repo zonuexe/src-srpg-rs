@@ -667,3 +667,80 @@ fn click_advances_wait_click_dialog() {
     assert!(app.handle_input(Input::Advance));
     assert!(app.pending_dialog().is_none());
 }
+
+/// 攻撃対象選択のハイライトは攻撃本体と同じ武器選択に従う: 長射程 (Ｐ なし) 武器は
+/// 移動後には使えないので、移動後の選択では光らない。
+#[test]
+fn attack_highlight_follows_post_move_rule() {
+    use crate::command_menu::{ActionMode, MoveSnapshot};
+    use crate::scene::map_view::TargetTint;
+    let mut app = App::new();
+    enter_mapview_with_demo_map(&mut app);
+    place_player_unit(&mut app, "Hero", 5, 5);
+    add_weapon(&mut app, "Hero", 1000, 3);
+    let uid = first_player_uid(&app);
+    app.action_mode = ActionMode::AttackSelect {
+        uid: uid.clone(),
+        snapshot: None,
+    };
+    let t = app.target_select_tiles().unwrap();
+    assert_eq!(t.tint, TargetTint::Hostile);
+    assert!(t.tiles.contains(&(5, 8)), "射程 3 のマスは光る");
+    assert!(!t.tiles.contains(&(5, 5)), "自分のマスは光らない");
+    assert!(!t.tiles.contains(&(5, 9)), "射程外は光らない");
+
+    app.action_mode = ActionMode::AttackSelect {
+        uid,
+        snapshot: Some(MoveSnapshot {
+            x: 5,
+            y: 5,
+            en_consumed: 0,
+            current_area: String::new(),
+        }),
+    };
+    assert!(
+        app.target_select_tiles().unwrap().tiles.is_empty(),
+        "移動後は長射程武器が使えないので光らない"
+    );
+}
+
+/// 精神の対象選択のハイライトはクリックの受付と同じ: 味方対象なら敵と盤外は光らない。
+#[test]
+fn spirit_highlight_matches_click_acceptance() {
+    use crate::command_menu::ActionMode;
+    let mut app = App::new();
+    enter_mapview_with_demo_map(&mut app);
+    place_player_unit(&mut app, "Hero", 5, 5);
+    let caster = first_player_uid(&app);
+    spawn_party(&mut app, "Hero", crate::Party::Player, 6, 5);
+    spawn_enemy(&mut app, "Hero", 7, 5);
+    let stored = spawn_party(&mut app, "Hero", crate::Party::Player, 8, 5);
+    app.database_mut().set_off_map(&stored, true);
+    app.action_mode = ActionMode::SpiritTarget {
+        caster,
+        spirit: "信頼".into(),
+        cost: 0,
+        target_enemy: false,
+    };
+    let mut tiles = app.target_select_tiles().unwrap().tiles;
+    tiles.sort_unstable();
+    assert_eq!(tiles, vec![(5, 5), (6, 5)], "味方 (自分含む) だけが光る");
+}
+
+/// 修理の対象選択は要修理の隣接味方だけを光らせる (受付の `support_target_uids` と同じ)。
+#[test]
+fn support_highlight_only_damaged_neighbours() {
+    use crate::command_menu::{ActionMode, SupportKind};
+    let mut app = App::new();
+    enter_mapview_with_demo_map(&mut app);
+    place_player_unit(&mut app, "Hero", 5, 5);
+    let caster = first_player_uid(&app);
+    let hurt = spawn_party(&mut app, "Hero", crate::Party::Player, 6, 5);
+    spawn_party(&mut app, "Hero", crate::Party::Player, 4, 5);
+    app.database_mut().unit_by_uid_mut(&hurt).unwrap().damage = 100;
+    app.action_mode = ActionMode::SupportTarget {
+        caster,
+        kind: SupportKind::Repair,
+    };
+    assert_eq!(app.target_select_tiles().unwrap().tiles, vec![(6, 5)]);
+}
