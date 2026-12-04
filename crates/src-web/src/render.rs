@@ -5,7 +5,6 @@
 
 use web_sys::CanvasRenderingContext2d;
 
-use src_core::data::terrain;
 use src_core::scene::configuration::{
     ConfigurationLayout, LabelledControl, CAPTION as CFG_CAPTION, CONFIG_HEIGHT, CONFIG_WIDTH,
     TITLE_BAR_HEIGHT,
@@ -2449,16 +2448,11 @@ fn draw_status_panel(
         // ユニットがいないマス: 地形のみ表示。
         if let Some(map) = database.map.as_ref() {
             if cx < map.width && cy < map.height {
-                if let Some(t) = terrain::lookup(map.cell(cx, cy).terrain_id) {
+                // シナリオの terrain.txt を優先する (命中・移動の判定と同じ値)。
+                let tid = map.cell(cx, cy).terrain_id;
+                if let Some(name) = database.terrain_name(tid) {
                     ctx.set_font(&format!("11px {JP_SANS}"));
-                    lv(
-                        ctx,
-                        pad_x,
-                        y,
-                        "地形",
-                        34.0,
-                        &format!("{} ({},{})", t.name, cx, cy),
-                    );
+                    lv(ctx, pad_x, y, "地形", 34.0, &format!("{name} ({cx},{cy})"));
                     y += 16.0;
                     lv(
                         ctx,
@@ -2466,7 +2460,11 @@ fn draw_status_panel(
                         y,
                         "移動",
                         34.0,
-                        &format!("{}  回避 {:+}%", t.move_cost, t.hit_mod),
+                        &format!(
+                            "{}  回避 {:+}%",
+                            database.terrain_move_cost(tid),
+                            database.terrain_hit_mod(tid)
+                        ),
                     );
                 }
             }
@@ -2607,7 +2605,7 @@ fn draw_status_panel(
         if let Some(map) = database.map.as_ref() {
             if cx < map.width && cy < map.height {
                 let tid = map.cell(cx, cy).terrain_id;
-                if let Some(t) = terrain::lookup(tid) {
+                if let Some(name) = database.terrain_name(tid) {
                     let hit = database.terrain_hit_mod(tid);
                     let eff = if hit != 0 {
                         format!("  回避{hit:+}%")
@@ -2616,7 +2614,7 @@ fn draw_status_panel(
                     };
                     ctx.set_fill_style_str(LABEL);
                     ctx.set_font(&format!("10px {JP_SANS}"));
-                    let _ = ctx.fill_text(&format!("{}{}", t.name, eff), pad_x, y);
+                    let _ = ctx.fill_text(&format!("{name}{eff}"), pad_x, y);
                     y += 13.0;
                 }
             }

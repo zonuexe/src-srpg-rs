@@ -489,6 +489,14 @@ impl GameDatabase {
             .unwrap_or(0)
     }
 
+    /// 地形名。シナリオ定義優先、無ければビルトイン、どちらにも無ければ `None`。
+    pub fn terrain_name(&self, id: u32) -> Option<String> {
+        if let Some(t) = self.terrain_by_id(id) {
+            return Some(t.name.clone());
+        }
+        crate::data::terrain::lookup(id).map(|t| t.name.to_string())
+    }
+
     /// 表示用に「(日本語名, 英名候補リスト, color, glyph)」を返す。
     /// シナリオ定義があれば優先、無ければビルトイン、それも無ければ汎用。
     pub fn terrain_display(&self, id: u32) -> (String, Vec<String>, &'static str, &'static str) {
@@ -1303,6 +1311,26 @@ pub fn grown_pilot(base: &PilotData, total_exp: i32) -> PilotData {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 地形名はシナリオの terrain.txt を優先し、無ければビルトイン (ステータスパネル用)。
+    #[test]
+    fn terrain_name_prefers_scenario_definition() {
+        let mut db = GameDatabase::new();
+        let builtin = crate::data::terrain::lookup(1).map(|t| t.name.to_string());
+        assert_eq!(db.terrain_name(1), builtin);
+        db.extend_terrains(vec![crate::data::terrain_file::TerrainEntry {
+            id: 1,
+            name: "月面".into(),
+            english: String::new(),
+            class: "宇宙".into(),
+            move_cost: 2,
+            hit_mod: 15,
+            damage_mod: 0,
+            features: vec![],
+        }]);
+        assert_eq!(db.terrain_name(1).as_deref(), Some("月面"));
+        assert_eq!(db.terrain_hit_mod(1), 15);
+    }
 
     /// 静的データを `Catalog` に分けても、セーブデータの形 (各リストが最上位に並ぶ) は
     /// 変わらない。分割前の形の JSON もそのまま読める。
