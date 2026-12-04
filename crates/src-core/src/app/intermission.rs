@@ -293,7 +293,8 @@ impl App {
         self.scene = Scene::MapView;
         self.script_overlay.clear();
         self.hotpoints.clear();
-        self.flow
+        self.script
+            .flow
             .push(crate::flow::FlowCont::ReturnToIntermissionMenu);
         let mut started = crate::event_runtime::trigger_label_in_file(self, &file, "プロローグ");
         if !started {
@@ -303,8 +304,10 @@ impl App {
                 started = true;
             }
         }
-        if !started && self.flow.last() == Some(&crate::flow::FlowCont::ReturnToIntermissionMenu) {
-            self.flow.pop();
+        if !started
+            && self.script.flow.last() == Some(&crate::flow::FlowCont::ReturnToIntermissionMenu)
+        {
+            self.script.flow.pop();
             self.return_from_intermission_subcommand_if_idle();
         }
     }
@@ -476,7 +479,7 @@ impl App {
         if !self.intermission_running {
             return;
         }
-        let idle = self.script_ctx.is_none()
+        let idle = self.script.script_ctx.is_none()
             && self.pending_dialog.is_none()
             && self.pending_timer.is_none();
         if idle {

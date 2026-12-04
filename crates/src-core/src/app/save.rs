@@ -63,19 +63,20 @@ impl App {
     pub(crate) fn snapshot_json(&mut self) -> Result<String, String> {
         let saved = self.take_snapshot_vars();
         let json = self.to_save_json();
-        self.script_vars.extend(saved);
+        self.script.script_vars.extend(saved);
         json
     }
 
     fn take_snapshot_vars(&mut self) -> Vec<(String, String)> {
         let keys: Vec<String> = self
+            .script
             .script_vars
             .keys()
             .filter(|k| is_snapshot_var(k))
             .cloned()
             .collect();
         keys.into_iter()
-            .filter_map(|k| self.script_vars.remove(&k).map(|v| (k, v)))
+            .filter_map(|k| self.script.script_vars.remove(&k).map(|v| (k, v)))
             .collect()
     }
 
@@ -104,7 +105,7 @@ impl App {
         let fire_resume = match source {
             LoadSource::Snapshot => {
                 loaded.take_snapshot_vars();
-                loaded.script_vars.extend(self.take_snapshot_vars());
+                loaded.script.script_vars.extend(self.take_snapshot_vars());
                 true
             }
             // 原典の `再開` は中断データ (マップ上のセーブ) から再開したときだけ。

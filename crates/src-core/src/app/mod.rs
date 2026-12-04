@@ -316,48 +316,9 @@ pub struct App {
     stage_state: crate::stage::StageState,
     /// ステージ簡易説明（元 SRC `Briefing` 命令で設定）。
     briefing: String,
-    /// `.eve` の `Set` / `Local` で代入されたシナリオ変数。
-    /// 元 SRC では `Event.bas::SetVariable` 等で扱う動的シンボル表。
-    script_vars: std::collections::BTreeMap<String, String>,
-    /// 中断可能な実行コンテキスト。`Talk` / `Confirm` などで一時停止して
-    /// `pending_dialog` を表示し、ユーザ応答後に `event_runtime::resume` で再開する。
-    /// モーダル中のセーブを許容するため save/load 経路でも保存・復元する。
-    #[serde(default)]
-    script_ctx: Option<crate::event_runtime::ScriptContext>,
     /// 表示中の対話 UI（Talk / Confirm）。`None` ならモーダル無し。
     #[serde(default)]
     pending_dialog: Option<crate::dialog::PendingDialog>,
-    /// `For` / `ForEach` ループのフレームスタック（ネスト対応）。
-    #[serde(default)]
-    script_for_stack: Vec<crate::event_runtime::LoopFrame>,
-    /// `Call` のコールスタック。各フレームは (リターン PC, 呼び出し元の
-    /// `Args(1..9)` スナップショット)。`Return` で Args を復元する。
-    ///
-    /// saved_args の layout は `event_runtime::vars::enter_call_args` を参照
-    /// (`[upvar_level, upvar_base_argnum, ArgNum, Args(1), ..., Args(ArgNum)]`、可変長)。
-    #[serde(default)]
-    script_call_stack: Vec<(usize, Vec<String>)>,
-    /// 各コールフレームで `Local` により宣言されたサブルーチンローカル変数の
-    /// 復元情報。`script_call_stack` と必ず同じ深さで push/pop される。
-    ///
-    /// 要素は (変数名, 宣言前の値)。`None` は「宣言前は未定義」を表し、
-    /// フレーム離脱時に変数ごと削除する。
-    ///
-    /// 原典は `VarStack` + `VarIndex` でサブルーチンローカル変数を管理し、
-    /// `Return` で `VarIndex` を復帰させることで自動的に破棄する
-    /// (`CmdData.cls::ExecLocalCmd` / `Expression.bas`)。本実装は
-    /// `script_vars` 1 枚に載せる構造なので、宣言時に旧値を退避して
-    /// フレーム離脱時に巻き戻すことで同じ可視性を得る。
-    #[serde(default)]
-    script_sublocal_stack: Vec<Vec<(String, Option<String>)>>,
-    /// 現フレームで `UpVar` を呼び出した回数。`Call` 時に 0 へリセット、
-    /// `Return` 時に呼び出し元の値へ復元する。
-    #[serde(default)]
-    upvar_level: usize,
-    /// 現フレームで最初の `UpVar` を呼ぶ直前の ArgNum。`UpVar` を複数回
-    /// 呼び出す際に何段目の祖先の引数を追加するか判断するために使う。
-    #[serde(default)]
-    upvar_base_argnum: usize,
     /// 全ロード済み .eve を集約したスクリプトライブラリ。
     /// `Start:` / `Turn N:` 等の自動発火に使用。
     #[serde(default)]
@@ -383,11 +344,6 @@ pub struct App {
     /// フロントエンド側で `take_pending_audio()` を呼んで実再生する。
     #[serde(skip)]
     pending_audio: Vec<crate::audio::AudioRequest>,
-    /// `Case` の値のうち、評価しても自分自身になったため文字列として固定したもの
-    /// (原典 `ExecSwitchCmd` の `SetArgsType j, StringType`。以後は再評価しない)。
-    /// キーは (文の並びの識別, pc, 引数位置)。原典もセーブには持たない。
-    #[serde(skip)]
-    case_literal_args: std::collections::HashSet<(usize, usize, usize)>,
     /// `Wait <duration>` で設定されるタイマ秒数。> 0 のあいだスクリプトは
     /// 中断し、`tick(dt)` で減算、0 以下になったら `resume()` で再開する。
     ///
@@ -501,93 +457,19 @@ pub struct App {
     /// スクリプトが完了したら `Scene::Intermission` へ戻す。
     #[serde(default)]
     intermission_running: bool,
-    /// 直近の `.eve` スクリプト実行エラー (デバッグ用)。`run_loop` が
-    /// Err を返したときに `L<行>: <メッセージ>` 形式で記録する。
-    #[serde(skip)]
-    last_script_error: Option<String>,
-    /// `Return <value>` で返された直近の値。
-    /// `Call(<label>)` 形式の条件式評価（`evaluate_command_condition`）で
-    /// サブルーチンが返す値を受け取るために使用する。
-    /// スクリプト実行中にのみ意味を持つ一時値なので save/load しない。
-    #[serde(skip)]
-    last_return_value: String,
-    /// `Unit <name> <rank>` の短い形式で生成した「カレントユニット」の `uid`。
-    /// SRC の `Event.SelectedUnitForEvent` 相当。後続の `Ride <pilot>`
-    /// (unit 省略形) はこの uid のユニットに搭乗員を載せる。空文字は未設定。
-    #[serde(default)]
-    selected_unit_for_event: String,
     /// 現在進行中ステージの `.eve` ファイル (`advance_to_next_stage` が
     /// `次ステージ` から設定)。`begin_battle` の `スタート` / `Start`
     /// auto-fire をこのファイルスコープで行い、同名ラベルが多数の `.eve`
     /// に存在するときに別ステージのものを誤発火しないようにする。
     #[serde(default)]
     current_stage_file: String,
-    /// スクリプト完了後に実行する継続のスタック (docs/FLOW_REDESIGN.md §2.2)。
-    /// イベントを起動する側が「完了後にやること」を push し、
-    /// `event_runtime::run_loop` がスクリプト完了 (インライン完了 / resume 後の
-    /// 完了 / エラー終了) を検知すると [`Self::on_script_completed`] が idle な間
-    /// pop して実行する。suspend 中のセーブを生き残る (`serde(default)`)。
-    #[serde(default)]
-    flow: Vec<crate::flow::FlowCont>,
-    /// [`Self::on_script_completed`] の再入ガード。継続の実行中に起動した
-    /// スクリプトがインライン完了したとき、内側の完了通知では drain せず
-    /// 外側のループに続きを任せる (再帰防止)。
-    #[serde(skip)]
-    flow_draining: bool,
-    /// 割込みイベントのキュー (原典 `Event.bas::EventQue` 相当)。
-    /// スクリプト実行中に発生した自動発火イベント (`破壊` / `全滅` / `損傷率`
-    /// 等) はここに積まれ、現在のスクリプト完了後に
-    /// [`Self::on_script_completed`] が FIFO で実行する。実行中でなければ
-    /// 投函と同時に実行される。
-    ///
-    /// 各要素は `(ラベル名, 発火スコープ)`。スコープが `Some(file)` なら当該
-    /// ファイル内のラベルとして発火し (`ターン` / `破壊` / `全滅` 等の章ローカル
-    /// イベント)、`None` なら global 解決する (`GameOver` 等のシステムイベント)。
-    /// 全 22 章を 1 ライブラリに同時ロードする本実装では、章ローカルイベントを
-    /// global 解決すると同名ラベル (各章の `ターン 1 敵` 等) が別章へ漏れて
-    /// 「話が飛ぶ」ため、現ステージファイルにスコープする。
-    #[serde(default)]
-    event_queue: std::collections::VecDeque<(String, Option<String>)>,
-    /// スクリプト実行ループ (`event_runtime::run_loop`) のネスト深さ。
-    /// 0 でないあいだは「スクリプト実行中」であり、完了通知 (drain) は
-    /// 最外殻の run_loop が完了したときだけ行う。実行中の ctx はローカル変数
-    /// なので `script_ctx.is_none()` では実行中を判別できないことに注意。
-    #[serde(skip)]
-    script_depth: usize,
-    /// 直近のステージ実行が **通過** した `スタート` / `Start` ラベル行の PC 一覧
-    /// (= スタートイベントの中身がインライン実行された事実の記録)。
-    /// `advance_to_next_stage` / `start_scenario` が実行前にクリアし、
-    /// event_runtime がラベル行通過時に積む。`FlowCont::AfterStageFileRun` が
-    /// 「現ステージファイルの `スタート` を既に実行したか」を**ファイルの
-    /// PC 範囲**で判定する (旧実装の「中断せず完了したら実行済みとみなす」
-    /// 推定の置き換え)。bool でなく PC で持つのは、ロード時に lib .eve の
-    /// top-level 実行が他ファイルの `スタート` を通過しても混同しないため。
-    #[serde(default)]
-    start_passed_pcs: Vec<usize>,
     /// `Open` / `Print` / `Read` 用の仮想ファイルシステム。セーブでは
     /// 分割前と同じフィールド名 (`virtual_files`) で保存する。
     #[serde(flatten)]
     vfs: vfs::Vfs,
-    /// `KeyState()` 関数の呼び出し回数。`run_loop` の開始時にリセットされ、
-    /// Do While (KeyState()=0) ループが STEP_LIMIT まで走り続けるのを防ぐ。
-    /// 一定回数を超えると `KeyState()` は「押された」を返してループを脱出させる。
-    ///
-    /// `eval_script_function` が `&App` しか持てないため `Cell` で内部可変にする。
-    #[serde(skip)]
-    keystate_call_count: std::cell::Cell<usize>,
-    /// 直近に実行した .eve 文の pc (script_library インデックス)。診断用 transient。
-    /// `run_loop_inner` が各文の実行前に更新する。対話 (Ask/Menu) が中断したとき
-    /// `current_exec_pc()` でその発生元 pc を取得し、`script_library().labels` の逆引きで
-    /// 発生元ラベルを特定できる (動的構築されたメニューの源を追う triage 用)。
-    #[serde(skip)]
-    exec_pc: std::cell::Cell<usize>,
-    /// 現在実行中の自動発火イベントラベルの pc (`trigger_label*` で起動したもの)。
-    /// 引数無し `ClearEvent` が「いま実行中のイベントラベルを消す」(SRC
-    /// `Event.CurrentLabel` 相当) ために使う。trigger 時に設定し、最外殻 run_loop の
-    /// **完了時**にクリア (Talk 中断→resume を跨いで保持)。非イベント実行中は None
-    /// なので、その場合の引数無し ClearEvent は no-op (SRC 準拠)。transient。
-    #[serde(skip)]
-    current_event_label_pc: Option<usize>,
+    /// `.eve` スクリプト実行器の状態 ([`script_runtime::ScriptRuntime`])。
+    #[serde(flatten)]
+    script: script_runtime::ScriptRuntime,
     /// 直近の `Wait Click` 系の中断を **右クリックで解除した** か。SRC の
     /// `Wait Click` → `If KeyState(2) Then` (右ボタン = キャンセル/戻る) を実現する。
     /// 右クリック応答で true、`KeyState(2)` が読むと **その場で false に消費** する
@@ -715,6 +597,7 @@ mod save;
 use battle::AttackOptions;
 pub use save::{LoadSource, RuntimePrefs};
 mod script_flow;
+mod script_runtime;
 mod spirit;
 mod stage_flow;
 mod target_select;
@@ -749,14 +632,7 @@ impl App {
             selected_weapon_idx: 0,
             stage_state: crate::stage::StageState::Briefing,
             briefing: String::new(),
-            script_vars: std::collections::BTreeMap::new(),
-            script_ctx: None,
             pending_dialog: None,
-            script_for_stack: Vec::new(),
-            script_call_stack: Vec::new(),
-            script_sublocal_stack: Vec::new(),
-            upvar_level: 0,
-            upvar_base_argnum: 0,
             script_library: crate::event_runtime::ScriptLibrary::default(),
             script_overlay: crate::script_overlay::ScriptOverlay::default(),
             money: 0,
@@ -764,7 +640,6 @@ impl App {
             action_mode: crate::command_menu::ActionMode::Browse,
             hotpoints: Vec::new(),
             pending_audio: Vec::new(),
-            case_literal_args: std::collections::HashSet::new(),
             pending_timer: None,
             talk_pages: Vec::new(),
             talk_pages_speaker: String::new(),
@@ -790,20 +665,10 @@ impl App {
             scene_return_to: None,
             pending_game_over: false,
             intermission_running: false,
-            last_script_error: None,
-            last_return_value: String::new(),
-            keystate_call_count: std::cell::Cell::new(0),
-            exec_pc: std::cell::Cell::new(0),
-            current_event_label_pc: None,
             wait_click_right: std::cell::Cell::new(false),
-            selected_unit_for_event: String::new(),
             current_stage_file: String::new(),
-            flow: Vec::new(),
-            flow_draining: false,
-            event_queue: std::collections::VecDeque::<(String, Option<String>)>::new(),
-            script_depth: 0,
-            start_passed_pcs: Vec::new(),
             vfs: vfs::Vfs::default(),
+            script: script_runtime::ScriptRuntime::default(),
             time_of_day: "昼".to_string(),
             titles: Vec::new(),
             total_turn: 0,
@@ -812,16 +677,16 @@ impl App {
 
     /// `.eve` 実行エラーを記録 (event_runtime から呼ばれる)。
     pub(crate) fn set_last_script_error(&mut self, msg: String) {
-        self.last_script_error = Some(msg);
+        self.script.last_script_error = Some(msg);
     }
     /// `Case` の引数が文字列として固定済みか (原典 `ExecSwitchCmd`)。
     pub(crate) fn case_arg_is_literal(&self, key: (usize, usize, usize)) -> bool {
-        self.case_literal_args.contains(&key)
+        self.script.case_literal_args.contains(&key)
     }
 
     /// `Case` の引数を文字列として固定する (以後は書かれたまま比べる)。
     pub(crate) fn mark_case_arg_literal(&mut self, key: (usize, usize, usize)) {
-        self.case_literal_args.insert(key);
+        self.script.case_literal_args.insert(key);
     }
 
     /// 反撃手段の選択待ち (ウィンドウのビューモデル組み立て用)。
@@ -841,40 +706,40 @@ impl App {
     }
 
     pub fn last_script_error(&self) -> Option<&str> {
-        self.last_script_error.as_deref()
+        self.script.last_script_error.as_deref()
     }
 
     /// `KeyState()` 呼び出し回数をインクリメントして返す。
     /// `Cell` による内部可変なので `&self` で呼べる（`eval_script_function` 対応）。
     pub(crate) fn increment_keystate_call_count(&self) -> usize {
-        let next = self.keystate_call_count.get() + 1;
-        self.keystate_call_count.set(next);
+        let next = self.script.keystate_call_count.get() + 1;
+        self.script.keystate_call_count.set(next);
         next
     }
 
     /// `KeyState()` 呼び出し回数をリセット（スクリプト実行開始時に呼ぶ）。
     pub(crate) fn reset_keystate_call_count(&self) {
-        self.keystate_call_count.set(0);
+        self.script.keystate_call_count.set(0);
     }
 
     /// 実行中の .eve 文 pc を記録する (診断用、`run_loop_inner` が各文前に呼ぶ)。
     pub(crate) fn set_exec_pc(&self, pc: usize) {
-        self.exec_pc.set(pc);
+        self.script.exec_pc.set(pc);
     }
 
     /// 直近に実行した .eve 文の pc を返す (対話の発生元特定用)。
     pub fn current_exec_pc(&self) -> usize {
-        self.exec_pc.get()
+        self.script.exec_pc.get()
     }
 
     /// 現在実行中の自動発火イベントラベルの pc を設定する (`trigger_label*` が起動時に呼ぶ)。
     pub(crate) fn set_current_event_label_pc(&mut self, pc: Option<usize>) {
-        self.current_event_label_pc = pc;
+        self.script.current_event_label_pc = pc;
     }
 
     /// 現在実行中の自動発火イベントラベルの pc (引数無し `ClearEvent` 用)。
     pub(crate) fn current_event_label_pc(&self) -> Option<usize> {
-        self.current_event_label_pc
+        self.script.current_event_label_pc
     }
 
     /// 直近の `Wait Click` を右クリックで解除したフラグを設定する。
@@ -1098,41 +963,41 @@ impl App {
     }
 
     pub(crate) fn push_for_frame(&mut self, f: impl Into<crate::event_runtime::LoopFrame>) {
-        self.script_for_stack.push(f.into());
+        self.script.script_for_stack.push(f.into());
     }
     pub(crate) fn pop_for_frame(&mut self) -> Option<crate::event_runtime::LoopFrame> {
-        self.script_for_stack.pop()
+        self.script.script_for_stack.pop()
     }
     pub(crate) fn last_for_frame(&self) -> Option<&crate::event_runtime::LoopFrame> {
-        self.script_for_stack.last()
+        self.script.script_for_stack.last()
     }
     /// 末尾フレームに対し可変アクセス（ForEach の index 更新等で使用）。
     pub(crate) fn last_for_frame_mut(&mut self) -> Option<&mut crate::event_runtime::LoopFrame> {
-        self.script_for_stack.last_mut()
+        self.script.script_for_stack.last_mut()
     }
     /// `Call` のリターンアドレスと、呼び出し元の `Args(1..9)` スナップショットを
     /// 積む。ネストした `Call` が `Args` を破壊しても `Return` で復元するため。
     pub(crate) fn push_call_return(&mut self, pc: usize, saved_args: Vec<String>) {
-        self.script_call_stack.push((pc, saved_args));
+        self.script.script_call_stack.push((pc, saved_args));
         // サブルーチンローカル変数のフレームを同時に積む (深さを揃える)。
-        self.script_sublocal_stack.push(Vec::new());
+        self.script.script_sublocal_stack.push(Vec::new());
     }
     pub(crate) fn pop_call_return(&mut self) -> Option<(usize, Vec<String>)> {
         // フレーム内で `Local` 宣言された変数を宣言前の状態へ巻き戻す。
         // 逆順に戻すことで、同名を複数回宣言した場合も最初の値に復帰する。
-        if let Some(frame) = self.script_sublocal_stack.pop() {
+        if let Some(frame) = self.script.script_sublocal_stack.pop() {
             for (name, prev) in frame.into_iter().rev() {
                 match prev {
                     Some(v) => {
-                        self.script_vars.insert(name, v);
+                        self.script.script_vars.insert(name, v);
                     }
                     None => {
-                        self.script_vars.remove(&name);
+                        self.script.script_vars.remove(&name);
                     }
                 }
             }
         }
-        self.script_call_stack.pop()
+        self.script.script_call_stack.pop()
     }
     /// `Local` による宣言を現在のコールフレームに記録する。
     ///
@@ -1140,82 +1005,86 @@ impl App {
     /// イベント終了まで残るため、従来どおり通常の変数として振る舞う。
     /// 同一フレームで同名を再宣言しても、退避するのは **最初の 1 回だけ**。
     pub(crate) fn record_sublocal(&mut self, name: &str) {
-        let Some(frame) = self.script_sublocal_stack.last_mut() else {
+        let Some(frame) = self.script.script_sublocal_stack.last_mut() else {
             return;
         };
         if frame.iter().any(|(n, _)| n == name) {
             return;
         }
-        let prev = self.script_vars.get(name).cloned();
+        let prev = self.script.script_vars.get(name).cloned();
         frame.push((name.to_string(), prev));
     }
     /// `UpVar` コマンドが使う: 現フレームの UpVar 呼び出し回数と、最初の
     /// UpVar 直前の ArgNum を取得・変更する。
     pub(crate) fn upvar_level(&self) -> usize {
-        self.upvar_level
+        self.script.upvar_level
     }
     pub(crate) fn upvar_base_argnum(&self) -> usize {
-        self.upvar_base_argnum
+        self.script.upvar_base_argnum
     }
     pub(crate) fn set_upvar_level(&mut self, v: usize) {
-        self.upvar_level = v;
+        self.script.upvar_level = v;
     }
     pub(crate) fn set_upvar_base_argnum(&mut self, v: usize) {
-        self.upvar_base_argnum = v;
+        self.script.upvar_base_argnum = v;
     }
 
     /// `Return <value>` コマンドで返された最後の値を設定する。
     pub(crate) fn set_last_return_value(&mut self, v: String) {
-        self.last_return_value = v;
+        self.script.last_return_value = v;
     }
     pub(crate) fn take_last_return_value(&mut self) -> String {
-        std::mem::take(&mut self.last_return_value)
+        std::mem::take(&mut self.script.last_return_value)
     }
 
     /// `script_for_stack` の現在の深さ (条件評価のクリーンアップ用)。
     pub(crate) fn for_stack_len(&self) -> usize {
-        self.script_for_stack.len()
+        self.script.script_for_stack.len()
     }
     /// `script_for_stack` を `len` まで切り詰める (条件評価後のクリーンアップ用)。
     pub(crate) fn truncate_for_stack(&mut self, len: usize) {
-        self.script_for_stack.truncate(len);
+        self.script.script_for_stack.truncate(len);
     }
     /// コールスタックの N 番目エントリ (0 = 最初に積まれた) の saved_args を参照する。
     /// `UpVar` が祖先フレームの引数を読むために使う。
     pub(crate) fn call_stack_saved_args(&self, idx: usize) -> Option<&Vec<String>> {
-        self.script_call_stack.get(idx).map(|(_, args)| args)
+        self.script.script_call_stack.get(idx).map(|(_, args)| args)
     }
     /// コールスタックの深さ (積まれているフレーム数)。
     pub(crate) fn call_stack_depth(&self) -> usize {
-        self.script_call_stack.len()
+        self.script.script_call_stack.len()
     }
 
     /// `.eve` シナリオ変数の値を取得（未定義は空文字）。
     pub fn script_var(&self, name: &str) -> &str {
-        self.script_vars.get(name).map(String::as_str).unwrap_or("")
+        self.script
+            .script_vars
+            .get(name)
+            .map(String::as_str)
+            .unwrap_or("")
     }
 
     /// 変数が **キーとして** 定義されているか (空文字代入でも `true`)。
     /// SRC.Sharp `IsVariableDefined` 同等: `Set var ""` は defined 扱い。
     pub(crate) fn is_script_var_defined(&self, name: &str) -> bool {
-        self.script_vars.contains_key(name)
+        self.script.script_vars.contains_key(name)
     }
 
     /// `.eve` シナリオ変数を設定（既存値があれば上書き）。
     pub fn set_script_var(&mut self, name: String, value: String) {
-        self.script_vars.insert(name, value);
+        self.script.script_vars.insert(name, value);
     }
 
     /// シナリオ変数を **完全に削除**。`Unset` コマンドから呼ぶ。
     /// SRC.Sharp `Expression.UndefineVariable` 同等: 削除後の
     /// `IsVarDefined` は 0 を返す (空文字代入とは異なる)。
     pub(crate) fn unset_script_var(&mut self, name: &str) {
-        self.script_vars.remove(name);
+        self.script.script_vars.remove(name);
     }
 
     /// 全シナリオ変数（テスト / デバッグ表示用）。
     pub fn script_vars(&self) -> &std::collections::BTreeMap<String, String> {
-        &self.script_vars
+        &self.script.script_vars
     }
 
     /// シナリオ定義のユニットコマンド (`*ユニットコマンド <名> 味方 …`) を
@@ -1402,7 +1271,7 @@ impl App {
 
     /// `Unit <name> <rank>` で生成したカレントユニットの `uid`。未設定なら空文字。
     pub fn selected_unit_for_event(&self) -> &str {
-        &self.selected_unit_for_event
+        &self.script.selected_unit_for_event
     }
 
     /// 攻撃に加わっている合体技のパートナーの uid (原典 `SelectedPartners`)。
@@ -1412,7 +1281,7 @@ impl App {
 
     /// カレントユニットの `uid` を設定 (`Unit` 短い形式が呼ぶ)。
     pub(crate) fn set_selected_unit_for_event(&mut self, uid: String) {
-        self.selected_unit_for_event = uid;
+        self.script.selected_unit_for_event = uid;
     }
 
     /// splitmix64 ベースの PRNG。シードが同じなら同じ列を返す。

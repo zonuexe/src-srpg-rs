@@ -1227,3 +1227,23 @@ fn vfs_split_keeps_save_format() {
     let loaded = App::from_save_json(&v.to_string()).unwrap();
     assert!(loaded.to_save_json().unwrap().contains("\"virtual_files\""));
 }
+
+/// スクリプト実行器の状態を `ScriptRuntime` に分けても、セーブデータの形 (変数・中断中の
+/// 実行位置・継続が最上位に並ぶ) は変わらず、中断中のセーブから再開できる。
+#[test]
+fn script_runtime_split_keeps_save_format() {
+    let mut app = App::new();
+    let stmts = crate::data::event::parse("Set x 1\nTalk A\nこんにちは\nEnd\nSet x 2\n").unwrap();
+    crate::event_runtime::execute(&mut app, &stmts).unwrap();
+    assert!(app.pending_dialog().is_some(), "Talk で中断しているはず");
+    let v: serde_json::Value = serde_json::from_str(&app.to_save_json().unwrap()).unwrap();
+    assert_eq!(v["script_vars"]["x"], serde_json::json!("1"));
+    assert!(
+        v["script_ctx"].is_object(),
+        "中断中の実行位置が最上位にある"
+    );
+    assert!(v.get("script").is_none(), "入れ子のキーは作らない");
+    let mut loaded = App::from_save_json(&v.to_string()).unwrap();
+    loaded.respond_dialog(0);
+    assert_eq!(loaded.script_var("x"), "2");
+}

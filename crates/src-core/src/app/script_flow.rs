@@ -5,22 +5,22 @@ use super::*;
 impl App {
     /// 内部用: 中断中のスクリプトを保存 / 取り出し。
     pub(crate) fn take_script_context(&mut self) -> Option<crate::event_runtime::ScriptContext> {
-        self.script_ctx.take()
+        self.script.script_ctx.take()
     }
 
     pub(crate) fn set_script_context(&mut self, ctx: crate::event_runtime::ScriptContext) {
-        self.script_ctx = Some(ctx);
+        self.script.script_ctx = Some(ctx);
     }
 
     pub fn has_script_context(&self) -> bool {
-        self.script_ctx.is_some()
+        self.script.script_ctx.is_some()
     }
 
     /// 中断中スクリプトの再開 PC。`Wait` / 対話命令でサスペンド中のみ `Some`。
     /// 同一 PC で何度もサスペンドし続ける = スクリプトが進行不能ループに
     /// 陥っている指標になる (test_harness の `Drain` が利用)。
     pub(crate) fn script_resume_pc(&self) -> Option<usize> {
-        self.script_ctx.as_ref().map(|c| c.pc)
+        self.script.script_ctx.as_ref().map(|c| c.pc)
     }
 
     /// モーダル (対話・タイマー) が解けたあとにスクリプトを再開し、完了していれば
@@ -44,21 +44,21 @@ impl App {
     /// 継続実行中に内側で完了したスクリプトからの再帰呼び出しは
     /// `flow_draining` ガードで弾く (外側のループが続きを処理する)。
     pub(crate) fn on_script_completed(&mut self) {
-        if self.flow_draining {
+        if self.script.flow_draining {
             return;
         }
         // スクリプト実行中 (ネストした run_loop の完了など) は drain しない。
         // 最外殻の run_loop が完了したときにまとめて処理する。
-        if self.script_depth > 0 {
+        if self.script.script_depth > 0 {
             return;
         }
-        self.flow_draining = true;
+        self.script.flow_draining = true;
         // 暴走防止: `Continue` 同士のループバック (A→B→A…) のような
         // 終わらないチェインで WASM がハングしないよう、1 回の drain で
         // 処理する継続/イベント数に上限を置く (正常系では到達しない)。
         let mut steps: usize = 0;
         const DRAIN_STEP_LIMIT: usize = 256;
-        while self.script_ctx.is_none()
+        while self.script.script_ctx.is_none()
             && self.pending_dialog.is_none()
             && self.pending_timer.is_none()
         {
@@ -72,7 +72,7 @@ impl App {
             // 割込みイベント (EventQue) を継続より先に消化する。原典の
             // 「HandleEvent はキューを処理し切ってから呼び出し元へ戻る」
             // (Event.bas) と同じ順序。
-            if let Some((label, scope)) = self.event_queue.pop_front() {
+            if let Some((label, scope)) = self.script.event_queue.pop_front() {
                 match scope {
                     // 章ローカルイベント: 当該ファイル内のラベルとして発火する。
                     // ファイル内に無ければ何もしない (他章へ漏らさない)。
@@ -85,12 +85,12 @@ impl App {
                 }
                 continue;
             }
-            let Some(cont) = self.flow.pop() else {
+            let Some(cont) = self.script.flow.pop() else {
                 break;
             };
             self.run_flow_cont(cont);
         }
-        self.flow_draining = false;
+        self.script.flow_draining = false;
     }
 
     /// 割込みイベントを投函する (原典 `Event.bas::EventQue` への追加に相当)。
@@ -106,8 +106,8 @@ impl App {
         if self.script_library.label_pc(&label).is_none() {
             return false;
         }
-        self.event_queue.push_back((label, None));
-        if self.script_depth == 0 {
+        self.script.event_queue.push_back((label, None));
+        if self.script.script_depth == 0 {
             self.on_script_completed();
         }
         true
@@ -138,8 +138,8 @@ impl App {
             return false;
         }
         let file = self.current_stage_file.clone();
-        self.event_queue.push_back((label, Some(file)));
-        if self.script_depth == 0 {
+        self.script.event_queue.push_back((label, Some(file)));
+        if self.script.script_depth == 0 {
             self.on_script_completed();
         }
         true
@@ -155,8 +155,10 @@ impl App {
         if self.script_library.label_pc_in_file(file, &label).is_none() {
             return false;
         }
-        self.event_queue.push_back((label, Some(file.to_string())));
-        if self.script_depth == 0 {
+        self.script
+            .event_queue
+            .push_back((label, Some(file.to_string())));
+        if self.script.script_depth == 0 {
             self.on_script_completed();
         }
         true
@@ -175,15 +177,15 @@ impl App {
 
     /// `event_runtime::run_loop` の実行ネスト深さの増減。
     pub(crate) fn enter_script_run(&mut self) {
-        self.script_depth += 1;
+        self.script.script_depth += 1;
     }
 
     pub(crate) fn exit_script_run(&mut self) {
-        self.script_depth = self.script_depth.saturating_sub(1);
+        self.script.script_depth = self.script.script_depth.saturating_sub(1);
     }
 
     pub(crate) fn script_run_depth(&self) -> usize {
-        self.script_depth
+        self.script.script_depth
     }
 
     /// 継続 1 件の実行。VB5 原典の「`HandleEvent` から戻った直後のコード」に相当。
@@ -243,20 +245,20 @@ impl App {
     /// 旧ステージの継続 (AfterStartEvent 等) と未消化の割込みイベントを
     /// 破棄する (docs/FLOW_REDESIGN.md §2.2 規則 3)。
     pub(crate) fn scenario_transition_reset(&mut self) {
-        self.flow.clear();
-        self.event_queue.clear();
+        self.script.flow.clear();
+        self.script.event_queue.clear();
     }
 
     /// flow 継続を積む (event_runtime / オーケストレーション用)。
     pub(crate) fn push_flow_cont(&mut self, cont: crate::flow::FlowCont) {
-        self.flow.push(cont);
+        self.script.flow.push(cont);
     }
 
     /// `スタート` / `Start` ラベル行 (PC) をスクリプト実行が通過した
     /// (= スタートイベントの中身がインライン実行された) ことを記録する。
     /// event_runtime::run_loop_inner から呼ばれる。
     pub(crate) fn mark_start_label_passed(&mut self, pc: usize) {
-        self.start_passed_pcs.push(pc);
+        self.script.start_passed_pcs.push(pc);
     }
 
     /// 現ステージ (`current_stage_file`) の `スタート` セクションがインライン
@@ -266,17 +268,20 @@ impl App {
     /// ファイル概念が無い経路)。
     pub(super) fn consume_stage_start_ran(&mut self) -> bool {
         let ran = if self.current_stage_file.is_empty() {
-            !self.start_passed_pcs.is_empty()
+            !self.script.start_passed_pcs.is_empty()
         } else if let Some((s, e)) = self
             .script_library
             .find_file(&self.current_stage_file)
             .map(|f| (f.start_pc, f.end_pc))
         {
-            self.start_passed_pcs.iter().any(|&pc| pc >= s && pc < e)
+            self.script
+                .start_passed_pcs
+                .iter()
+                .any(|&pc| pc >= s && pc < e)
         } else {
-            !self.start_passed_pcs.is_empty()
+            !self.script.start_passed_pcs.is_empty()
         };
-        self.start_passed_pcs.clear();
+        self.script.start_passed_pcs.clear();
         ran
     }
 
@@ -307,7 +312,7 @@ impl App {
         }
         // 既にチェイン進行中 (`Continue` が LoadNextStage を予約 / advance が
         // AfterStageFileRun を積載) なら二重に積まない。
-        if !self.flow.is_empty() {
+        if !self.script.flow.is_empty() {
             return;
         }
         // ユニット/パイロット定義がなければ素材パック (ライブラリ .eve のみ収録)
@@ -318,7 +323,9 @@ impl App {
         if self.current_stage_file.is_empty() && !entry_file.is_empty() {
             self.current_stage_file = entry_file.to_string();
         }
-        self.flow.push(crate::flow::FlowCont::AfterStageFileRun);
+        self.script
+            .flow
+            .push(crate::flow::FlowCont::AfterStageFileRun);
         self.on_script_completed();
     }
 

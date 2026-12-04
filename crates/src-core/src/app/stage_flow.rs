@@ -63,14 +63,16 @@ impl App {
         }
         // 元 SRC: Event.HandleEvent("プロローグ")。通過実行の観測のため
         // 発火前に通過記録をリセットする。
-        self.start_passed_pcs.clear();
+        self.script.start_passed_pcs.clear();
         crate::event_runtime::trigger_label(self, "Prologue");
         crate::event_runtime::trigger_label(self, "プロローグ");
         // 原典 SRC `StartScenario`: プロローグ完了後に `スタート` を発火して
         // Battle へ (SRC.bas L1208-1262)。「完了後」を継続として積む。プロローグ
         // が `スタート` ラベルを通過実行していた場合 (start_passed_pcs) は
         // AfterStageFileRun が再発火を抑止する。
-        self.flow.push(crate::flow::FlowCont::AfterStageFileRun);
+        self.script
+            .flow
+            .push(crate::flow::FlowCont::AfterStageFileRun);
         self.on_script_completed();
     }
 
@@ -94,7 +96,9 @@ impl App {
         self.enter_battle_state();
         // 元 SRC: Event.HandleEvent("スタート") → 完了後に StartTurn "味方"
         // (SRC.bas `StartScenario` 末尾)。「完了後」を継続として積んでから発火。
-        self.flow.push(crate::flow::FlowCont::AfterStartEvent);
+        self.script
+            .flow
+            .push(crate::flow::FlowCont::AfterStartEvent);
         // `スタート` / `Start` ラベルは各ステージ .eve に個別に存在するため、
         // 現ステージファイルが分かるならそのファイルスコープで発火する。
         // グローバル発火だと先頭登録ファイルの `スタート` を誤って実行し、
@@ -541,8 +545,10 @@ impl App {
         }
         // ステージファイル実行の完了後処理 (Battle 突入 or ループバック尊重) を
         // 継続として積む。`スタート` 通過の事実は `start_passed_pcs` で観測する。
-        self.start_passed_pcs.clear();
-        self.flow.push(crate::flow::FlowCont::AfterStageFileRun);
+        self.script.start_passed_pcs.clear();
+        self.script
+            .flow
+            .push(crate::flow::FlowCont::AfterStageFileRun);
         // 1) ラベル名として試す
         if crate::event_runtime::trigger_label(self, &next) {
             return true;
@@ -577,8 +583,8 @@ impl App {
         // する。解決失敗 (ラベル/ファイル未登録 = 壊れたシナリオや外部ファイル
         // 参照) を握り潰して予約ごと消すと、呼び出し側/フロントエンドが後から
         // 再試行・診断できなくなるため。
-        if self.flow.last() == Some(&crate::flow::FlowCont::AfterStageFileRun) {
-            self.flow.pop();
+        if self.script.flow.last() == Some(&crate::flow::FlowCont::AfterStageFileRun) {
+            self.script.flow.pop();
         }
         self.set_script_var("次ステージ".to_string(), next);
         false
@@ -660,8 +666,8 @@ impl App {
                 self.stage_defines_label("全滅 敵") || self.stage_defines_label("全滅 中立");
             let idle = self.pending_dialog.is_none()
                 && !self.has_script_context()
-                && self.flow.is_empty()
-                && self.event_queue.is_empty();
+                && self.script.flow.is_empty()
+                && self.script.event_queue.is_empty();
             if !scenario_handles_victory || idle {
                 self.game_clear();
             }
@@ -701,7 +707,7 @@ impl App {
     pub(crate) fn auto_progress_stage_state_if_idle(&mut self) {
         // flow 継続が残っていれば on_script_completed が処理する。
         // ここで begin_battle を呼ぶと スタート ラベルが二重発火する。
-        if !self.flow.is_empty() {
+        if !self.script.flow.is_empty() {
             return;
         }
         // シナリオが実際に起動しているかの判定:

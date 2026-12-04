@@ -136,8 +136,8 @@ impl App {
              last_msg={:?} script_err={:?}",
             self.scene,
             self.stage_state,
-            self.script_ctx.is_some(),
-            self.flow,
+            self.script.script_ctx.is_some(),
+            self.script.flow,
             self.pending_timer,
             self.hotpoints.len(),
             hp_names,
@@ -155,7 +155,7 @@ impl App {
             self.stage_defines_label("クリア"),
             self.messages.len(),
             self.messages.last().map(String::as_str).unwrap_or(""),
-            self.last_script_error,
+            self.script.last_script_error,
         )
     }
 }
