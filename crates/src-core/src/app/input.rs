@@ -1280,7 +1280,8 @@ impl App {
         if count == 0 {
             return false;
         }
-        let Some(idx) = crate::scene::intermission::hit_item(x, y, count) else {
+        let Some(idx) = crate::scene::intermission::hit_item(x, y, count, self.intermission_cursor)
+        else {
             return false;
         };
         self.intermission_cursor = idx;
