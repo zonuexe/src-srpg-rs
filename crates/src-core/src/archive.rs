@@ -7,21 +7,30 @@
 use std::io::{Cursor, Read};
 
 use crate::data::loader;
+use crate::util::text::compose_kana_marks;
 
 /// 展開済みのエントリ (アーカイブ内パス, 中身)。
 pub type Entries = Vec<(String, Vec<u8>)>;
 
 /// `file_name` の拡張子で展開方法を選ぶ。`.zip` / `.lzh` / `.lha` 以外は単独ファイルとして
 /// 1 エントリにする。
+///
+/// エントリ名のかなは合成済み (NFC) に揃える ([`compose_kana_marks`])。macOS で展開して
+/// zip し直したアーカイブはファイル名だけ NFD になり、フォルダ名との同名判定
+/// (開始ファイル推定) や `Continue` 先・画像名の照合が外れるため。
 pub fn extract(file_name: &str, bytes: &[u8]) -> Result<Entries, String> {
     let lower = file_name.to_ascii_lowercase();
-    if lower.ends_with(".zip") {
-        unzip(bytes).map_err(|e| format!("zip 展開失敗: {e}"))
+    let entries = if lower.ends_with(".zip") {
+        unzip(bytes).map_err(|e| format!("zip 展開失敗: {e}"))?
     } else if lower.ends_with(".lzh") || lower.ends_with(".lha") {
-        unlzh(bytes).map_err(|e| format!("lzh 展開失敗: {e}"))
+        unlzh(bytes).map_err(|e| format!("lzh 展開失敗: {e}"))?
     } else {
-        Ok(vec![(file_name.to_string(), bytes.to_vec())])
-    }
+        vec![(file_name.to_string(), bytes.to_vec())]
+    };
+    Ok(entries
+        .into_iter()
+        .map(|(name, data)| (compose_kana_marks(&name), data))
+        .collect())
 }
 
 /// ZIP アーカイブを展開する (ディレクトリエントリは除く)。
@@ -111,4 +120,16 @@ fn decode_lzh_filename(header: &delharc::LhaHeader) -> String {
         .map(|&b| if b == 0xFF { b'/' } else { b })
         .collect();
     loader::decode_text(&sanitized).replace('\\', "/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_composes_nfd_kana_in_entry_names() {
+        let nfd = "\u{30B9}\u{30CF}\u{309A}\u{30ED}\u{30DB}\u{3099}戦記.eve";
+        let entries = extract(nfd, b"").unwrap();
+        assert_eq!(entries[0].0, "スパロボ戦記.eve");
+    }
 }

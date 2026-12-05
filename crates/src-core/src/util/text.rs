@@ -174,6 +174,62 @@ pub(crate) fn fullwidth_semivoiced(base: char) -> Option<char> {
     }
 }
 
+/// 結合文字の濁点 (U+3099) / 半濁点 (U+309A) を直前のかなと合成する (かなに限った NFC)。
+///
+/// macOS のファイルシステムはファイル名を NFD (`パ` → `ハ` + U+309A) で返すことがあり、
+/// macOS で展開して zip し直したシナリオではフォルダ名 (NFC) とファイル名 (NFD) が
+/// 食い違う。原典の配布物 (Shift_JIS 名) には結合文字が現れないので、合成して揃える。
+/// 合成できない組み合わせは結合文字のまま残す。
+pub(crate) fn compose_kana_marks(s: &str) -> String {
+    const VOICED: char = '\u{3099}';
+    const SEMIVOICED: char = '\u{309A}';
+    if !s.contains([VOICED, SEMIVOICED]) {
+        return s.to_string();
+    }
+    // ひらがなはカタカナ (+0x60) で合成してから戻す。戻した先がひらがなの範囲に
+    // 無い (ヷ / ヺ) なら合成しない。
+    fn via_katakana(base: char, f: fn(char) -> Option<char>) -> Option<char> {
+        let u = base as u32;
+        if (0x3041..=0x3096).contains(&u) {
+            let k = f(char::from_u32(u + 0x60)?)? as u32 - 0x60;
+            (0x3041..=0x3096)
+                .contains(&k)
+                .then(|| char::from_u32(k))
+                .flatten()
+        } else {
+            f(base)
+        }
+    }
+    fn voiced(base: char) -> Option<char> {
+        match base {
+            'ゝ' => Some('ゞ'),
+            'ヽ' => Some('ヾ'),
+            'ヰ' => Some('ヸ'),
+            'ヱ' => Some('ヹ'),
+            _ => via_katakana(base, fullwidth_voiced),
+        }
+    }
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        let composed = match c {
+            VOICED => out.chars().last().and_then(voiced),
+            SEMIVOICED => out
+                .chars()
+                .last()
+                .and_then(|b| via_katakana(b, fullwidth_semivoiced)),
+            _ => None,
+        };
+        match composed {
+            Some(k) => {
+                out.pop();
+                out.push(k);
+            }
+            None => out.push(c),
+        }
+    }
+    out
+}
+
 /// 半角文字を全角に変換する (VB5 `StrConv(s, vbWide)` 相当)。
 /// - 半角空白 (0x20) → 全角空白 (U+3000)
 /// - 半角 ASCII (0x21..=0x7E) → 全角形 (U+FF01..=U+FF5E)
@@ -380,6 +436,23 @@ pub(crate) fn str_display_width(s: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn compose_kana_marks_folds_nfd_into_nfc() {
+        // macOS が返す NFD のファイル名 (スパロボ戦記.eve)。
+        let nfd = "\u{30B9}\u{30CF}\u{309A}\u{30ED}\u{30DB}\u{3099}戦記.eve";
+        assert_eq!(super::compose_kana_marks(nfd), "スパロボ戦記.eve");
+        assert_eq!(
+            super::compose_kana_marks("\u{304B}\u{3099}\u{3046}\u{3099}\u{30A6}\u{3099}"),
+            "がゔヴ"
+        );
+        // 合成できない組み合わせ・先頭の結合文字はそのまま残す。
+        assert_eq!(
+            super::compose_kana_marks("\u{3099}ア\u{309A}"),
+            "\u{3099}ア\u{309A}"
+        );
+        assert_eq!(super::compose_kana_marks("NFC のまま"), "NFC のまま");
+    }
+
     use super::*;
 
     #[test]
