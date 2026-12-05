@@ -34,7 +34,8 @@ use src_core::{GameDatabase, Scene, Turn, CANVAS_HEIGHT, CANVAS_WIDTH};
 
 use crate::assets::Assets;
 
-const JP_SANS: &str = "'ＭＳ Ｐゴシック', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI', sans-serif";
+pub(crate) const JP_SANS: &str =
+    "'ＭＳ Ｐゴシック', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI', sans-serif";
 
 /// 1 フレームを描く。入力は core が組み立てた [`FrameView`] だけ。
 pub fn draw_scene(ctx: &CanvasRenderingContext2d, assets: &Assets, frame: &FrameView) {
@@ -52,24 +53,30 @@ pub fn draw_scene(ctx: &CanvasRenderingContext2d, assets: &Assets, frame: &Frame
         script_overlay,
         command_menu,
         hotpoints,
-        intermission_cursor,
         battle_anim,
         move_anim,
         ..
     } = *frame;
     let action_mode = frame.action_mode.clone();
-    let intermission_items = frame.intermission_items.as_slice();
     let unit_detail = frame.unit_detail.as_ref();
     let reaction_data = frame.reaction.as_ref();
     let weapon_select_data = frame.weapon_select.as_ref();
     let status_panel = frame.status_panel.as_ref();
     let map_attack_tiles = frame.map_attack_tiles.as_ref();
     let target_tiles = frame.target_tiles.as_ref();
-    clear(ctx, "#2a2a30"); // 周囲のレターボックスは暗色
+    // 表示リストへ移したシーンは core のフレームを描く (`docs/RENDER_REDESIGN.md`)。
+    let listed = src_core::render::build_frame(frame);
+    if let Some(rf) = &listed {
+        crate::render_frame::execute(ctx, rf);
+    } else {
+        clear(ctx, src_core::scene::LETTERBOX_COLOR);
+    }
     match scene {
+        _ if listed.is_some() => {}
         Scene::Title => draw_title(ctx, assets),
         Scene::Configuration => draw_configuration(ctx, settings),
-        Scene::Intermission => draw_intermission(ctx, intermission_items, intermission_cursor),
+        // 表示リスト (`src_core::scene::intermission::build_frame`) で描く。
+        Scene::Intermission => {}
         Scene::MapView => {
             // .eve が Hotpoint 付きの独自画面（タイトル / OP / 難易度設定 /
             // キャラメイキング等）を script_overlay で描いている間は、その画面が
@@ -2115,75 +2122,6 @@ fn draw_configuration(ctx: &CanvasRenderingContext2d, settings: &Settings) {
 }
 
 // ===== Intermission scene =====
-
-fn draw_intermission(ctx: &CanvasRenderingContext2d, items: &[String], cursor: usize) {
-    use src_core::scene::intermission::{
-        item_rect, INTERMISSION_HEIGHT, INTERMISSION_WIDTH, TITLE_LABEL,
-    };
-
-    // 背景: ややダークなパネル
-    let ox = (i64::from(CANVAS_WIDTH) - i64::from(INTERMISSION_WIDTH)) / 2;
-    let oy = (i64::from(CANVAS_HEIGHT) - i64::from(INTERMISSION_HEIGHT)) / 2;
-    ctx.set_fill_style_str("#16213a");
-    ctx.fill_rect(
-        ox as f64,
-        oy as f64,
-        f64::from(INTERMISSION_WIDTH),
-        f64::from(INTERMISSION_HEIGHT),
-    );
-
-    // タイトル
-    ctx.set_fill_style_str("#fff176");
-    ctx.set_font(&format!("bold 28px {JP_SANS}"));
-    ctx.set_text_align("center");
-    ctx.set_text_baseline("top");
-    let _ = ctx.fill_text(
-        TITLE_LABEL,
-        (ox + i64::from(INTERMISSION_WIDTH) / 2) as f64,
-        (oy + 24) as f64,
-    );
-
-    // 説明
-    ctx.set_fill_style_str("#aab");
-    ctx.set_font(&format!("14px {JP_SANS}"));
-    let _ = ctx.fill_text(
-        "矢印キー / クリックで選択、Enter で決定",
-        (ox + i64::from(INTERMISSION_WIDTH) / 2) as f64,
-        (oy + 60) as f64,
-    );
-
-    // 各項目
-    ctx.set_text_align("left");
-    ctx.set_text_baseline("middle");
-    ctx.set_font(&format!("18px {JP_SANS}"));
-    if items.is_empty() {
-        ctx.set_fill_style_str("#777");
-        ctx.set_text_align("center");
-        let _ = ctx.fill_text(
-            "(項目が登録されていません)",
-            (ox + i64::from(INTERMISSION_WIDTH) / 2) as f64,
-            (oy + i64::from(INTERMISSION_HEIGHT) / 2) as f64,
-        );
-        return;
-    }
-
-    for (i, label) in items.iter().enumerate() {
-        let r = item_rect(i);
-        let rx = ox + i64::from(r.x);
-        let ry = oy + i64::from(r.y);
-        let selected = i == cursor;
-        // 背景
-        ctx.set_fill_style_str(if selected { "#3b4a78" } else { "#22304d" });
-        ctx.fill_rect(rx as f64, ry as f64, f64::from(r.w), f64::from(r.h));
-        // 枠
-        ctx.set_stroke_style_str(if selected { "#fff176" } else { "#4a5b8a" });
-        ctx.set_line_width(if selected { 2.0 } else { 1.0 });
-        ctx.stroke_rect(rx as f64, ry as f64, f64::from(r.w), f64::from(r.h));
-        // ラベル（縦中央寄せ）
-        ctx.set_fill_style_str(if selected { "#fff" } else { "#cfd6e6" });
-        let _ = ctx.fill_text(label, (rx + 16) as f64, (ry + i64::from(r.h) / 2) as f64);
-    }
-}
 
 // ===== Pilot list scene =====
 

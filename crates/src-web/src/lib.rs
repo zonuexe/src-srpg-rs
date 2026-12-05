@@ -11,6 +11,7 @@ mod assets;
 mod audio;
 mod midi;
 mod render;
+mod render_frame;
 
 use std::cell::RefCell;
 use std::rc::Rc;

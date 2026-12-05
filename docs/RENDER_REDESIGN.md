@@ -13,9 +13,15 @@
 - **ルールの core 側への移設（済）**: 対象選択のハイライトは core の `target_select_tiles`
   (受付と同じ判定)、地形名は `db.terrain_name`、Hotpoint 待ちの判定は
   `PendingDialog::awaits_hotpoint` を使う。src-web はこれらを塗るだけ。
-- **次の段**: `FrameView` を入力に `App::build_frame()` → `RenderFrame` を作る R0。
-  移行中の新旧併存は「`FrameView` から `RenderFrame` を作れたシーンは表示リストで、
-  それ以外は `draw_scene` のレガシーパスで」描く 1 か所に置く。
+- **R0（済、2026-12）**: `src-core/src/render.rs` に表示リスト (`RenderFrame` = 層 `Layer` 付きの
+  基本図形 `Prim` の列。層の順に安定ソート) と `build_frame(&FrameView)` を置いた。
+  src-web は `render_frame.rs` で図形を描くだけ。`draw_scene` の冒頭で
+  `build_frame` が `Some` を返したシーンは表示リストで、`None` のシーンは従来の描画関数で
+  描く（新旧の切り替えはこの 1 か所）。
+  - 移行済み: **インターミッション** (`scene::intermission::build_frame`)。旧描画と
+    Canvas のピクセルが一致することをブラウザで確認した。
+  - まだ入れていないもの: `TextMetrics`（折り返しが要る画面を移すとき＝R3）、
+    640×480 論理画面とレターボックス変換（キャンバスは現状 768×480。R1 で切り替える）。
 
 ---
 
