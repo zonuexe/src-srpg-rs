@@ -37,6 +37,7 @@ pub enum Layer {
 pub enum Align {
     Left,
     Center,
+    Right,
 }
 
 /// 文字の垂直方向の基準。

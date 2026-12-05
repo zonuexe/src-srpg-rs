@@ -29,6 +29,7 @@ use src_core::scene::unit_list::{
     UNIT_LIST_HEIGHT, UNIT_LIST_WIDTH,
 };
 use src_core::settings::Settings;
+use src_core::util::text::wrap_columns;
 use src_core::{GameDatabase, Scene, Turn, CANVAS_HEIGHT, CANVAS_WIDTH};
 
 use crate::assets::Assets;
@@ -133,15 +134,11 @@ pub fn draw_scene(ctx: &CanvasRenderingContext2d, assets: &Assets, frame: &Frame
         draw_weapon_select_window(ctx, database, wd, assets);
         return;
     }
-    // Dialog (Talk / Confirm) は全シーンより上に描画
-    if let Some(d) = pending_dialog {
-        // Wait Click + Hotpoint 経由で生成された Menu (`store_value=true`) は、
-        // ユーザがキャンバス上の Hotpoint を直接クリックして選ぶ前提なので、
-        // ダイアログオーバーレイを描画しないでおく。
-        if d.awaits_hotpoint(hotpoints) {
-            return;
-        }
-        draw_dialog_overlay(ctx, d, assets, database);
+    // 対話ウィンドウは全シーンより上に描く (`scene::dialog::build_dialog_frame`)。
+    if let Some(rf) = pending_dialog
+        .and_then(|d| src_core::scene::dialog::build_dialog_frame(d, hotpoints, database))
+    {
+        crate::render_frame::execute(ctx, assets, &rf);
     }
 }
 
@@ -669,166 +666,6 @@ fn image_lookup_key(path: &str) -> String {
         .to_string()
 }
 
-/// 対話 UI (`Talk` / `Confirm`) を画面下部のウィンドウ枠で描画。
-/// Talk: 話者ラベル + 本文 (継続ヒントは出さない — 原典 SRC.NET と揃える)
-/// Confirm: 質問文 + 「Y はい / N いいえ」
-/// `WaitClick`: 何も描画しない (原典 `Wait Click` は無音待ち)。
-fn draw_dialog_overlay(
-    ctx: &CanvasRenderingContext2d,
-    d: &src_core::PendingDialog,
-    assets: &Assets,
-    database: &GameDatabase,
-) {
-    use src_core::PendingDialog as D;
-    // `Wait Click` の合成ダイアログ: 原典 SRC は何も描画しない。
-    // 直前の PaintString / PaintPicture をそのまま見せる。
-    if matches!(d, D::WaitClick) {
-        return;
-    }
-    let cw = f64::from(CANVAS_WIDTH);
-    let ch = f64::from(CANVAS_HEIGHT);
-
-    // ウィンドウ枠: 画面下 40% を覆う
-    let win_top = ch * 0.55;
-    let win_h = ch - win_top - 6.0;
-    let pad = 12.0;
-
-    // 半透明背景
-    ctx.set_fill_style_str("rgba(0,0,0,0.30)");
-    ctx.fill_rect(0.0, 0.0, cw, ch);
-    // 枠
-    ctx.set_fill_style_str("rgba(20,24,40,0.92)");
-    ctx.fill_rect(6.0, win_top, cw - 12.0, win_h);
-    ctx.set_stroke_style_str("#f0e68c");
-    ctx.set_line_width(2.0);
-    ctx.stroke_rect(6.0, win_top, cw - 12.0, win_h);
-
-    match d {
-        D::Talk { speaker, body } => {
-            // 顔グラ枠（パイロット名で検索した bitmap があれば描画）
-            let face_x = pad + 6.0;
-            let face_y = win_top + pad;
-            let face_size = 96.0;
-            ctx.set_stroke_style_str("#a8b8d0");
-            ctx.set_line_width(1.0);
-            ctx.stroke_rect(face_x, face_y, face_size, face_size);
-            // パイロット bitmap (登録があれば)
-            if let Some(p) = database.pilot_by_name(speaker) {
-                if let Some(b) = p.bitmap.as_deref() {
-                    if let Some(img) = assets.find_image(b) {
-                        let _ = ctx.draw_image_with_html_image_element_and_dw_and_dh(
-                            img, face_x, face_y, face_size, face_size,
-                        );
-                    }
-                }
-            }
-            // 話者名
-            ctx.set_fill_style_str("#fff");
-            ctx.set_text_align("left");
-            ctx.set_text_baseline("top");
-            ctx.set_font(&format!("bold 16px {JP_SANS}"));
-            let text_x = face_x + face_size + pad;
-            let text_y = face_y;
-            if !speaker.is_empty() {
-                let _ = ctx.fill_text(speaker, text_x, text_y);
-            }
-            // 本文（行毎に描画）
-            ctx.set_font(&format!("15px {JP_SANS}"));
-            ctx.set_fill_style_str("#e6e6f0");
-            let max_chars = 32; // 1 行あたりの大体の上限
-            let mut y = text_y + 24.0;
-            for line in body.lines().flat_map(|l| wrap_text(l, max_chars)) {
-                let _ = ctx.fill_text(&line, text_x, y);
-                y += 20.0;
-                if y > win_top + win_h - 28.0 {
-                    break;
-                }
-            }
-            // 継続プロンプト (`▶ Enter で進む`) は原典 SRC.NET の Talk
-            // ウィンドウには存在しない。クリック / Enter で進行する操作は
-            // メッセージウィンドウが表示されている事実そのものから自明なので
-            // ヒントを表示せず原典に合わせる。
-        }
-        D::Confirm { question, .. } => {
-            // 中央配置の質問 + Y/N
-            ctx.set_fill_style_str("#e0e0ff");
-            ctx.set_text_align("center");
-            ctx.set_text_baseline("top");
-            ctx.set_font(&format!("bold 18px {JP_SANS}"));
-            let mut y = win_top + pad + 6.0;
-            for line in wrap_text(question, 28).into_iter().take(3) {
-                let _ = ctx.fill_text(&line, cw / 2.0, y);
-                y += 26.0;
-            }
-            ctx.set_font(&format!("bold 16px {JP_SANS}"));
-            ctx.set_fill_style_str("#a5d6a7");
-            let _ = ctx.fill_text("[ Y ] はい", cw / 2.0 - 80.0, win_top + win_h - 40.0);
-            ctx.set_fill_style_str("#ef9a9a");
-            let _ = ctx.fill_text("[ N ] いいえ", cw / 2.0 + 80.0, win_top + win_h - 40.0);
-        }
-        D::Input { prompt, .. } => {
-            // テキスト入力は HTML overlay 側で表示するため、Canvas には案内のみ。
-            ctx.set_text_align("center");
-            ctx.set_text_baseline("middle");
-            ctx.set_fill_style_str("#e0e0ff");
-            ctx.set_font(&format!("bold 18px {JP_SANS}"));
-            let _ = ctx.fill_text(prompt, cw / 2.0, win_top + 32.0);
-            ctx.set_font(&format!("13px {JP_SANS}"));
-            ctx.set_fill_style_str("#9aa0b4");
-            let _ = ctx.fill_text(
-                "▶ 上のフォームに入力して Enter / Esc でキャンセル",
-                cw / 2.0,
-                win_top + 60.0,
-            );
-        }
-        D::WaitClick => {
-            // 早期 return 済みだが、コンパイラの網羅性チェック対策。
-        }
-        D::Menu {
-            prompt,
-            options,
-            store_value: _,
-            non_cancellable,
-            ..
-        } => {
-            // 上段: prompt、下段: 番号付き選択肢列
-            ctx.set_text_align("left");
-            ctx.set_text_baseline("top");
-            ctx.set_fill_style_str("#e0e0ff");
-            ctx.set_font(&format!("bold 17px {JP_SANS}"));
-            let mut y = win_top + pad;
-            for line in wrap_text(prompt, 36).into_iter().take(2) {
-                let _ = ctx.fill_text(&line, pad + 8.0, y);
-                y += 24.0;
-            }
-            y += 4.0;
-            ctx.set_font(&format!("15px {JP_SANS}"));
-            // 最大 9 件まで表示（1-9 キー対応）
-            for (i, opt) in options.iter().take(9).enumerate() {
-                let n = i + 1;
-                ctx.set_fill_style_str("#fff176");
-                let _ = ctx.fill_text(&format!("[{n}]"), pad + 8.0, y);
-                ctx.set_fill_style_str("#e6e6f0");
-                let _ = ctx.fill_text(opt, pad + 36.0, y);
-                y += 20.0;
-                if y > win_top + win_h - 24.0 {
-                    break;
-                }
-            }
-            // 案内: キャンセル可なら「Esc キャンセル」、選択必須なら「番号で選択」。
-            ctx.set_font(&format!("bold 12px {JP_SANS}"));
-            ctx.set_fill_style_str("#9aa0b4");
-            ctx.set_text_align("right");
-            let hint = if *non_cancellable {
-                "番号キー / クリックで選択"
-            } else {
-                "Esc キャンセル"
-            };
-            let _ = ctx.fill_text(hint, cw - 16.0, win_top + win_h - 18.0);
-        }
-    }
-}
-
 fn clear(ctx: &CanvasRenderingContext2d, color: &str) {
     ctx.set_fill_style_str(color);
     ctx.fill_rect(0.0, 0.0, f64::from(CANVAS_WIDTH), f64::from(CANVAS_HEIGHT));
@@ -1217,17 +1054,17 @@ fn draw_combat_window(
 
     let cw = f64::from(CANVAS_WIDTH);
     let ch = f64::from(CANVAS_HEIGHT);
-    // Talk ダイアログと同じジオメトリ (画面下 ~45%、全幅、暗色パネル + 金枠)。
-    let win_top = ch * 0.55;
-    let win_h = ch - win_top - 6.0;
-    let pad = 12.0;
-    ctx.set_fill_style_str("rgba(0,0,0,0.30)");
+    // 対話ウィンドウと同じ窓 (`scene::dialog::window_area`、画面下 45%・暗色パネル + 金枠)。
+    use src_core::scene::dialog as dlg;
+    let win = dlg::window_area();
+    let (win_top, win_h, pad) = (win.y, win.h, dlg::PAD);
+    ctx.set_fill_style_str(dlg::BACKDROP_COLOR);
     ctx.fill_rect(0.0, 0.0, cw, ch);
-    ctx.set_fill_style_str("rgba(20,24,40,0.92)");
-    ctx.fill_rect(6.0, win_top, cw - 12.0, win_h);
-    ctx.set_stroke_style_str("#f0e68c");
+    ctx.set_fill_style_str(dlg::WINDOW_FILL);
+    ctx.fill_rect(win.x, win.y, win.w, win.h);
+    ctx.set_stroke_style_str(dlg::WINDOW_BORDER);
     ctx.set_line_width(2.0);
-    ctx.stroke_rect(6.0, win_top, cw - 12.0, win_h);
+    ctx.stroke_rect(win.x, win.y, win.w, win.h);
 
     // 上段: 攻防 2 機の HUD (機体アイコン + HP/EN のみ、暗背景用の明色)。
     let block_w = (cw - 12.0 - pad * 3.0) / 2.0;
@@ -1287,7 +1124,7 @@ fn draw_combat_window(
     if let Some(msg) = last_message {
         ctx.set_fill_style_str("#e6e6f0");
         ctx.set_font(&format!("14px {JP_SANS}"));
-        for line in wrap_text(msg, 46) {
+        for line in wrap_columns(msg, 46) {
             let _ = ctx.fill_text(&line, text_x, ty);
             ty += 19.0;
             if ty > win_top + win_h - 18.0 {
@@ -2165,7 +2002,7 @@ fn draw_status_panel(
         if !abilities.is_empty() {
             ctx.set_fill_style_str(ABILITY);
             ctx.set_font(&format!("10px {JP_SANS}"));
-            for line in wrap_text(&abilities.join(" "), 50).into_iter().take(2) {
+            for line in wrap_columns(&abilities.join(" "), 50).into_iter().take(2) {
                 let _ = ctx.fill_text(&line, pad_x, y);
                 y += 12.0;
             }
@@ -2295,7 +2132,7 @@ fn draw_status_panel(
         if !ufeatures.is_empty() {
             ctx.set_fill_style_str(ABILITY);
             ctx.set_font(&format!("10px {JP_SANS}"));
-            for line in wrap_text(&ufeatures.join(" "), 50).into_iter().take(2) {
+            for line in wrap_columns(&ufeatures.join(" "), 50).into_iter().take(2) {
                 let _ = ctx.fill_text(&line, pad_x, y);
                 y += 12.0;
             }
@@ -2390,30 +2227,6 @@ fn truncate(s: &str, max_chars: usize) -> String {
             break;
         }
         out.push(c);
-    }
-    out
-}
-
-fn wrap_text(s: &str, max_chars_per_line: usize) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut n = 0;
-    for ch in s.chars() {
-        if ch == '\n' {
-            out.push(std::mem::take(&mut cur));
-            n = 0;
-            continue;
-        }
-        cur.push(ch);
-        // 全角は 2 幅相当として数える
-        n += if ch.is_ascii() { 1 } else { 2 };
-        if n >= max_chars_per_line {
-            out.push(std::mem::take(&mut cur));
-            n = 0;
-        }
-    }
-    if !cur.is_empty() {
-        out.push(cur);
     }
     out
 }

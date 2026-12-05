@@ -64,6 +64,7 @@ fn draw(ctx: &CanvasRenderingContext2d, assets: &Assets, prim: &Prim) {
             ctx.set_text_align(match align {
                 Align::Left => "left",
                 Align::Center => "center",
+                Align::Right => "right",
             });
             ctx.set_text_baseline(match baseline {
                 Baseline::Top => "top",

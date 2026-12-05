@@ -49,6 +49,14 @@
     使う。`WX`/`WY`/`Explode` はスクロールを無視していたので、原典どおりずれるようになった。
   - TukabarkSampleScenario01 の味方フェイズで旧描画とピクセルが一致すること、タイル境界の
     クリック (論理 95.7px → マス 2、96.2px → マス 3) をブラウザで確認した。
+- **対話ウィンドウ（済、2026-12）**: Talk / Confirm / Input / Menu の窓を
+  `scene::dialog::build_dialog_frame` の表示リスト (`Layer::Dialog`) に移した。描画と
+  Menu のクリック判定 (`menu_choice_at`) は同じ `menu_layout` から作り、折り返しは
+  `util::text::wrap_columns` の 1 つだけにした (以前は src-web の `wrap_text` と、core に
+  その写しの行数計算があり、コメントで「一致させること」と頼っていた)。戦闘 HUD も
+  `window_area` を使う。旧描画とのピクセル一致を 3 画面で確認した。
+  - 比較の注意: Chrome はキャンバスの `getImageData` が続くとソフトウェア描画に切り替え、
+    文字の縁が 1〜2 階調変わる。新旧を比べるときは、読み出しの回数と順序を揃えること。
 
 ---
 
