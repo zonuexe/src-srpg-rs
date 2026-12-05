@@ -51,9 +51,152 @@ pub const NEXT_STAGE_LABEL: &str = "次のステージへ";
 /// タイトル文字列。SRC.Sharp で `SRC.Stage = "インターミッション"` に相当。
 pub const TITLE_LABEL: &str = "インターミッション";
 
+/// インターミッション画面の表示リスト (`crate::render`)。`items` は表示する全項目
+/// (ユーザ定義 + 末尾の「次のステージへ」)、`cursor` は選択中の項目。
+pub fn build_frame(items: &[String], cursor: usize) -> crate::render::RenderFrame {
+    use crate::render::{Align, Baseline, Font, Layer, Prim, RenderFrame};
+    let mut f = RenderFrame::new(super::LETTERBOX_COLOR);
+    let (w, h) = (INTERMISSION_WIDTH, INTERMISSION_HEIGHT);
+    let cx = (w / 2) as i32;
+    f.push(
+        Layer::Background,
+        Prim::FillRect {
+            rect: Rect::new(0, 0, w, h),
+            color: "#16213a",
+        },
+    );
+    let text = |x: i32, y: i32, s: &str, font: Font, color, align, baseline| Prim::Text {
+        x,
+        y,
+        text: s.to_string(),
+        font,
+        color,
+        align,
+        baseline,
+    };
+    let item_font = Font {
+        size_px: 18,
+        bold: false,
+    };
+    f.push(
+        Layer::Menu,
+        text(
+            cx,
+            24,
+            TITLE_LABEL,
+            Font {
+                size_px: 28,
+                bold: true,
+            },
+            "#fff176",
+            Align::Center,
+            Baseline::Top,
+        ),
+    );
+    f.push(
+        Layer::Menu,
+        text(
+            cx,
+            60,
+            "矢印キー / クリックで選択、Enter で決定",
+            Font {
+                size_px: 14,
+                bold: false,
+            },
+            "#aab",
+            Align::Center,
+            Baseline::Top,
+        ),
+    );
+    if items.is_empty() {
+        f.push(
+            Layer::Menu,
+            text(
+                cx,
+                (h / 2) as i32,
+                "(項目が登録されていません)",
+                item_font,
+                "#777",
+                Align::Center,
+                Baseline::Middle,
+            ),
+        );
+        return f;
+    }
+    for (i, label) in items.iter().enumerate() {
+        let r = item_rect(i);
+        let selected = i == cursor;
+        f.push(
+            Layer::Menu,
+            Prim::FillRect {
+                rect: r,
+                color: if selected { "#3b4a78" } else { "#22304d" },
+            },
+        );
+        f.push(
+            Layer::Menu,
+            Prim::StrokeRect {
+                rect: r,
+                color: if selected { "#fff176" } else { "#4a5b8a" },
+                width: if selected { 2.0 } else { 1.0 },
+            },
+        );
+        f.push(
+            Layer::Menu,
+            text(
+                r.x + 16,
+                r.y + (r.h / 2) as i32,
+                label,
+                item_font,
+                if selected { "#fff" } else { "#cfd6e6" },
+                Align::Left,
+                Baseline::Middle,
+            ),
+        );
+    }
+    f
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frame_highlights_only_the_selected_item() {
+        use crate::render::Prim;
+        let items = ["改造".to_string(), NEXT_STAGE_LABEL.to_string()];
+        let frame = build_frame(&items, 1);
+        let fills: Vec<(Rect, &str)> = frame
+            .sorted_cmds()
+            .iter()
+            .filter_map(|c| match &c.prim {
+                Prim::FillRect { rect, color } => Some((*rect, *color)),
+                _ => None,
+            })
+            .collect();
+        // 背景 + 項目 2 つ。選択中 (1 番) だけ明るい色。
+        assert_eq!(fills.len(), 3);
+        assert_eq!(fills[1], (item_rect(0), "#22304d"));
+        assert_eq!(fills[2], (item_rect(1), "#3b4a78"));
+        // 項目のラベルは枠の左から 16px、縦中央。
+        assert!(frame.sorted_cmds().iter().any(|c| matches!(
+            &c.prim,
+            Prim::Text { text, x, y, .. }
+                if text == NEXT_STAGE_LABEL
+                    && *x == item_rect(1).x + 16
+                    && *y == item_rect(1).y + (ITEM_HEIGHT / 2) as i32
+        )));
+    }
+
+    #[test]
+    fn frame_without_items_says_so() {
+        use crate::render::Prim;
+        let frame = build_frame(&[], 0);
+        assert!(frame.sorted_cmds().iter().any(|c| matches!(
+            &c.prim,
+            Prim::Text { text, .. } if text == "(項目が登録されていません)"
+        )));
+    }
 
     #[test]
     fn item_rects_dont_overlap() {

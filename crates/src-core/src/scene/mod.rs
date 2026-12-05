@@ -22,6 +22,9 @@ pub mod unit_detail;
 pub mod unit_list;
 pub mod weapon_select;
 
+/// シーンの外側 (レターボックス) の塗り色。
+pub const LETTERBOX_COLOR: &str = "#2a2a30";
+
 /// 現在表示中のシーン / Currently rendered scene.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum Scene {

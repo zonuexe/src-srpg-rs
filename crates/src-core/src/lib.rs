@@ -30,6 +30,7 @@ pub mod modal;
 pub mod movement;
 pub mod necessary_skill;
 pub mod pilot_instance;
+pub mod render;
 pub mod scenario;
 pub mod scene;
 pub mod script_overlay;
