@@ -542,6 +542,7 @@ mod input;
 mod intermission;
 mod map_attack;
 mod misc;
+mod render;
 mod spirit;
 mod stage_flow;
 mod status_effects;

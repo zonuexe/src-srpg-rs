@@ -12,7 +12,7 @@ use src_core::scene::configuration::{
 use src_core::scene::frame::FrameView;
 use src_core::scene::map_view::{
     MAP_VIEW_HEIGHT, MAP_VIEW_WIDTH, STATUS_PANEL_H, STATUS_PANEL_WIDTH, STATUS_PANEL_X,
-    STATUS_PANEL_Y, TILE_SIZE, VIEW_TILES_X, VIEW_TILES_Y,
+    STATUS_PANEL_Y, TILE_SIZE, VIEW_TILES_X,
 };
 use src_core::scene::pilot_list::{
     self as plist, COLUMNS as PL_COLUMNS, HEADER_TOP, PILOT_LIST_HEIGHT, PILOT_LIST_WIDTH,
@@ -29,7 +29,6 @@ use src_core::scene::unit_list::{
     UNIT_LIST_HEIGHT, UNIT_LIST_WIDTH,
 };
 use src_core::settings::Settings;
-use src_core::UnitInstance;
 use src_core::{GameDatabase, Scene, Turn, CANVAS_HEIGHT, CANVAS_WIDTH};
 
 use crate::assets::Assets;
@@ -54,20 +53,16 @@ pub fn draw_scene(ctx: &CanvasRenderingContext2d, assets: &Assets, frame: &Frame
         command_menu,
         hotpoints,
         battle_anim,
-        move_anim,
         ..
     } = *frame;
-    let action_mode = frame.action_mode.clone();
     let unit_detail = frame.unit_detail.as_ref();
     let reaction_data = frame.reaction.as_ref();
     let weapon_select_data = frame.weapon_select.as_ref();
     let status_panel = frame.status_panel.as_ref();
-    let map_attack_tiles = frame.map_attack_tiles.as_ref();
-    let target_tiles = frame.target_tiles.as_ref();
     // 表示リストへ移したシーンは core のフレームを描く (`docs/RENDER_REDESIGN.md`)。
     let listed = src_core::render::build_frame(frame);
     if let Some(rf) = &listed {
-        crate::render_frame::execute(ctx, rf);
+        crate::render_frame::execute(ctx, assets, rf);
     } else {
         clear(ctx, src_core::scene::LETTERBOX_COLOR);
     }
@@ -92,6 +87,10 @@ pub fn draw_scene(ctx: &CanvasRenderingContext2d, assets: &Assets, frame: &Frame
             if custom_screen {
                 draw_script_overlay(ctx, script_overlay, assets);
             } else {
+                // 盤面 (地形・範囲・ユニット・カーソル) は core の表示リスト。
+                if let Some(board) = src_core::scene::map_view::build_map_frame(frame) {
+                    crate::render_frame::execute(ctx, assets, &board);
+                }
                 draw_map_view(
                     ctx,
                     database,
@@ -102,19 +101,7 @@ pub fn draw_scene(ctx: &CanvasRenderingContext2d, assets: &Assets, frame: &Frame
                     assets,
                     selected_weapon_idx,
                     script_active,
-                    action_mode.clone(),
-                    battle_anim,
-                    move_anim,
                     status_panel,
-                );
-                // 行動済みユニットのグレーアウト + ActionMode 範囲オーバーレイ
-                draw_action_overlays(
-                    ctx,
-                    database,
-                    scroll,
-                    action_mode,
-                    map_attack_tiles,
-                    target_tiles,
                 );
                 // .eve スクリプトの蓄積描画コマンドは MapView のみで表示。
                 // 設定画面 / タイトルへの透過を防ぐ。
@@ -155,137 +142,6 @@ pub fn draw_scene(ctx: &CanvasRenderingContext2d, assets: &Assets, frame: &Frame
             return;
         }
         draw_dialog_overlay(ctx, d, assets, database);
-    }
-}
-
-/// 行動済みユニットの上に半透明グレーをかぶせ、
-/// ActionMode が MoveSelect / AttackSelect の場合は範囲を可視化する。
-fn draw_action_overlays(
-    ctx: &CanvasRenderingContext2d,
-    database: &GameDatabase,
-    scroll: (u32, u32),
-    action_mode: src_core::ActionMode,
-    map_attack_tiles: Option<&src_core::scene::map_view::MapAttackTiles>,
-    target_tiles: Option<&src_core::scene::map_view::TargetTiles>,
-) {
-    if database.map.is_none() {
-        return;
-    }
-    let (sx, sy) = scroll;
-    // draw_map_view と同じオフセット計算 (canvas 中央寄せ)
-    let ox = (i64::from(CANVAS_WIDTH) - i64::from(MAP_VIEW_WIDTH)) / 2;
-    let oy = (i64::from(CANVAS_HEIGHT) - i64::from(MAP_VIEW_HEIGHT)) / 2;
-    let to_screen = |tx: u32, ty: u32| -> (i64, i64) {
-        let dx = i64::from(tx) - i64::from(sx);
-        let dy = i64::from(ty) - i64::from(sy);
-        (
-            ox + dx * i64::from(TILE_SIZE),
-            oy + dy * i64::from(TILE_SIZE),
-        )
-    };
-    let in_view = |tx: u32, ty: u32| -> bool {
-        tx >= sx && tx < sx + VIEW_TILES_X && ty >= sy && ty < sy + VIEW_TILES_Y
-    };
-    // 行動済みグレーアウト (off_map は除外)
-    for u in &database.unit_instances {
-        if u.off_map || !u.has_acted || !in_view(u.x, u.y) {
-            continue;
-        }
-        let (px, py) = to_screen(u.x, u.y);
-        ctx.set_fill_style_str("rgba(0,0,0,0.45)");
-        ctx.fill_rect(
-            px as f64,
-            py as f64,
-            f64::from(TILE_SIZE),
-            f64::from(TILE_SIZE),
-        );
-    }
-
-    use src_core::ActionMode;
-    match action_mode {
-        ActionMode::Browse | ActionMode::PostMoveMenu { .. } => {}
-        ActionMode::MoveSelect { uid } => {
-            // 移動範囲ハイライト。移動判定 (try_move_unit_to) と同一の
-            // GameDatabase::unit_move_range を使い、表示と実移動範囲の食い違いを防ぐ。
-            for (rx, ry) in database.unit_move_range(&uid).into_keys() {
-                if !in_view(rx, ry) {
-                    continue;
-                }
-                let (px, py) = to_screen(rx, ry);
-                ctx.set_fill_style_str("rgba(33,150,243,0.40)");
-                ctx.fill_rect(
-                    px as f64,
-                    py as f64,
-                    f64::from(TILE_SIZE),
-                    f64::from(TILE_SIZE),
-                );
-            }
-        }
-        ActionMode::AttackSelect { .. }
-        | ActionMode::SpiritTarget { .. }
-        | ActionMode::SupportTarget { .. }
-        | ActionMode::AbilityTarget { .. } => {
-            // 対象選択: core が受付と同じ判定で求めたマスを塗る (敵対象=赤 / 味方対象=緑)。
-            if let Some(t) = target_tiles {
-                use src_core::scene::map_view::TargetTint;
-                ctx.set_fill_style_str(match t.tint {
-                    TargetTint::Hostile => "rgba(229,57,53,0.40)",
-                    TargetTint::Friendly => "rgba(76,175,80,0.45)",
-                });
-                for &(rx, ry) in &t.tiles {
-                    if !in_view(rx, ry) {
-                        continue;
-                    }
-                    let (px, py) = to_screen(rx, ry);
-                    ctx.fill_rect(
-                        px as f64,
-                        py as f64,
-                        f64::from(TILE_SIZE),
-                        f64::from(TILE_SIZE),
-                    );
-                }
-            }
-        }
-        ActionMode::MapAttackSelect { .. } | ActionMode::MapAbilitySelect { .. } => {
-            // マップ攻撃 / マップアビリティ: 目標地点に選べるマスを橙、仮決め / カーソル位置を
-            // 狙った効果範囲を赤で塗る。
-            if let Some(t) = map_attack_tiles {
-                for (tiles, color) in [
-                    (&t.targets, "rgba(255,152,0,0.30)"),
-                    (&t.area, "rgba(229,57,53,0.50)"),
-                ] {
-                    ctx.set_fill_style_str(color);
-                    for &(rx, ry) in tiles {
-                        if !in_view(rx, ry) {
-                            continue;
-                        }
-                        let (px, py) = to_screen(rx, ry);
-                        ctx.fill_rect(
-                            px as f64,
-                            py as f64,
-                            f64::from(TILE_SIZE),
-                            f64::from(TILE_SIZE),
-                        );
-                    }
-                }
-            }
-        }
-        ActionMode::LandingSelect { candidates, .. } => {
-            // 発進/分離ユニットの着地候補マスを黄でハイライト (移動範囲内の空きマス)。
-            for (rx, ry) in candidates {
-                if !in_view(rx, ry) {
-                    continue;
-                }
-                let (px, py) = to_screen(rx, ry);
-                ctx.set_fill_style_str("rgba(253,216,53,0.45)");
-                ctx.fill_rect(
-                    px as f64,
-                    py as f64,
-                    f64::from(TILE_SIZE),
-                    f64::from(TILE_SIZE),
-                );
-            }
-        }
     }
 }
 
@@ -1688,205 +1544,12 @@ fn draw_map_view(
     assets: &Assets,
     selected_weapon_idx: usize,
     script_active: bool,
-    action_mode: src_core::ActionMode,
-    battle_anim: Option<&src_core::BattleAnim>,
-    move_anim: Option<&src_core::MoveAnim>,
     status_panel: Option<&src_core::scene::map_view::StatusPanelView>,
 ) {
     let ox = (i64::from(CANVAS_WIDTH) - i64::from(MAP_VIEW_WIDTH)) / 2;
     let oy = (i64::from(CANVAS_HEIGHT) - i64::from(MAP_VIEW_HEIGHT)) / 2;
-    let (sx, sy) = scroll;
-    // タイル座標 → スクリーン x/y
-    let to_screen = |tx: u32, ty: u32| -> (i64, i64) {
-        let dx = i64::from(tx) - i64::from(sx);
-        let dy = i64::from(ty) - i64::from(sy);
-        (
-            ox + dx * i64::from(TILE_SIZE),
-            oy + dy * i64::from(TILE_SIZE),
-        )
-    };
-    let in_view = |tx: u32, ty: u32| -> bool {
-        tx >= sx && tx < sx + VIEW_TILES_X && ty >= sy && ty < sy + VIEW_TILES_Y
-    };
-
-    // タイル描画開始 Y (= MapView 内マップ領域の左上)
-    let grid_top = oy;
-
-    if let Some(map) = database.map.as_ref() {
-        // 可視範囲のみ描画
-        let y_end = (sy + VIEW_TILES_Y).min(map.height);
-        let x_end = (sx + VIEW_TILES_X).min(map.width);
-        for y in sy..y_end {
-            for x in sx..x_end {
-                let cell = map.cell(x, y);
-                let (px, py) = to_screen(x, y);
-                let (_, hints, color, glyph) = database.terrain_display(cell.terrain_id);
-                let tile_img = hints.iter().find_map(|h| assets.find_image(h));
-                if let Some(img) = tile_img {
-                    let _ = ctx.draw_image_with_html_image_element_and_dw_and_dh(
-                        img,
-                        px as f64,
-                        py as f64,
-                        f64::from(TILE_SIZE),
-                        f64::from(TILE_SIZE),
-                    );
-                } else {
-                    ctx.set_fill_style_str(color);
-                    ctx.fill_rect(
-                        px as f64,
-                        py as f64,
-                        f64::from(TILE_SIZE),
-                        f64::from(TILE_SIZE),
-                    );
-                    ctx.set_stroke_style_str("rgba(0,0,0,0.15)");
-                    ctx.set_line_width(1.0);
-                    ctx.stroke_rect(
-                        px as f64 + 0.5,
-                        py as f64 + 0.5,
-                        f64::from(TILE_SIZE) - 1.0,
-                        f64::from(TILE_SIZE) - 1.0,
-                    );
-                    if !glyph.is_empty() {
-                        ctx.set_fill_style_str("rgba(0,0,0,0.55)");
-                        ctx.set_font(&format!("bold 14px {JP_SANS}"));
-                        ctx.set_text_align("center");
-                        ctx.set_text_baseline("middle");
-                        let _ = ctx.fill_text(
-                            glyph,
-                            px as f64 + f64::from(TILE_SIZE) / 2.0,
-                            py as f64 + f64::from(TILE_SIZE) / 2.0,
-                        );
-                    }
-                }
-            }
-        }
-
-        // カーソル位置のユニット → 移動範囲オーバーレイ（可視範囲のみ）。
-        // 移動判定 (try_move_unit_to) と同一の GameDatabase::unit_move_range を使い、
-        // 表示と実移動範囲の食い違い (「形状が変」) を防ぐ。
-        // MoveSelect/AttackSelect 中は draw_action_overlays が専用範囲を描くため、
-        // Browse 時のみ表示し、二重描画による形状崩れを避ける。
-        if let (Some((cx, cy)), src_core::ActionMode::Browse) = (cursor, &action_mode) {
-            let unit = database
-                .units_at(cx, cy)
-                .next()
-                .map(|u| (u.uid.clone(), u.party));
-            if let Some((uid, party)) = unit {
-                let overlay = match party {
-                    src_core::Party::Player => "rgba(33,150,243,0.35)",
-                    src_core::Party::Npc => "rgba(76,175,80,0.35)",
-                    src_core::Party::Enemy => "rgba(229,57,53,0.35)",
-                    src_core::Party::Neutral => "rgba(253,216,53,0.35)",
-                };
-                for (rx, ry) in database.unit_move_range(&uid).into_keys() {
-                    if (rx, ry) == (cx, cy) || !in_view(rx, ry) {
-                        continue;
-                    }
-                    let (px, py) = to_screen(rx, ry);
-                    ctx.set_fill_style_str(overlay);
-                    ctx.fill_rect(
-                        px as f64,
-                        py as f64,
-                        f64::from(TILE_SIZE),
-                        f64::from(TILE_SIZE),
-                    );
-                }
-            }
-        }
-
-        // ユニットチップ（可視範囲のみ）。Escape で退避中のユニットは描画しない。
-        for u in &database.unit_instances {
-            if u.off_map || u.x >= map.width || u.y >= map.height || !in_view(u.x, u.y) {
-                continue;
-            }
-            let (mut px, mut py) = to_screen(u.x, u.y);
-            // 移動スライド演出中の当該ユニットは、経路に沿った補間位置で描く。
-            let sliding = move_anim.is_some_and(|m| m.uid == u.uid);
-            if let Some(m) = move_anim {
-                if m.uid == u.uid {
-                    let (fx, fy) = m.position();
-                    px = ox + ((fx - f64::from(sx)) * f64::from(TILE_SIZE)).round() as i64;
-                    py = oy + ((fy - f64::from(sy)) * f64::from(TILE_SIZE)).round() as i64;
-                }
-            }
-            // 戦闘演出中、攻撃側チップを対象方向へ素早く突き出す (lunge)。格闘は前方へ、
-            // 射撃/ビームはわずかに後方へ (リコイル)。演出前半 (進捗 0..0.4) のみ。
-            // スライド中のユニットには lunge を適用しない。
-            if let Some(anim) = battle_anim.filter(|_| !sliding) {
-                if (u.x, u.y) == anim.attacker && anim.attacker != anim.defender {
-                    let window = (anim.progress() / 0.4).clamp(0.0, 1.0);
-                    if window < 1.0 {
-                        let amt = (window * std::f64::consts::PI).sin();
-                        let dx = f64::from(anim.defender.0) - f64::from(anim.attacker.0);
-                        let dy = f64::from(anim.defender.1) - f64::from(anim.attacker.1);
-                        let len = (dx * dx + dy * dy).sqrt().max(1.0);
-                        let mag = match anim.kind {
-                            src_core::AttackKind::Melee => 0.38 * f64::from(TILE_SIZE),
-                            _ => -0.16 * f64::from(TILE_SIZE),
-                        };
-                        px += (dx / len * amt * mag).round() as i64;
-                        py += (dy / len * amt * mag).round() as i64;
-                    }
-                }
-            }
-            // unit bitmap が assets に登録されていれば画像で描画、無ければチップ。
-            let img = database
-                .unit_by_name(&u.unit_data_name)
-                .and_then(|d| {
-                    if d.bitmap.is_empty() {
-                        None
-                    } else {
-                        assets.find_image(&d.bitmap)
-                    }
-                })
-                .or_else(|| assets.find_image(&u.unit_data_name));
-            if let Some(img) = img {
-                let pad = 2.0;
-                let cell = f64::from(TILE_SIZE) - pad * 2.0;
-                let _ = ctx.draw_image_with_html_image_element_and_dw_and_dh(
-                    img,
-                    px as f64 + pad,
-                    py as f64 + pad,
-                    cell,
-                    cell,
-                );
-                // 勢力色の細枠
-                ctx.set_stroke_style_str(src_core::scene::map_view::party_color(u.party));
-                ctx.set_line_width(2.0);
-                ctx.stroke_rect(px as f64 + pad, py as f64 + pad, cell, cell);
-                // 勢力ラベル (右下に小さく)
-                ctx.set_fill_style_str("rgba(0,0,0,0.7)");
-                ctx.fill_rect(px as f64 + cell - 8.0, py as f64 + cell - 8.0, 12.0, 12.0);
-                ctx.set_fill_style_str("#fff");
-                ctx.set_font(&format!("bold 9px {JP_SANS}"));
-                ctx.set_text_align("center");
-                ctx.set_text_baseline("middle");
-                let _ = ctx.fill_text(
-                    u.party.short_label(),
-                    px as f64 + cell - 2.0,
-                    py as f64 + cell - 2.0,
-                );
-            } else {
-                draw_unit_chip(ctx, px, py, u);
-            }
-        }
-
-        // カーソル（可視範囲のみ）
-        if let Some((cx, cy)) = cursor {
-            if cx < map.width && cy < map.height && in_view(cx, cy) {
-                let (px, py) = to_screen(cx, cy);
-                ctx.set_stroke_style_str("#ffeb3b");
-                ctx.set_line_width(3.0);
-                ctx.stroke_rect(
-                    px as f64 + 1.5,
-                    py as f64 + 1.5,
-                    f64::from(TILE_SIZE) - 3.0,
-                    f64::from(TILE_SIZE) - 3.0,
-                );
-            }
-        }
-
-        // 右側ステータスパネル
+    if database.map.is_some() {
+        // 盤面は表示リスト (`build_map_frame`) で描いた。右側のステータスパネルだけ描く。
         draw_status_panel(
             ctx,
             ox + i64::from(STATUS_PANEL_X),
@@ -1895,13 +1558,11 @@ fn draw_map_view(
             cursor,
             turn,
             stage,
-            (sx, sy),
+            scroll,
             assets,
             selected_weapon_idx,
             status_panel,
         );
-
-        // サイドバーのメッセージボックスは廃止 (メッセージは Talk / 戦闘窓に集約)。
     } else {
         // マップ未ロード時は黒で塗っておく (後段の script_overlay の PaintPicture /
         // PaintString が黒地に乗る前提)。`script_active = false` のときだけ
@@ -1910,7 +1571,7 @@ fn draw_map_view(
         ctx.set_fill_style_str("#000");
         ctx.fill_rect(
             ox as f64,
-            grid_top as f64,
+            oy as f64,
             f64::from(MAP_VIEW_WIDTH),
             f64::from(MAP_VIEW_HEIGHT),
         );
@@ -1922,7 +1583,7 @@ fn draw_map_view(
             let _ = ctx.fill_text(
                 "マップが読み込まれていません",
                 ox as f64 + f64::from(MAP_VIEW_WIDTH) / 2.0,
-                grid_top as f64 + f64::from(MAP_VIEW_HEIGHT) / 2.0,
+                oy as f64 + f64::from(MAP_VIEW_HEIGHT) / 2.0,
             );
         }
     }
@@ -2757,39 +2418,6 @@ fn wrap_text(s: &str, max_chars_per_line: usize) -> Vec<String> {
         out.push(cur);
     }
     out
-}
-
-/// マップタイル上に重ねる小さなユニットチップ。
-/// チップ色は所属勢力、上 1/3 にユニット愛称、下 1/3 に勢力ラベルを表示。
-fn draw_unit_chip(ctx: &CanvasRenderingContext2d, x: i64, y: i64, u: &UnitInstance) {
-    let pad = 3.0;
-    let xf = x as f64 + pad;
-    let yf = y as f64 + pad;
-    let size = f64::from(TILE_SIZE) - pad * 2.0;
-
-    // 角丸風（Canvas2D の rect だけで擬似的に表現: 内側を fill + 外周を stroke）
-    ctx.set_fill_style_str(src_core::scene::map_view::party_color(u.party));
-    ctx.fill_rect(xf, yf, size, size);
-    ctx.set_stroke_style_str("rgba(0,0,0,0.55)");
-    ctx.set_line_width(1.0);
-    ctx.stroke_rect(xf + 0.5, yf + 0.5, size - 1.0, size - 1.0);
-
-    // 上端に薄色の帯
-    ctx.set_fill_style_str("rgba(255,255,255,0.85)");
-    ctx.fill_rect(xf + 1.0, yf + 1.0, size - 2.0, size * 0.4);
-
-    // 愛称（unit_data_name の先頭 4 文字）
-    let label: String = u.unit_data_name.chars().take(4).collect();
-    ctx.set_fill_style_str("#111");
-    ctx.set_font(&format!("bold 9px {JP_SANS}"));
-    ctx.set_text_align("center");
-    ctx.set_text_baseline("middle");
-    let _ = ctx.fill_text(&label, xf + size / 2.0, yf + size * 0.25);
-
-    // 下半は勢力ラベル
-    ctx.set_fill_style_str("#fff");
-    ctx.set_font(&format!("bold 11px {JP_SANS}"));
-    let _ = ctx.fill_text(u.party.short_label(), xf + size / 2.0, yf + size * 0.72);
 }
 
 // ===== Unit list scene =====

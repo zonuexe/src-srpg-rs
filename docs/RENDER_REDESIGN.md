@@ -21,7 +21,22 @@
   - 移行済み: **インターミッション** (`scene::intermission::build_frame`)。旧描画と
     Canvas のピクセルが一致することをブラウザで確認した。
   - まだ入れていないもの: `TextMetrics`（折り返しが要る画面を移すとき＝R3）、
-    640×480 論理画面とレターボックス変換（キャンバスは現状 768×480。R1 で切り替える）。
+    640×480 論理画面とレターボックス変換（キャンバスは現状 768×480。R1b で切り替える）。
+- **R1a（済、2026-12）**: マップ画面の盤面 (地形・移動範囲・行動範囲・ユニット・カーソル) を
+  `scene::map_view::build_map_frame` の表示リストに移した。ステータスパネル・スクリプト描画・
+  戦闘演出・メニューは従来の描画関数が上に重ねる (盤面のフレームは `clear: None`)。
+  - 図形の座標は小数 (`render::Area`)。線を画素の中央に置く `+0.5` やチップの帯の高さ
+    (10.4px) を旧描画と同じに描くため。
+  - `Prim::Image { keys, rect, overlay, fallback }`: 素材名を先頭から引き、見つかれば画像と
+    `overlay`、どれも無ければ `fallback` を描く (読めた画像を知っているのは描画側だけなので、
+    地形の色塗り・ユニットのチップへの切り替えを 1 つの図形で表す)。
+  - 層の順は `MapLower → Ranges → Units → Cursor`。範囲の塗りはユニットの下 (原典も
+    範囲は地形側に塗る)。旧描画は対象選択・マップ攻撃などの範囲と行動済みの暗転を
+    カーソルの上に重ねていたが、範囲はユニットの下、暗転はそのユニットの直後に変えた。
+  - TukabarkSampleScenario01 の味方フェイズ (ブラウズ中、移動範囲表示あり) で、旧描画と
+    Canvas のピクセルが一致することをブラウザで確認した。
+- **R1b（未着手）**: 640×480 論理画面とレターボックス変換、`map_to_pixel` / `pixel_to_map`。
+  ステータスパネルの配置が変わる (見た目が変わる) ので R1a と分けた。
 
 ---
 
@@ -112,7 +127,7 @@ pub fn pixel_to_map(px_xy, view_center) -> (i32, i32);   // 逆変換(入力用)
 
 // frame.rs — Z 層付き表示リスト
 pub enum Layer {  // VB5 の描画順を enum 化。u8 順でソート
-    MapLower, MapUpper, Units, Ranges, Cursor,
+    MapLower, MapUpper, Ranges, Units, Cursor,
     ScriptOverlay, BattleAnim, StatusWindow, Menu, Message, Dialog, Fade,
 }
 pub enum FontPreset { Message, Status, System, BattleAnime }  // SRC.Sharp DrawStringMode 相当

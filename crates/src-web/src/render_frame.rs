@@ -5,56 +5,71 @@ use src_core::render::{Align, Baseline, Prim, RenderFrame};
 use src_core::{CANVAS_HEIGHT, CANVAS_WIDTH};
 use web_sys::CanvasRenderingContext2d;
 
+use crate::assets::Assets;
 use crate::render::JP_SANS;
 
-pub fn execute(ctx: &CanvasRenderingContext2d, frame: &RenderFrame) {
+pub fn execute(ctx: &CanvasRenderingContext2d, assets: &Assets, frame: &RenderFrame) {
     if let Some(color) = frame.clear {
         ctx.set_fill_style_str(color);
         ctx.fill_rect(0.0, 0.0, f64::from(CANVAS_WIDTH), f64::from(CANVAS_HEIGHT));
     }
     for cmd in frame.sorted_cmds() {
-        match &cmd.prim {
-            Prim::FillRect { rect, color } => {
-                ctx.set_fill_style_str(color);
-                ctx.fill_rect(
-                    f64::from(rect.x),
-                    f64::from(rect.y),
-                    f64::from(rect.w),
-                    f64::from(rect.h),
+        draw(ctx, assets, &cmd.prim);
+    }
+}
+
+fn draw(ctx: &CanvasRenderingContext2d, assets: &Assets, prim: &Prim) {
+    match prim {
+        Prim::FillRect { rect, color } => {
+            ctx.set_fill_style_str(color);
+            ctx.fill_rect(rect.x, rect.y, rect.w, rect.h);
+        }
+        Prim::StrokeRect { rect, color, width } => {
+            ctx.set_stroke_style_str(color);
+            ctx.set_line_width(*width);
+            ctx.stroke_rect(rect.x, rect.y, rect.w, rect.h);
+        }
+        Prim::Image {
+            keys,
+            rect,
+            overlay,
+            fallback,
+        } => match keys.iter().find_map(|k| assets.find_image(k)) {
+            Some(img) => {
+                let _ = ctx.draw_image_with_html_image_element_and_dw_and_dh(
+                    img, rect.x, rect.y, rect.w, rect.h,
                 );
+                for p in overlay {
+                    draw(ctx, assets, p);
+                }
             }
-            Prim::StrokeRect { rect, color, width } => {
-                ctx.set_stroke_style_str(color);
-                ctx.set_line_width(*width);
-                ctx.stroke_rect(
-                    f64::from(rect.x),
-                    f64::from(rect.y),
-                    f64::from(rect.w),
-                    f64::from(rect.h),
-                );
+            None => {
+                for p in fallback {
+                    draw(ctx, assets, p);
+                }
             }
-            Prim::Text {
-                x,
-                y,
-                text,
-                font,
-                color,
-                align,
-                baseline,
-            } => {
-                ctx.set_fill_style_str(color);
-                let weight = if font.bold { "bold " } else { "" };
-                ctx.set_font(&format!("{weight}{}px {JP_SANS}", font.size_px));
-                ctx.set_text_align(match align {
-                    Align::Left => "left",
-                    Align::Center => "center",
-                });
-                ctx.set_text_baseline(match baseline {
-                    Baseline::Top => "top",
-                    Baseline::Middle => "middle",
-                });
-                let _ = ctx.fill_text(text, f64::from(*x), f64::from(*y));
-            }
+        },
+        Prim::Text {
+            x,
+            y,
+            text,
+            font,
+            color,
+            align,
+            baseline,
+        } => {
+            ctx.set_fill_style_str(color);
+            let weight = if font.bold { "bold " } else { "" };
+            ctx.set_font(&format!("{weight}{}px {JP_SANS}", font.size_px));
+            ctx.set_text_align(match align {
+                Align::Left => "left",
+                Align::Center => "center",
+            });
+            ctx.set_text_baseline(match baseline {
+                Baseline::Top => "top",
+                Baseline::Middle => "middle",
+            });
+            let _ = ctx.fill_text(text, *x, *y);
         }
     }
 }

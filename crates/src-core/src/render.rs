@@ -18,8 +18,9 @@ pub enum Layer {
     Background,
     MapLower,
     MapUpper,
-    Units,
+    /// 移動範囲・対象マスの塗り。原典どおり地形の上、ユニットの下。
     Ranges,
+    Units,
     Cursor,
     ScriptOverlay,
     BattleAnim,
@@ -52,26 +53,62 @@ pub struct Font {
     pub bold: bool,
 }
 
+/// 図形の矩形 (Canvas の座標。線を画素の中央に置く `+0.5` などのため小数)。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Area {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+impl Area {
+    pub const fn new(x: f64, y: f64, w: f64, h: f64) -> Self {
+        Self { x, y, w, h }
+    }
+}
+
+impl From<Rect> for Area {
+    fn from(r: Rect) -> Self {
+        Self::new(
+            f64::from(r.x),
+            f64::from(r.y),
+            f64::from(r.w),
+            f64::from(r.h),
+        )
+    }
+}
+
 /// 基本図形。色は CSS の色文字列。
 #[derive(Debug, Clone, PartialEq)]
 pub enum Prim {
     FillRect {
-        rect: Rect,
+        rect: Area,
         color: &'static str,
     },
+    /// 矩形の縁を線で描く。線は `rect` の縁を中心に `width` の太さで引く。
     StrokeRect {
-        rect: Rect,
+        rect: Area,
         color: &'static str,
         width: f64,
     },
     Text {
-        x: i32,
-        y: i32,
+        x: f64,
+        y: f64,
         text: String,
         font: Font,
         color: &'static str,
         align: Align,
         baseline: Baseline,
+    },
+    /// 画像を `rect` に引き伸ばして描く。`keys` を先頭から素材名として引き、最初に
+    /// 見つかった画像を使う。見つかれば続けて `overlay` を、どれも無ければ代わりに
+    /// `fallback` を描く (どの画像が読めたかは描画側しか知らないため)。
+    Image {
+        keys: Vec<String>,
+        rect: Area,
+        overlay: Vec<Prim>,
+        fallback: Vec<Prim>,
     },
 }
 
@@ -128,7 +165,7 @@ mod tests {
 
     fn fill(color: &'static str) -> Prim {
         Prim::FillRect {
-            rect: Rect::new(0, 0, 1, 1),
+            rect: Area::new(0.0, 0.0, 1.0, 1.0),
             color,
         }
     }
