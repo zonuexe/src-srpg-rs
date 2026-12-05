@@ -14,7 +14,6 @@ use crate::scene::{configuration, map_view, Scene};
 use crate::GameDatabase;
 use crate::Settings;
 use crate::Turn;
-use crate::{CANVAS_HEIGHT, CANVAS_WIDTH};
 
 /// 4 方向 / 4-direction enum used by `Input::MoveCursor`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -104,13 +104,15 @@ fn exec_explode(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     };
     let (cx, cy) = if xargs.len() >= 3 {
         // 座標は 1 始まり。盤外の値も丸めずに表示位置へ換算する (原典 `ExplodeAnimation`)。
-        let x = coord::axis_from_script(c.long(app, 1).unwrap_or(0)) as f64;
-        let y = coord::axis_from_script(c.long(app, 2).unwrap_or(0)) as f64;
-        // タイル座標から pixel に変換 (1 タイル = 32px)
-        (x * 32.0 + 16.0, y * 32.0 + 16.0)
+        // 原典は `MapToPixelX/Y` で爆発画像の中心をマスの中心に合わせる。
+        let x = coord::axis_from_script(c.long(app, 1).unwrap_or(0));
+        let y = coord::axis_from_script(c.long(app, 2).unwrap_or(0));
+        crate::scene::map_view::map_to_pixel_center(x, y, app.map_scroll())
     } else {
-        // 画面中央 (480/480 既定マップ想定)
-        (240.0, 240.0)
+        // マップウィンドウの中央。
+        let w = f64::from(crate::scene::map_view::MAP_AREA_W);
+        let h = f64::from(crate::scene::map_view::MAP_AREA_H);
+        (w / 2.0, h / 2.0)
     };
     app.script_overlay_mut()
         .push(crate::script_overlay::DrawCmd::SetColor {

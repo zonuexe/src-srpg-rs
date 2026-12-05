@@ -196,25 +196,55 @@ mod tests {
     }
 }
 
-/// シーン座標 (MapView ローカル) からタイル座標を計算。マップ領域外なら `None`。
-pub fn pixel_to_tile(scene_x: i32, scene_y: i32) -> Option<(u32, u32)> {
-    let tile_size = i32::try_from(TILE_SIZE).unwrap_or(1);
-    let area_w = i32::try_from(MAP_AREA_W).unwrap_or(1);
-    let area_h = i32::try_from(MAP_AREA_H).unwrap_or(1);
+/// 盤面座標 (0 始まり) のタイル左上が、マップウィンドウ上で何ピクセル目にあるか。
+/// 原典 `GUI.MapToPixelX/Y` (原典はウィンドウ中央のマス `MapX/MapY` を基準にするが、
+/// 本実装はビュー左上のマス `scroll` を基準にする)。
+///
+/// マップウィンドウの左上はキャンバスの左上と一致する (`MAP_AREA_X/Y` = 0) ので、
+/// 戻り値はそのままキャンバス座標でもある。ビュー外のマスは負や 480 以上を返す。
+/// 引数が符号付きなのは、スクリプトが盤外の座標 (`WX(0)` 等) を渡せるため。
+pub fn map_to_pixel(tx: i64, ty: i64, scroll: (u32, u32)) -> (i64, i64) {
+    let ts = i64::from(TILE_SIZE);
+    (
+        i64::from(MAP_AREA_X) + (tx - i64::from(scroll.0)) * ts,
+        i64::from(MAP_AREA_Y) + (ty - i64::from(scroll.1)) * ts,
+    )
+}
 
-    if scene_x < 0 || scene_y < 0 || scene_x >= area_w || scene_y >= area_h {
+/// [`map_to_pixel`] の小数版。移動スライド中の補間位置 (マスの途中) に使う。
+pub fn map_to_pixel_f(fx: f64, fy: f64, scroll: (u32, u32)) -> (f64, f64) {
+    let ts = f64::from(TILE_SIZE);
+    (
+        f64::from(MAP_AREA_X) + (fx - f64::from(scroll.0)) * ts,
+        f64::from(MAP_AREA_Y) + (fy - f64::from(scroll.1)) * ts,
+    )
+}
+
+/// 盤面座標のタイル中心のピクセル位置 (演出の中心点)。
+pub fn map_to_pixel_center(tx: i64, ty: i64, scroll: (u32, u32)) -> (f64, f64) {
+    let half = f64::from(TILE_SIZE) / 2.0;
+    let (px, py) = map_to_pixel_f(tx as f64, ty as f64, scroll);
+    (px + half, py + half)
+}
+
+/// マップウィンドウ上のピクセル位置にある盤面座標 (0 始まり)。原典 `GUI.PixelToMapX/Y`。
+/// 原典はウィンドウ外の値を端に丸めるが、クリック判定ではウィンドウ外 (右の
+/// ステータス欄など) を盤面と区別したいので `None` を返す。盤面サイズは見ない。
+pub fn pixel_to_map(px: i32, py: i32, scroll: (u32, u32)) -> Option<(u32, u32)> {
+    let lx = i64::from(px) - i64::from(MAP_AREA_X);
+    let ly = i64::from(py) - i64::from(MAP_AREA_Y);
+    if lx < 0 || ly < 0 || lx >= i64::from(MAP_AREA_W) || ly >= i64::from(MAP_AREA_H) {
         return None;
     }
-    let tx = scene_x / tile_size;
-    let ty = scene_y / tile_size;
-    if tx < 0 || ty < 0 {
-        return None;
-    }
-    let (tx, ty) = (tx as u32, ty as u32);
-    if tx >= VIEW_TILES_X || ty >= VIEW_TILES_Y {
-        return None;
-    }
-    Some((tx, ty))
+    let ts = i64::from(TILE_SIZE);
+    let tx = u32::try_from(lx / ts).ok()?;
+    let ty = u32::try_from(ly / ts).ok()?;
+    Some((tx + scroll.0, ty + scroll.1))
+}
+
+/// 盤面座標のマスがマップウィンドウに映っているか。
+pub const fn tile_in_view(tx: u32, ty: u32, scroll: (u32, u32)) -> bool {
+    tx >= scroll.0 && tx < scroll.0 + VIEW_TILES_X && ty >= scroll.1 && ty < scroll.1 + VIEW_TILES_Y
 }
 
 #[cfg(test)]
@@ -222,25 +252,48 @@ mod px_tests {
     use super::*;
 
     #[test]
-    fn pixel_to_tile_corners() {
-        assert_eq!(pixel_to_tile(0, 0), Some((0, 0)));
+    fn pixel_to_map_corners() {
+        assert_eq!(pixel_to_map(0, 0, (0, 0)), Some((0, 0)));
+        let last = (TILE_SIZE * VIEW_TILES_X - 1) as i32;
         assert_eq!(
-            pixel_to_tile(
-                (TILE_SIZE * VIEW_TILES_X - 1) as i32,
-                (TILE_SIZE * VIEW_TILES_Y - 1) as i32
-            ),
+            pixel_to_map(last, last, (0, 0)),
             Some((VIEW_TILES_X - 1, VIEW_TILES_Y - 1))
         );
+        // スクロール分だけ盤面座標がずれる。
+        assert_eq!(pixel_to_map(0, 0, (3, 5)), Some((3, 5)));
     }
 
     #[test]
-    fn pixel_to_tile_outside_returns_none() {
+    fn pixel_to_map_outside_returns_none() {
         // 右パネル領域
-        assert_eq!(pixel_to_tile((MAP_AREA_W + 1) as i32, 10), None);
-        // 下メッセージ領域
-        assert_eq!(pixel_to_tile(10, (MAP_AREA_H + 1) as i32), None);
+        assert_eq!(pixel_to_map((MAP_AREA_W + 1) as i32, 10, (0, 0)), None);
+        // 下端の外
+        assert_eq!(pixel_to_map(10, (MAP_AREA_H + 1) as i32, (0, 0)), None);
         // マイナス
-        assert_eq!(pixel_to_tile(-1, -1), None);
+        assert_eq!(pixel_to_map(-1, -1, (0, 0)), None);
+    }
+
+    #[test]
+    fn map_to_pixel_round_trips_through_pixel_to_map() {
+        let scroll = (4, 7);
+        for ty in scroll.1..scroll.1 + VIEW_TILES_Y {
+            for tx in scroll.0..scroll.0 + VIEW_TILES_X {
+                assert!(tile_in_view(tx, ty, scroll));
+                let (px, py) = map_to_pixel(i64::from(tx), i64::from(ty), scroll);
+                let (cx, cy) = map_to_pixel_center(i64::from(tx), i64::from(ty), scroll);
+                assert_eq!((cx, cy), (px as f64 + 16.0, py as f64 + 16.0));
+                // タイル内のどの画素もそのマスへ戻る。
+                for (dx, dy) in [(0, 0), (31, 0), (0, 31), (31, 31)] {
+                    assert_eq!(
+                        pixel_to_map(px as i32 + dx, py as i32 + dy, scroll),
+                        Some((tx, ty))
+                    );
+                }
+            }
+        }
+        // ビュー外のマスはウィンドウ外のピクセルになる。
+        assert!(!tile_in_view(3, 7, scroll));
+        assert_eq!(map_to_pixel(3, 7, scroll), (-32, 0));
     }
 }
 
@@ -284,18 +337,10 @@ pub fn build_map_frame(
     let map = view.database.map.as_ref()?;
     let db = view.database;
     let tile = f64::from(TILE_SIZE);
-    let ox = (i64::from(crate::CANVAS_WIDTH) - i64::from(MAP_VIEW_WIDTH)) / 2;
-    let oy = (i64::from(crate::CANVAS_HEIGHT) - i64::from(MAP_VIEW_HEIGHT)) / 2;
-    let (sx, sy) = view.scroll;
-    let to_screen = |tx: u32, ty: u32| -> (i64, i64) {
-        (
-            ox + (i64::from(tx) - i64::from(sx)) * i64::from(TILE_SIZE),
-            oy + (i64::from(ty) - i64::from(sy)) * i64::from(TILE_SIZE),
-        )
-    };
-    let in_view = |tx: u32, ty: u32| -> bool {
-        tx >= sx && tx < sx + VIEW_TILES_X && ty >= sy && ty < sy + VIEW_TILES_Y
-    };
+    let scroll = view.scroll;
+    let to_screen =
+        |tx: u32, ty: u32| -> (i64, i64) { map_to_pixel(i64::from(tx), i64::from(ty), scroll) };
+    let in_view = |tx: u32, ty: u32| -> bool { tile_in_view(tx, ty, scroll) };
     let cell_area = |(px, py): (i64, i64)| Area::new(px as f64, py as f64, tile, tile);
     let centered = |x: f64, y: f64, text: &str, size_px: u32, color| Prim::Text {
         x,
@@ -313,8 +358,8 @@ pub fn build_map_frame(
     let mut f = RenderFrame::default();
 
     // 地形。素材の画像が無ければ地形クラスの色と記号で塗る。
-    for y in sy..(sy + VIEW_TILES_Y).min(map.height) {
-        for x in sx..(sx + VIEW_TILES_X).min(map.width) {
+    for y in scroll.1..(scroll.1 + VIEW_TILES_Y).min(map.height) {
+        for x in scroll.0..(scroll.0 + VIEW_TILES_X).min(map.width) {
             let (_, hints, color, glyph) = db.terrain_display(map.cell(x, y).terrain_id);
             let (px, py) = to_screen(x, y);
             let rect = cell_area((px, py));
@@ -423,8 +468,9 @@ pub fn build_map_frame(
         let sliding = view.move_anim.filter(|m| m.uid == u.uid);
         if let Some(m) = sliding {
             let (fx, fy) = m.position();
-            px = ox + ((fx - f64::from(sx)) * tile).round() as i64;
-            py = oy + ((fy - f64::from(sy)) * tile).round() as i64;
+            let (sx, sy) = map_to_pixel_f(fx, fy, scroll);
+            px = sx.round() as i64;
+            py = sy.round() as i64;
         }
         // 戦闘演出の前半 (進捗 0..0.4) は攻撃側を対象へ突き出す。格闘は前方、
         // 射撃・ビームはわずかに後方 (反動)。

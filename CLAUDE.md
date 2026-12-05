@@ -101,7 +101,7 @@ nix --extra-experimental-features 'nix-command flakes' develop --command just <r
 | `combat.rs` | 戦闘予測（命中率・ダメージ計算）とマップ攻撃の効果範囲。App 側の実行は `app/battle.rs` (`strike_preview` / `resolve_strike`) と `app/map_attack.rs` |
 | `movement.rs` | 移動範囲計算（Dijkstra） |
 | `render.rs` | 表示リスト (`RenderFrame`: 層付きの基本図形の列) と `build_frame(&FrameView)`。移行済みのシーン (現状インターミッションと、マップ画面の盤面 = `scene::map_view::build_map_frame`) は src-web の `render_frame.rs` がこれを描く。未移行のシーンは `render.rs` (src-web) の従来の描画関数 |
-| `scene/` | シーン状態 (`Scene`)・レイアウト・ヒットテスト・ビューモデル (型と、盤面から組み立てる `build_status_detail` / `reaction_window_data` / `weapon_select_window_data`)。src-web はこれを描くだけ |
+| `scene/` | シーン状態 (`Scene`)・レイアウト・ヒットテスト・ビューモデル (型と、盤面から組み立てる `build_status_detail` / `reaction_window_data` / `weapon_select_window_data`)。src-web はこれを描くだけ。座標系 (クライアント → 論理画面 → シーン → 盤面) の変換は `scene::screen` の文書に一覧があり、各変換は 1 か所 (`client_to_logical` / `Scene::origin` / `map_view::map_to_pixel`・`pixel_to_map`) にだけ置く |
 | `turn.rs` | ターン / フェーズ管理 |
 | `stage.rs` | ステージ進行状態（Briefing / Sortie / Battle / Victory） |
 | `dialog.rs` | 対話 UI（Talk / Confirm / Input / Menu） |

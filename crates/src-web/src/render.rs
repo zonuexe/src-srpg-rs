@@ -11,8 +11,8 @@ use src_core::scene::configuration::{
 };
 use src_core::scene::frame::FrameView;
 use src_core::scene::map_view::{
-    MAP_VIEW_HEIGHT, MAP_VIEW_WIDTH, STATUS_PANEL_H, STATUS_PANEL_WIDTH, STATUS_PANEL_X,
-    STATUS_PANEL_Y, TILE_SIZE, VIEW_TILES_X,
+    MAP_AREA_H, MAP_AREA_W, MAP_AREA_X, MAP_AREA_Y, MAP_VIEW_HEIGHT, MAP_VIEW_WIDTH,
+    STATUS_PANEL_H, STATUS_PANEL_WIDTH, STATUS_PANEL_X, STATUS_PANEL_Y, TILE_SIZE,
 };
 use src_core::scene::pilot_list::{
     self as plist, COLUMNS as PL_COLUMNS, HEADER_TOP, PILOT_LIST_HEIGHT, PILOT_LIST_WIDTH,
@@ -207,10 +207,14 @@ fn draw_script_overlay(
     let ctx: &CanvasRenderingContext2d = layer.as_ref().map_or(out, |(_, c)| c);
     // 原典の描画先はマップウィンドウ (480×480)。はみ出した分 (画面外から滑り込む
     // 文字列など) は右のステータス欄に描かない。
-    let window = f64::from(TILE_SIZE * VIEW_TILES_X);
     ctx.save();
     ctx.begin_path();
-    ctx.rect(0.0, 0.0, window, window);
+    ctx.rect(
+        f64::from(MAP_AREA_X),
+        f64::from(MAP_AREA_Y),
+        f64::from(MAP_AREA_W),
+        f64::from(MAP_AREA_H),
+    );
     ctx.clip();
     // ペン状態は overlay の永続フィールドから seed する。SRC の ObjColor/ObjFillStyle/
     // ObjFillColor/ObjDrawWidth は ClearPicture を跨いで保持されるため、毎フレーム
@@ -842,18 +846,10 @@ fn draw_battle_anim(
     assets: &Assets,
 ) {
     use src_core::AttackKind;
-    let (sx, sy) = scroll;
-    let ox = (i64::from(CANVAS_WIDTH) - i64::from(MAP_VIEW_WIDTH)) / 2;
-    let oy = (i64::from(CANVAS_HEIGHT) - i64::from(MAP_VIEW_HEIGHT)) / 2;
     let ts = f64::from(TILE_SIZE);
     // タイル中心のスクリーン座標。
-    let center = |tx: u32, ty: u32| -> (f64, f64) {
-        let dx = (i64::from(tx) - i64::from(sx)) as f64;
-        let dy = (i64::from(ty) - i64::from(sy)) as f64;
-        (
-            ox as f64 + dx * ts + ts / 2.0,
-            oy as f64 + dy * ts + ts / 2.0,
-        )
+    let center = |tx: u32, ty: u32| {
+        src_core::scene::map_view::map_to_pixel_center(i64::from(tx), i64::from(ty), scroll)
     };
     let p = anim.progress();
     let (dcx, dcy) = center(anim.defender.0, anim.defender.1);
@@ -1546,8 +1542,7 @@ fn draw_map_view(
     script_active: bool,
     status_panel: Option<&src_core::scene::map_view::StatusPanelView>,
 ) {
-    let ox = (i64::from(CANVAS_WIDTH) - i64::from(MAP_VIEW_WIDTH)) / 2;
-    let oy = (i64::from(CANVAS_HEIGHT) - i64::from(MAP_VIEW_HEIGHT)) / 2;
+    let (ox, oy) = scene_origin(Scene::MapView);
     if database.map.is_some() {
         // 盤面は表示リスト (`build_map_frame`) で描いた。右側のステータスパネルだけ描く。
         draw_status_panel(
@@ -1589,13 +1584,18 @@ fn draw_map_view(
     }
 }
 
+/// シーン左上の論理画面上の位置 (`Scene::origin` の i64 版)。
+fn scene_origin(scene: Scene) -> (i64, i64) {
+    let (x, y) = scene.origin();
+    (i64::from(x), i64::from(y))
+}
+
 // ===== Title scene =====
 
 /// タイトル画面描画 / Draw the title screen.
 fn draw_title(ctx: &CanvasRenderingContext2d, assets: &Assets) {
     let layout = TitleLayout::original();
-    let offset_x = (i64::from(CANVAS_WIDTH) - i64::from(TITLE_WIDTH)) / 2;
-    let offset_y = (i64::from(CANVAS_HEIGHT) - i64::from(TITLE_HEIGHT)) / 2;
+    let (offset_x, offset_y) = scene_origin(Scene::Title);
 
     // タイトル本体の背景 (VB5 BUTTONFACE 相当)
     ctx.set_fill_style_str("#c0c0c0");
@@ -1699,8 +1699,7 @@ fn draw_title(ctx: &CanvasRenderingContext2d, assets: &Assets) {
 
 fn draw_configuration(ctx: &CanvasRenderingContext2d, settings: &Settings) {
     let layout = ConfigurationLayout::original();
-    let offset_x = (i64::from(CANVAS_WIDTH) - i64::from(CONFIG_WIDTH)) / 2;
-    let offset_y = (i64::from(CANVAS_HEIGHT) - i64::from(CONFIG_HEIGHT)) / 2;
+    let (offset_x, offset_y) = scene_origin(Scene::Configuration);
 
     // ダイアログ本体の枠 + タイトルバー風の描画
     draw_vb6_dialog(
@@ -1787,8 +1786,7 @@ fn draw_configuration(ctx: &CanvasRenderingContext2d, settings: &Settings) {
 // ===== Pilot list scene =====
 
 fn draw_pilot_list(ctx: &CanvasRenderingContext2d, database: &GameDatabase, assets: &Assets) {
-    let ox = (i64::from(CANVAS_WIDTH) - i64::from(PILOT_LIST_WIDTH)) / 2;
-    let oy = (i64::from(CANVAS_HEIGHT) - i64::from(PILOT_LIST_HEIGHT)) / 2;
+    let (ox, oy) = scene_origin(Scene::PilotList);
 
     // 背景
     ctx.set_fill_style_str("#f4f4ec");
@@ -2423,8 +2421,7 @@ fn wrap_text(s: &str, max_chars_per_line: usize) -> Vec<String> {
 // ===== Unit list scene =====
 
 fn draw_unit_list(ctx: &CanvasRenderingContext2d, database: &GameDatabase, assets: &Assets) {
-    let ox = (i64::from(CANVAS_WIDTH) - i64::from(UNIT_LIST_WIDTH)) / 2;
-    let oy = (i64::from(CANVAS_HEIGHT) - i64::from(UNIT_LIST_HEIGHT)) / 2;
+    let (ox, oy) = scene_origin(Scene::UnitList);
 
     // 背景 + 外枠
     ctx.set_fill_style_str("#eef4f8");
@@ -2602,8 +2599,7 @@ fn draw_unit_detail(
     detail: Option<&StatusDetail>,
     assets: &Assets,
 ) {
-    let ox = (i64::from(CANVAS_WIDTH) - i64::from(UNIT_DETAIL_WIDTH)) / 2;
-    let oy = (i64::from(CANVAS_HEIGHT) - i64::from(UNIT_DETAIL_HEIGHT)) / 2;
+    let (ox, oy) = scene_origin(Scene::UnitDetail);
     let w = f64::from(UNIT_DETAIL_WIDTH);
     let h = f64::from(UNIT_DETAIL_HEIGHT);
 

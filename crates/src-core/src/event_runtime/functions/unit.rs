@@ -371,30 +371,25 @@ fn fn_count_item(app: &mut App, c: &FnCall) -> Option<String> {
 
 fn fn_wx(app: &mut App, c: &FnCall) -> Option<String> {
     let FnCall { name, args, .. } = *c;
-    // `WX(unit_or_x)` / `WY(unit_or_y)` — マップウィンドウ上の表示座標。
-    // 1 タイル = 32 px (本実装の `render.rs` 基準。SRC.NET は 24~32 可変
-    // だが、現フロントエンドの規約 32 px に揃える)。
-    // 引数が数値ならその座標 (1 始まり) のタイル左上、ユニット指定ならユニット位置の
-    // タイル左上。SRC 仕様の「画面表示左上隅」は本実装で「タイル左上」と一致する。
-    const TILE_PX: i64 = 32;
+    // `WX(unit_or_x)` / `WY(unit_or_y)` — マップウィンドウ上の表示座標 (マスの左上)。
+    // 原典 `GUI.MapToPixelX/Y` と同じく、いまのスクロール位置を反映する。
+    // 引数が数値ならその座標 (1 始まり)、`目標地点` なら選択地点、ほかはユニット位置。
     let arg = args.first()?.to_string();
     let arg = arg.trim();
-    // 数値解釈優先
-    if let Ok(n) = arg.parse::<i64>() {
-        return Some((coord::axis_from_script(n) * TILE_PX).to_string());
-    }
-    // 目標地点 (原典 `SelectedX` / `SelectedY`)
-    if arg == "目標地点" {
+    let tile = if let Ok(n) = arg.parse::<i64>() {
+        let t = coord::axis_from_script(n);
+        Some((t, t))
+    } else if arg == "目標地点" {
         let (x, y) = app.selected_point().unwrap_or_default();
-        let pos = if name == "WX" { x } else { y };
-        return Some((i64::from(pos) * TILE_PX).to_string());
-    }
-    // ユニット参照
-    if let Some(u) = find_unit(app, arg) {
-        let pos = if name == "WX" { u.x } else { u.y };
-        return Some((i64::from(pos) * TILE_PX).to_string());
-    }
-    Some("0".to_string())
+        Some((i64::from(x), i64::from(y)))
+    } else {
+        find_unit(app, arg).map(|u| (i64::from(u.x), i64::from(u.y)))
+    };
+    let Some((tx, ty)) = tile else {
+        return Some("0".to_string());
+    };
+    let (px, py) = crate::scene::map_view::map_to_pixel(tx, ty, app.map_scroll());
+    Some(if name == "WX" { px } else { py }.to_string())
 }
 
 fn fn_unit_id(app: &mut App, c: &FnCall) -> Option<String> {

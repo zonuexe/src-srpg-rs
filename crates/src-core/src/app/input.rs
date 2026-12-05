@@ -512,11 +512,8 @@ impl App {
 
     /// canvas-local 座標でクリックを処理。
     pub(super) fn handle_click(&mut self, x: i32, y: i32) -> bool {
-        let (sw, sh) = self.scene().size();
-        let ox = (CANVAS_WIDTH as i32 - sw as i32) / 2;
-        let oy = (CANVAS_HEIGHT as i32 - sh as i32) / 2;
-        let lx = x - ox;
-        let ly = y - oy;
+        let (ox, oy) = self.scene().origin();
+        let (lx, ly) = (x - ox, y - oy);
 
         match self.scene() {
             Scene::Title => {
@@ -559,8 +556,8 @@ impl App {
     ///   そのユニットの移動範囲内の空マスなら、ユニットを移動。
     /// - そうでなければカーソルを移動。
     ///
-    /// 入力 `(lx, ly)` は MapView 内のローカル座標。ビューポート相対の
-    /// タイル位置に変換した後、`map_scroll` を足してマップ絶対座標にする。
+    /// 入力 `(lx, ly)` は MapView 内のローカル座標。`map_view::pixel_to_map` で
+    /// 盤面座標にする。
     pub(super) fn handle_click_map_view(
         &mut self,
         abs_x: i32,
@@ -606,10 +603,9 @@ impl App {
             }
         }
 
-        let Some((vtx, vty)) = map_view::pixel_to_tile(lx, ly) else {
+        let Some(target) = map_view::pixel_to_map(lx, ly, self.map_scroll) else {
             return false;
         };
-        let target = (vtx + self.map_scroll.0, vty + self.map_scroll.1);
         if let Some(map) = self.database.map.as_ref() {
             if target.0 >= map.width || target.1 >= map.height {
                 return false;

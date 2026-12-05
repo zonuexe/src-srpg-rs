@@ -74,6 +74,28 @@ fn x_y_functions_return_one_based_coordinates() {
 }
 
 #[test]
+fn wx_and_explode_follow_the_map_scroll() {
+    // 原典 `WX` / `WY` / `Explode` は `GUI.MapToPixelX/Y` を通すので、マップが
+    // スクロールしていればその分ずれる (盤外のマスは負の座標)。
+    // `Center 20 20` で 30x30 マップのビュー左上は内部 (12,12)。
+    let app = run("MapSize 30 30\n\
+         Create 味方 試作機 0 テスト 1 16 10\n\
+         Center 20 20\n\
+         Set wx WX(テスト)\n\
+         Set wy WY(テスト)\n\
+         Explode L 16 16\n");
+    assert_eq!(app.map_scroll(), (12, 12));
+    assert_eq!(app.script_var("wx"), "96");
+    assert_eq!(app.script_var("wy"), "-96");
+    // 爆発はマス (内部 15,15) の中心 = (3*32+16) を中心に描く (L = 半径 32)。
+    let rect = app.script_overlay().cmds.iter().find_map(|c| match c {
+        src_core::script_overlay::DrawCmd::FillRect { x, y, w, h } => Some((*x, *y, *w, *h)),
+        _ => None,
+    });
+    assert_eq!(rect, Some((80.0, 80.0, 64.0, 64.0)));
+}
+
+#[test]
 fn create_then_x_round_trips() {
     // `Create … (X(a) + 1) Y(a)` で隣に置くイディオムが原典どおり動く。
     let app = run("MapSize 10 10\n\
