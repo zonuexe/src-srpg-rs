@@ -74,33 +74,27 @@ pub fn build_frame(items: &[String], cursor: usize) -> crate::render::RenderFram
     f.push(
         Layer::Background,
         Prim::FillRect {
-            rect: Rect::new(0, 0, w, h),
+            rect: Rect::new(0, 0, w, h).into(),
             color: "#16213a",
         },
     );
     let text = |x: i32, y: i32, s: &str, font: Font, color, align, baseline| Prim::Text {
-        x,
-        y,
+        x: f64::from(x),
+        y: f64::from(y),
         text: s.to_string(),
         font,
         color,
         align,
         baseline,
     };
-    let item_font = Font {
-        size_px: 18,
-        bold: false,
-    };
+    let item_font = Font::new(18, false);
     f.push(
         Layer::Menu,
         text(
             cx,
             24,
             TITLE_LABEL,
-            Font {
-                size_px: 28,
-                bold: true,
-            },
+            Font::new(28, true),
             "#fff176",
             Align::Center,
             Baseline::Top,
@@ -112,10 +106,7 @@ pub fn build_frame(items: &[String], cursor: usize) -> crate::render::RenderFram
             cx,
             60,
             "矢印キー / クリックで選択、Enter で決定",
-            Font {
-                size_px: 14,
-                bold: false,
-            },
+            Font::new(14, false),
             "#aab",
             Align::Center,
             Baseline::Top,
@@ -149,14 +140,14 @@ pub fn build_frame(items: &[String], cursor: usize) -> crate::render::RenderFram
         f.push(
             Layer::Menu,
             Prim::FillRect {
-                rect: r,
+                rect: r.into(),
                 color: if selected { "#3b4a78" } else { "#22304d" },
             },
         );
         f.push(
             Layer::Menu,
             Prim::StrokeRect {
-                rect: r,
+                rect: r.into(),
                 color: if selected { "#fff176" } else { "#4a5b8a" },
                 width: if selected { 2.0 } else { 1.0 },
             },
@@ -209,7 +200,7 @@ mod tests {
         use crate::render::Prim;
         let items = ["改造".to_string(), NEXT_STAGE_LABEL.to_string()];
         let frame = build_frame(&items, 1);
-        let fills: Vec<(Rect, &str)> = frame
+        let fills: Vec<(crate::render::Area, &str)> = frame
             .sorted_cmds()
             .iter()
             .filter_map(|c| match &c.prim {
@@ -219,15 +210,15 @@ mod tests {
             .collect();
         // 背景 + 項目 2 つ。選択中 (1 番) だけ明るい色。
         assert_eq!(fills.len(), 3);
-        assert_eq!(fills[1], (item_rect(0), "#22304d"));
-        assert_eq!(fills[2], (item_rect(1), "#3b4a78"));
+        assert_eq!(fills[1], (item_rect(0).into(), "#22304d"));
+        assert_eq!(fills[2], (item_rect(1).into(), "#3b4a78"));
         // 項目のラベルは枠の左から 16px、縦中央。
         assert!(frame.sorted_cmds().iter().any(|c| matches!(
             &c.prim,
             Prim::Text { text, x, y, .. }
                 if text == NEXT_STAGE_LABEL
-                    && *x == item_rect(1).x + 16
-                    && *y == item_rect(1).y + (ITEM_HEIGHT / 2) as i32
+                    && *x == f64::from(item_rect(1).x + 16)
+                    && *y == f64::from(item_rect(1).y + (ITEM_HEIGHT / 2) as i32)
         )));
     }
 
@@ -283,10 +274,13 @@ mod tests {
                 })
                 .unwrap_or_else(|| panic!("cursor {cursor} の項目が描かれていない"));
             assert!(
-                y < INTERMISSION_HEIGHT as i32,
+                y < f64::from(INTERMISSION_HEIGHT),
                 "cursor {cursor} が画面外 (y={y})"
             );
-            assert_eq!(hit_item(x, y, items.len(), cursor), Some(cursor));
+            assert_eq!(
+                hit_item(x as i32, y as i32, items.len(), cursor),
+                Some(cursor)
+            );
         }
         // 先頭では下に、末尾では上に隠れた項目の矢印が出る。
         let has = |cursor: usize, mark: &str| {

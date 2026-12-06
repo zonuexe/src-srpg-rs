@@ -10,6 +10,7 @@
 
 pub mod command_menu;
 pub mod configuration;
+pub mod data_list;
 pub mod dialog;
 pub mod frame;
 pub mod intermission;
@@ -18,9 +19,12 @@ pub mod title;
 pub mod map_view;
 pub mod pilot_list;
 pub mod reaction;
+pub mod screen;
+pub mod status_panel;
 pub mod unit_detail;
 pub mod unit_list;
 pub mod weapon_select;
+pub mod widgets;
 
 /// シーンの外側 (レターボックス) の塗り色。
 pub const LETTERBOX_COLOR: &str = "#2a2a30";
@@ -69,5 +73,15 @@ impl Scene {
             ),
             Scene::MapView => (map_view::MAP_VIEW_WIDTH, map_view::MAP_VIEW_HEIGHT),
         }
+    }
+
+    /// シーン左上の論理画面上の位置。シーンは論理画面の中央に置き、外側は
+    /// レターボックス ([`LETTERBOX_COLOR`])。シーン座標 = 論理画面座標 − これ。
+    pub const fn origin(self) -> (i32, i32) {
+        let (w, h) = self.size();
+        (
+            (crate::CANVAS_WIDTH as i32 - w as i32) / 2,
+            (crate::CANVAS_HEIGHT as i32 - h as i32) / 2,
+        )
     }
 }

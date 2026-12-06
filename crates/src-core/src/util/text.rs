@@ -465,3 +465,100 @@ mod tests {
         assert!(like_match("a", "[a-c]"));
     }
 }
+
+/// 表示幅で折り返す (全角 = 2 桁、ASCII = 1 桁。累積が `max_columns` 以上になった
+/// 文字の直後で改行し、`\n` でも改行する)。描画の折り返しと、その行に合わせる
+/// クリック判定が同じ規則を使うための唯一の実装。文字の実測幅は見ない。
+pub fn wrap_columns(s: &str, max_columns: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut n = 0;
+    for ch in s.chars() {
+        if ch == '\n' {
+            out.push(std::mem::take(&mut cur));
+            n = 0;
+            continue;
+        }
+        cur.push(ch);
+        n += if ch.is_ascii() { 1 } else { 2 };
+        if n >= max_columns {
+            out.push(std::mem::take(&mut cur));
+            n = 0;
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// 項目を ` / ` で繋いで並べ、繋ぐと表示幅 ([`str_display_width`]) が `max_columns` を
+/// 超える項目の手前で改行する。`max_lines` 行を超える分は捨て、捨てたかどうかを
+/// 2 番目の値で返す (1 項目がそれだけで幅を超えるときは折らずにその行に置く)。
+pub fn wrap_items(items: &[String], max_columns: usize, max_lines: usize) -> (Vec<String>, bool) {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for it in items {
+        let candidate = if line.is_empty() {
+            it.clone()
+        } else {
+            format!("{line} / {it}")
+        };
+        if str_display_width(&candidate) > max_columns && !line.is_empty() {
+            lines.push(std::mem::replace(&mut line, it.clone()));
+            if lines.len() >= max_lines {
+                return (lines, true);
+            }
+        } else {
+            line = candidate;
+        }
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    (lines, false)
+}
+
+#[cfg(test)]
+mod wrap_tests {
+    use super::{wrap_columns, wrap_items};
+
+    #[test]
+    fn wrap_columns_counts_fullwidth_as_two() {
+        assert!(wrap_columns("", 36).is_empty());
+        assert_eq!(wrap_columns("短い", 36), vec!["短い"]);
+        // 全角 18 文字 = 36 桁 → ちょうど 1 行 (>= 36 で改行)。
+        assert_eq!(wrap_columns(&"あ".repeat(18), 36).len(), 1);
+        assert_eq!(wrap_columns(&"あ".repeat(19), 36).len(), 2);
+        assert_eq!(wrap_columns("a\nb", 36), vec!["a", "b"]);
+        // 改行だけの行も 1 行。
+        assert_eq!(wrap_columns("\n", 36), vec![""]);
+    }
+
+    #[test]
+    fn wrap_items_breaks_between_items() {
+        let items: Vec<String> = ["集中", "根性", "熱血", "忍耐"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        // "集中 / 根性" = 11 桁。
+        assert_eq!(
+            wrap_items(&items, 11, 3),
+            (
+                vec!["集中 / 根性".to_string(), "熱血 / 忍耐".to_string()],
+                false
+            )
+        );
+        // 2 行目に入りきらない分は捨てる。
+        assert_eq!(
+            wrap_items(&items, 4, 2),
+            (vec!["集中".to_string(), "根性".to_string()], true)
+        );
+        // 1 項目が幅を超えても折らない。
+        assert_eq!(
+            wrap_items(&items[..1], 2, 2),
+            (vec!["集中".to_string()], false)
+        );
+        assert_eq!(wrap_items(&[], 10, 2), (vec![], false));
+    }
+}

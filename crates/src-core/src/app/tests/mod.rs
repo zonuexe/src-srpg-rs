@@ -4,9 +4,7 @@ use super::*;
 use crate::scene::configuration::{ConfigurationLayout, TITLE_BAR_HEIGHT};
 
 fn click(app: &mut App, scene_x: i32, scene_y: i32) -> bool {
-    let (sw, sh) = app.scene().size();
-    let ox = (CANVAS_WIDTH as i32 - sw as i32) / 2;
-    let oy = (CANVAS_HEIGHT as i32 - sh as i32) / 2;
+    let (ox, oy) = app.scene().origin();
     app.handle_input(Input::ClickAt {
         x: ox + scene_x,
         y: oy + scene_y,
@@ -542,6 +540,7 @@ mod input;
 mod intermission;
 mod map_attack;
 mod misc;
+mod render;
 mod spirit;
 mod stage_flow;
 mod status_effects;

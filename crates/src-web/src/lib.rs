@@ -544,15 +544,13 @@ fn install_input_handlers(
     Ok(())
 }
 
-/// canvas の表示サイズ (CSS px) と論理解像度のスケール差を吸収して
-/// canvas-local 整数座標を返す。
+/// マウスイベントの位置を論理画面の座標にする (`scene::screen::client_to_logical`)。
 fn canvas_local(canvas: &HtmlCanvasElement, e: &MouseEvent) -> (i32, i32) {
     let rect = canvas.get_bounding_client_rect();
-    let scale_x = f64::from(canvas.width()) / rect.width().max(1.0);
-    let scale_y = f64::from(canvas.height()) / rect.height().max(1.0);
-    let x = ((f64::from(e.client_x()) - rect.left()) * scale_x).round() as i32;
-    let y = ((f64::from(e.client_y()) - rect.top()) * scale_y).round() as i32;
-    (x, y)
+    src_core::scene::screen::client_to_logical(
+        (f64::from(e.client_x()), f64::from(e.client_y())),
+        (rect.left(), rect.top(), rect.width(), rect.height()),
+    )
 }
 
 /// `<input id=src-file>` の change を捕まえてアーカイブ / 単独ファイルを読込。

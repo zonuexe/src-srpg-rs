@@ -1,60 +1,145 @@
 //! core の表示リスト (`src_core::render::RenderFrame`) を Canvas に描く。
 //! 座標・色・文字の配置は core が決めるので、ここは図形を順に描くだけ。
 
-use src_core::render::{Align, Baseline, Prim, RenderFrame};
+use src_core::render::{Align, Baseline, FontFamily, Prim, RenderFrame};
 use src_core::{CANVAS_HEIGHT, CANVAS_WIDTH};
 use web_sys::CanvasRenderingContext2d;
 
+use crate::assets::Assets;
 use crate::render::JP_SANS;
 
-pub fn execute(ctx: &CanvasRenderingContext2d, frame: &RenderFrame) {
+pub fn execute(ctx: &CanvasRenderingContext2d, assets: &Assets, frame: &RenderFrame) {
     if let Some(color) = frame.clear {
         ctx.set_fill_style_str(color);
         ctx.fill_rect(0.0, 0.0, f64::from(CANVAS_WIDTH), f64::from(CANVAS_HEIGHT));
     }
     for cmd in frame.sorted_cmds() {
-        match &cmd.prim {
-            Prim::FillRect { rect, color } => {
-                ctx.set_fill_style_str(color);
-                ctx.fill_rect(
-                    f64::from(rect.x),
-                    f64::from(rect.y),
-                    f64::from(rect.w),
-                    f64::from(rect.h),
+        draw(ctx, assets, &cmd.prim);
+    }
+}
+
+/// 層を持たない図形列 (core の部品が返すもの) をそのまま順に描く。
+pub fn draw_prims(ctx: &CanvasRenderingContext2d, assets: &Assets, prims: &[Prim]) {
+    for p in prims {
+        draw(ctx, assets, p);
+    }
+}
+
+fn draw(ctx: &CanvasRenderingContext2d, assets: &Assets, prim: &Prim) {
+    match prim {
+        Prim::FillRect { rect, color } => {
+            ctx.set_fill_style_str(color);
+            ctx.fill_rect(rect.x, rect.y, rect.w, rect.h);
+        }
+        Prim::StrokeRect { rect, color, width } => {
+            ctx.set_stroke_style_str(color);
+            ctx.set_line_width(*width);
+            ctx.stroke_rect(rect.x, rect.y, rect.w, rect.h);
+        }
+        Prim::FillPolygon { points, color } => {
+            let Some((&(x0, y0), rest)) = points.split_first() else {
+                return;
+            };
+            ctx.set_fill_style_str(color);
+            ctx.begin_path();
+            ctx.move_to(x0, y0);
+            for &(x, y) in rest {
+                ctx.line_to(x, y);
+            }
+            ctx.close_path();
+            ctx.fill();
+        }
+        Prim::StrokeDashedRect {
+            rect,
+            color,
+            width,
+            dash,
+        } => {
+            ctx.set_stroke_style_str(color);
+            ctx.set_line_width(*width);
+            let pattern = js_sys::Array::of2(&dash.0.into(), &dash.1.into());
+            ctx.set_line_dash(&pattern.into()).ok();
+            ctx.stroke_rect(rect.x, rect.y, rect.w, rect.h);
+            ctx.set_line_dash(&js_sys::Array::new().into()).ok();
+        }
+        Prim::Polyline {
+            points,
+            color,
+            width,
+        } => {
+            let Some((&(x0, y0), rest)) = points.split_first() else {
+                return;
+            };
+            ctx.set_stroke_style_str(color);
+            ctx.set_line_width(*width);
+            ctx.begin_path();
+            ctx.move_to(x0, y0);
+            for &(x, y) in rest {
+                ctx.line_to(x, y);
+            }
+            ctx.stroke();
+        }
+        Prim::Clip { rect, prims } => {
+            ctx.save();
+            ctx.begin_path();
+            ctx.rect(rect.x, rect.y, rect.w, rect.h);
+            ctx.clip();
+            for p in prims {
+                draw(ctx, assets, p);
+            }
+            ctx.restore();
+        }
+        Prim::Image {
+            keys,
+            rect,
+            overlay,
+            fallback,
+        } => match keys.iter().find_map(|k| assets.find_image(k)) {
+            Some(img) => {
+                let _ = ctx.draw_image_with_html_image_element_and_dw_and_dh(
+                    img, rect.x, rect.y, rect.w, rect.h,
                 );
+                for p in overlay {
+                    draw(ctx, assets, p);
+                }
             }
-            Prim::StrokeRect { rect, color, width } => {
-                ctx.set_stroke_style_str(color);
-                ctx.set_line_width(*width);
-                ctx.stroke_rect(
-                    f64::from(rect.x),
-                    f64::from(rect.y),
-                    f64::from(rect.w),
-                    f64::from(rect.h),
-                );
+            None => {
+                for p in fallback {
+                    draw(ctx, assets, p);
+                }
             }
-            Prim::Text {
-                x,
-                y,
-                text,
-                font,
-                color,
-                align,
-                baseline,
-            } => {
-                ctx.set_fill_style_str(color);
-                let weight = if font.bold { "bold " } else { "" };
-                ctx.set_font(&format!("{weight}{}px {JP_SANS}", font.size_px));
-                ctx.set_text_align(match align {
-                    Align::Left => "left",
-                    Align::Center => "center",
-                });
-                ctx.set_text_baseline(match baseline {
-                    Baseline::Top => "top",
-                    Baseline::Middle => "middle",
-                });
-                let _ = ctx.fill_text(text, f64::from(*x), f64::from(*y));
-            }
+        },
+        Prim::Text {
+            x,
+            y,
+            text,
+            font,
+            color,
+            align,
+            baseline,
+        } => {
+            ctx.set_fill_style_str(color);
+            let style = if font.italic { "italic " } else { "" };
+            let weight = if font.bold { "bold " } else { "" };
+            let family = match font.family {
+                FontFamily::Ui => JP_SANS,
+                FontFamily::Serif => "'Times New Roman', serif",
+                FontFamily::Sans => "sans-serif",
+                FontFamily::Mono => "monospace",
+            };
+            ctx.set_font(&format!("{style}{weight}{}px {family}", font.size_px));
+            ctx.set_text_align(match align {
+                Align::Left => "left",
+                Align::Center => "center",
+                Align::Right => "right",
+            });
+            ctx.set_text_baseline(match baseline {
+                Baseline::Top => "top",
+                Baseline::Middle => "middle",
+                Baseline::Bottom => "bottom",
+                Baseline::Alphabetic => "alphabetic",
+            });
+            let _ = ctx.fill_text(text, *x, *y);
         }
     }
 }

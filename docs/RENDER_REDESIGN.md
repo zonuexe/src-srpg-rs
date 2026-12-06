@@ -21,7 +21,93 @@
   - 移行済み: **インターミッション** (`scene::intermission::build_frame`)。旧描画と
     Canvas のピクセルが一致することをブラウザで確認した。
   - まだ入れていないもの: `TextMetrics`（折り返しが要る画面を移すとき＝R3）、
-    640×480 論理画面とレターボックス変換（キャンバスは現状 768×480。R1 で切り替える）。
+    640×480 論理画面への切り替え（見送り。R1b を参照）。
+- **R1a（済、2026-12）**: マップ画面の盤面 (地形・移動範囲・行動範囲・ユニット・カーソル) を
+  `scene::map_view::build_map_frame` の表示リストに移した。ステータスパネル・スクリプト描画・
+  戦闘演出・メニューは従来の描画関数が上に重ねる (盤面のフレームは `clear: None`)。
+  - 図形の座標は小数 (`render::Area`)。線を画素の中央に置く `+0.5` やチップの帯の高さ
+    (10.4px) を旧描画と同じに描くため。
+  - `Prim::Image { keys, rect, overlay, fallback }`: 素材名を先頭から引き、見つかれば画像と
+    `overlay`、どれも無ければ `fallback` を描く (読めた画像を知っているのは描画側だけなので、
+    地形の色塗り・ユニットのチップへの切り替えを 1 つの図形で表す)。
+  - 層の順は `MapLower → Ranges → Units → Cursor`。範囲の塗りはユニットの下 (原典も
+    範囲は地形側に塗る)。旧描画は対象選択・マップ攻撃などの範囲と行動済みの暗転を
+    カーソルの上に重ねていたが、範囲はユニットの下、暗転はそのユニットの直後に変えた。
+  - TukabarkSampleScenario01 の味方フェイズ (ブラウズ中、移動範囲表示あり) で、旧描画と
+    Canvas のピクセルが一致することをブラウザで確認した。
+- **R1b（済、2026-12）**: 座標変換を core の 1 か所ずつにまとめた。論理画面は
+  **768×480 のまま** (右 288px のステータス欄を残す。640×480 とステータスのオーバーレイ窓
+  への切り替えは見た目が大きく変わるので見送った。以下の §2 以降の 640 前提の記述は
+  当初案)。座標系の一覧は `scene::screen` のモジュール文書にある。
+  - クライアント → 論理画面: `scene::screen::client_to_logical` (src-web の `canvas_local`
+    はこれを呼ぶだけ)。四捨五入をやめて切り捨てにした (画素の右半分が隣のマスに入っていた)。
+  - 論理画面 → シーン座標: `Scene::origin` (入力・各シーンの描画が個別に計算していた
+    中央寄せのオフセット)。
+  - 盤面 ⇄ マップウィンドウの px: `scene::map_view::{map_to_pixel, map_to_pixel_f,
+    map_to_pixel_center, pixel_to_map, tile_in_view}` (原典 `GUI.MapToPixelX/Y` /
+    `PixelToMapX/Y`)。盤面の表示リスト・戦闘演出・クリック判定・`WX`/`WY`・`Explode` が
+    使う。`WX`/`WY`/`Explode` はスクロールを無視していたので、原典どおりずれるようになった。
+  - TukabarkSampleScenario01 の味方フェイズで旧描画とピクセルが一致すること、タイル境界の
+    クリック (論理 95.7px → マス 2、96.2px → マス 3) をブラウザで確認した。
+- **対話ウィンドウ（済、2026-12）**: Talk / Confirm / Input / Menu の窓を
+  `scene::dialog::build_dialog_frame` の表示リスト (`Layer::Dialog`) に移した。描画と
+  Menu のクリック判定 (`menu_choice_at`) は同じ `menu_layout` から作り、折り返しは
+  `util::text::wrap_columns` の 1 つだけにした (以前は src-web の `wrap_text` と、core に
+  その写しの行数計算があり、コメントで「一致させること」と頼っていた)。戦闘 HUD も
+  `window_area` を使う。旧描画とのピクセル一致を 3 画面で確認した。
+  - 比較の注意: Chrome はキャンバスの `getImageData` が続くとソフトウェア描画に切り替え、
+    文字の縁が 1〜2 階調変わる。新旧を比べるときは、読み出しの回数と順序を揃えること。
+- **コマンドメニュー・反撃窓・武器選択窓（済、2026-12）**: それぞれ
+  `scene::command_menu::build_command_menu_frame` / `scene::reaction::build_reaction_frame` /
+  `scene::weapon_select::build_weapon_select_frame` で組み立てる。項目行の位置
+  (`item_top` / `option_top` / `row_top`) はクリック判定と同じ関数から取る。
+  - 複数の画面が使う部品は `scene::widgets` (`vb_dialog`・`combatant_hud`・`combat_bar`・
+    `resolve_combatant_hud`) に置き、図形列 (`Vec<Prim>`) を返す。まだ表示リストに移して
+    いない画面 (設定画面の枠・戦闘会話窓の見出し) は src-web の
+    `render_frame::draw_prims` でその図形列を描くので、部品の定義は 1 つだけ。
+  - 図形に `Prim::Polyline` (ベベル枠の 2 辺・区切り線) と `Baseline::Bottom`・`Align::Right`
+    を足した。ゲージ見出し「ＨＰ」「ＥＮ」の幅は全角 2 文字 = 20px として固定した
+    (旧描画は `measureText` で測っていた。結果は同じ)。
+  - TukabarkSampleScenario01 で設定画面・ユニットメニュー 2 種・武器選択窓・反撃窓が
+    旧描画とピクセル一致し、反撃窓の 2 行目クリックで回避が選ばれることを確認した。
+- **ステータスパネル（済、2026-12）**: マップ画面右のパネルを
+  `scene::status_panel::build_status_panel_frame` (`Layer::StatusWindow`) で組み立てる。
+  src-web の `draw_map_view` はこれを描くか、マップが無ければ黒地を塗るだけになった。
+  `render::Font` に斜体 (`Font::italic`) を足し、フォントの生成は `Font::new` / `widgets::font`
+  に揃えた。ユニット上・空きマス・武器選択中 (敵のパネルと戦闘予測) の 3 画面で旧描画と
+  ピクセル一致を確認した。
+- **タイトル・設定画面（済、2026-12）**: `scene::title::build_frame` /
+  `scene::configuration::build_frame` が画面全体を組み立てる (`build_frame` が `Some` を返す
+  シーンになった)。VB5 風のコントロール (エッチング枠・ラベル・チェックボックス・
+  コンボ・テキスト欄・スクロールバー・ボタン・画像の代わりの点線枠) は `scene::widgets` に
+  置く。配置はタイトルが `TitleLayout`、設定画面がクリック判定 (`configuration::hit_test`) と
+  同じ `ConfigurationLayout` から取る。
+  - 図形に `Prim::FillPolygon` (コンボの▼)・`Prim::StrokeDashedRect` (画像の代わり)、
+    文字に `Baseline::Alphabetic` と `FontFamily` (Ui / Serif / Sans / Mono) を足した。
+  - タイトルの画像は予約キー `render::TITLE_ICON_KEY` / `TITLE_LOGO_KEY` で指定し、
+    src-web の `Assets::find_image` が読み込み済みの `title_icon` / `title_logo` に引き当てる。
+    無ければ `Prim::Image` の `fallback` (点線枠 / 「SRC」の文字) を描く。
+  - TukabarkSampleScenario01 のタイトル・設定画面で旧描画とピクセル一致を確認した。
+- **パイロット一覧・ユニット一覧（済、2026-12）**: 共通の表を `scene::data_list::build_list_frame`
+  が組み立て、各画面は列の定義 (`Column { title, width, cell }`) と配色 (`ListStyle`) だけを
+  持つ。見出しとセルの値は同じ列の定義から作る。
+  - 以前は見出しを core の列定義、値を src-web の描画関数が別々に並べていて、列がずれて
+    いた。パイロット一覧は見出し 14 列に対して値が 7 つしかなく、開くとパニックして
+    アプリ全体が止まっていた。値は静的データ (`catalog`) にあるものを見出しに合わせて並べ
+    直した (パイロット: 名前・愛称・性別・クラス・地形・SP・Exp・能力 6 種、ユニット:
+    名前・愛称・クラス・サイズ・HP・EN・装甲・運動性・地形・移動)。原典の部隊表のように
+    出撃中のパイロット / ユニットの実体を並べるのは別の課題。
+  - セルからはみ出す文字を切るため `Prim::Clip { rect, prims }` を足した。
+  - 旧描画が止まるか列が変わるので、ピクセル比較はせず、TukabarkSampleScenario01 で両画面を
+    目視で確認した。
+- **ユニット詳細（済、2026-12）**: `scene::unit_detail::build_frame` が組み立てる。ボタンは
+  クリック判定 (`hit_button`) と同じ `prev_button` / `next_button` / `close_button` から描く。
+  - 精神コマンド・技能の折り返しは、src-web が `measureText` で測っていたのをやめ、
+    `util::text::wrap_items` (項目を ` / ` で繋ぎ、表示幅 = 半角 1・全角 2 の桁数で折る。
+    12px の文字で 1 桁 6px) にした。core だけで行が決まり、テストできる。
+  - Tukabark のデータでパイロット 2 人を `Create` してインターミッションの「ステータス」から
+    開き、2 機とも旧描画とピクセル一致 (精神コマンドの 2 行折り返しを含む) を確認した。
+  - 見つけた不具合 (未修正): この手順で `Create` した機体は武器欄が「（武器なし）」になる。
 
 ---
 
@@ -112,7 +198,7 @@ pub fn pixel_to_map(px_xy, view_center) -> (i32, i32);   // 逆変換(入力用)
 
 // frame.rs — Z 層付き表示リスト
 pub enum Layer {  // VB5 の描画順を enum 化。u8 順でソート
-    MapLower, MapUpper, Units, Ranges, Cursor,
+    MapLower, MapUpper, Ranges, Units, Cursor,
     ScriptOverlay, BattleAnim, StatusWindow, Menu, Message, Dialog, Fade,
 }
 pub enum FontPreset { Message, Status, System, BattleAnime }  // SRC.Sharp DrawStringMode 相当

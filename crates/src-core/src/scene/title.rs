@@ -96,6 +96,122 @@ pub fn version_string() -> String {
     format!("Ver {}a", env!("CARGO_PKG_VERSION"))
 }
 
+/// タイトル画面の表示リスト (外側はレターボックス)。
+pub fn build_frame() -> crate::render::RenderFrame {
+    use crate::render::{
+        Align, Area, Baseline, Font, FontFamily, Layer, Prim, RenderFrame, TITLE_ICON_KEY,
+        TITLE_LOGO_KEY,
+    };
+    use crate::scene::widgets::{area_at, etched_frame, font, image_placeholder, text_at};
+    let l = TitleLayout::original();
+    let origin = crate::scene::Scene::Title.origin();
+    let (ox, oy) = origin;
+    let mut f = RenderFrame::new(super::LETTERBOX_COLOR);
+    let layer = Layer::Background;
+    // 本体の地 (VB5 BUTTONFACE)。
+    f.push(
+        layer,
+        Prim::FillRect {
+            rect: Area::new(
+                f64::from(ox),
+                f64::from(oy),
+                f64::from(TITLE_WIDTH),
+                f64::from(TITLE_HEIGHT),
+            ),
+            color: "#c0c0c0",
+        },
+    );
+    f.extend(layer, etched_frame(area_at(origin, l.frame)));
+    // Image1 (アイコン) と Picture1 ("SRC" の文字)。素材が無ければ代わりを描く。
+    let logo = area_at(origin, l.logo);
+    f.push(
+        layer,
+        Prim::Image {
+            keys: vec![TITLE_ICON_KEY.to_string()],
+            rect: logo,
+            overlay: Vec::new(),
+            fallback: image_placeholder(logo, "Image1"),
+        },
+    );
+    let pic = area_at(origin, l.title_picture);
+    f.push(
+        layer,
+        Prim::Image {
+            keys: vec![TITLE_LOGO_KEY.to_string()],
+            rect: pic,
+            overlay: Vec::new(),
+            fallback: vec![
+                Prim::FillRect {
+                    rect: pic,
+                    color: "#1a1a40",
+                },
+                text_at(
+                    pic.x + pic.w / 2.0,
+                    pic.y + pic.h / 2.0,
+                    "SRC",
+                    font(32, true).with_family(FontFamily::Serif),
+                    "#ffd966",
+                    Align::Center,
+                    Baseline::Middle,
+                ),
+            ],
+        },
+    );
+    // 版数・作者 (Times New Roman、右揃え)、使用許諾 (中央)。縦の中央は整数座標。
+    let right = |r: Rect| f64::from(ox + r.x + r.w as i32);
+    let mid = |r: Rect| f64::from(oy + r.y + (r.h / 2) as i32);
+    f.push(
+        layer,
+        text_at(
+            right(l.version_label),
+            mid(l.version_label),
+            version_string(),
+            Font::italic(21).with_family(FontFamily::Serif),
+            "#000",
+            Align::Right,
+            Baseline::Middle,
+        ),
+    );
+    f.push(
+        layer,
+        text_at(
+            right(l.author_label),
+            mid(l.author_label),
+            AUTHORS,
+            font(15, false).with_family(FontFamily::Serif),
+            "#000",
+            Align::Right,
+            Baseline::Middle,
+        ),
+    );
+    f.push(
+        layer,
+        text_at(
+            f64::from(ox + l.license_label.x + (l.license_label.w / 2) as i32),
+            mid(l.license_label),
+            LICENSE_NOTICE,
+            font(12, false).with_family(FontFamily::Sans),
+            "#000",
+            Align::Center,
+            Baseline::Middle,
+        ),
+    );
+    // 入力の案内 (移植版独自)。
+    f.push(
+        layer,
+        text_at(
+            f64::from(crate::CANVAS_WIDTH) / 2.0,
+            f64::from(crate::CANVAS_HEIGHT) - 8.0,
+            "click or press any key to continue",
+            Font::italic(11).with_family(FontFamily::Sans),
+            "#777",
+            Align::Center,
+            Baseline::Middle,
+        ),
+    );
+    f
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -18,8 +18,9 @@ pub enum Layer {
     Background,
     MapLower,
     MapUpper,
-    Units,
+    /// 移動範囲・対象マスの塗り。原典どおり地形の上、ユニットの下。
     Ranges,
+    Units,
     Cursor,
     ScriptOverlay,
     BattleAnim,
@@ -36,6 +37,7 @@ pub enum Layer {
 pub enum Align {
     Left,
     Center,
+    Right,
 }
 
 /// 文字の垂直方向の基準。
@@ -43,35 +45,143 @@ pub enum Align {
 pub enum Baseline {
     Top,
     Middle,
+    Bottom,
+    /// 欧文のベースライン (Canvas の既定)。
+    Alphabetic,
 }
+
+/// 書体。既定 (`Ui`) は描画側の日本語 UI 書体 (MS P ゴシック系)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FontFamily {
+    #[default]
+    Ui,
+    /// タイトル画面の版数・作者名 (原典 Times New Roman)。
+    Serif,
+    /// 欧文の汎用ゴシック (`sans-serif`)。
+    Sans,
+    /// 等幅 (`monospace`)。
+    Mono,
+}
+
+/// タイトル画面の 2 枚の画像 (原典 `Title.frx` に埋め込み) を指す素材名。シナリオの
+/// 画像と衝突しないよう `:` で始める。描画側は Assets の専用欄から引く。
+pub const TITLE_ICON_KEY: &str = ":title_icon";
+pub const TITLE_LOGO_KEY: &str = ":title_logo";
 
 /// 文字のフォント。書体は描画側の既定 (MS P ゴシック系) を使う。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Font {
     pub size_px: u32,
     pub bold: bool,
+    pub italic: bool,
+    pub family: FontFamily,
+}
+
+impl Font {
+    pub const fn new(size_px: u32, bold: bool) -> Self {
+        Self {
+            size_px,
+            bold,
+            italic: false,
+            family: FontFamily::Ui,
+        }
+    }
+
+    /// 斜体 (太字なし)。案内文など控えめな文字に使う。
+    pub const fn italic(size_px: u32) -> Self {
+        Self {
+            size_px,
+            bold: false,
+            italic: true,
+            family: FontFamily::Ui,
+        }
+    }
+
+    /// 書体を変えたもの。
+    pub const fn with_family(self, family: FontFamily) -> Self {
+        Self { family, ..self }
+    }
+}
+
+/// 図形の矩形 (Canvas の座標。線を画素の中央に置く `+0.5` などのため小数)。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Area {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+impl Area {
+    pub const fn new(x: f64, y: f64, w: f64, h: f64) -> Self {
+        Self { x, y, w, h }
+    }
+}
+
+impl From<Rect> for Area {
+    fn from(r: Rect) -> Self {
+        Self::new(
+            f64::from(r.x),
+            f64::from(r.y),
+            f64::from(r.w),
+            f64::from(r.h),
+        )
+    }
 }
 
 /// 基本図形。色は CSS の色文字列。
 #[derive(Debug, Clone, PartialEq)]
 pub enum Prim {
     FillRect {
-        rect: Rect,
+        rect: Area,
         color: &'static str,
     },
+    /// 矩形の縁を線で描く。線は `rect` の縁を中心に `width` の太さで引く。
     StrokeRect {
-        rect: Rect,
+        rect: Area,
         color: &'static str,
         width: f64,
     },
     Text {
-        x: i32,
-        y: i32,
+        x: f64,
+        y: f64,
         text: String,
         font: Font,
         color: &'static str,
         align: Align,
         baseline: Baseline,
+    },
+    /// 点を順に結んで閉じた多角形を塗る (コンボボックスの三角など)。
+    FillPolygon {
+        points: Vec<(f64, f64)>,
+        color: &'static str,
+    },
+    /// 破線で矩形の縁を描く (`dash` = 線の長さと間隔)。
+    StrokeDashedRect {
+        rect: Area,
+        color: &'static str,
+        width: f64,
+        dash: (f64, f64),
+    },
+    /// 点を順に結ぶ折れ線 (閉じない)。ベベル枠の 2 辺や区切り線に使う。
+    Polyline {
+        points: Vec<(f64, f64)>,
+        color: &'static str,
+        width: f64,
+    },
+    /// 画像を `rect` に引き伸ばして描く。`keys` を先頭から素材名として引き、最初に
+    /// 見つかった画像を使う。見つかれば続けて `overlay` を、どれも無ければ代わりに
+    /// `fallback` を描く (どの画像が読めたかは描画側しか知らないため)。
+    Image {
+        keys: Vec<String>,
+        rect: Area,
+        overlay: Vec<Prim>,
+        fallback: Vec<Prim>,
+    },
+    /// `prims` を `rect` の内側だけに描く (表のセルからはみ出す文字を切る)。
+    Clip {
+        rect: Area,
+        prims: Vec<Prim>,
     },
 }
 
@@ -102,6 +212,13 @@ impl RenderFrame {
         self.cmds.push(FrameCmd { layer, prim });
     }
 
+    /// 同じ層に図形をまとめて積む (部品が返す図形列用)。
+    pub fn extend(&mut self, layer: Layer, prims: impl IntoIterator<Item = Prim>) {
+        for prim in prims {
+            self.push(layer, prim);
+        }
+    }
+
     /// 描く順に並べた図形。層の順に並べ、同じ層の中は積んだ順を保つ。
     pub fn sorted_cmds(&self) -> Vec<&FrameCmd> {
         let mut v: Vec<&FrameCmd> = self.cmds.iter().collect();
@@ -114,6 +231,13 @@ impl RenderFrame {
 /// `None` (src-web が従来の描画関数で描く)。
 pub fn build_frame(view: &FrameView) -> Option<RenderFrame> {
     match view.scene {
+        Scene::Title => Some(crate::scene::title::build_frame()),
+        Scene::Configuration => Some(crate::scene::configuration::build_frame(view.settings)),
+        Scene::PilotList => Some(crate::scene::pilot_list::build_frame(view.database)),
+        Scene::UnitList => Some(crate::scene::unit_list::build_frame(view.database)),
+        Scene::UnitDetail => Some(crate::scene::unit_detail::build_frame(
+            view.unit_detail.as_ref(),
+        )),
         Scene::Intermission => Some(crate::scene::intermission::build_frame(
             &view.intermission_items,
             view.intermission_cursor,
@@ -128,7 +252,7 @@ mod tests {
 
     fn fill(color: &'static str) -> Prim {
         Prim::FillRect {
-            rect: Rect::new(0, 0, 1, 1),
+            rect: Area::new(0.0, 0.0, 1.0, 1.0),
             color,
         }
     }
