@@ -12,9 +12,11 @@
 //! ロジック層 (本モジュール) はレイアウト定数と表示用ビューモデル
 //! [`StatusDetail`] のみを持ち、ビューモデルの構築は [`build_status_detail`]
 //! (app.rs、`GameDatabase` の実効値ヘルパを使うため) が担う。描画は
-//! `src-web::render::draw_unit_detail` がレイアウトする。
+//! [`build_frame`] の表示リスト。
 
 use super::title::Rect;
+use crate::render::{Align, Area, Baseline, Font, Layer, Prim, RenderFrame};
+use crate::scene::widgets::{font, text_at};
 
 // 全画面モーダル。キャンバス幅に合わせ ox=0 を保つ (描画とクリック判定の中央寄せ
 // オフセットずれを避ける)。内容レイアウトは 640 幅基準で右側に余白が出るが破綻しない。
@@ -61,6 +63,304 @@ pub fn hit_button(x: i32, y: i32) -> Option<DetailButton> {
         Some(DetailButton::Close)
     } else {
         None
+    }
+}
+
+// ===== 表示リスト =====
+
+const LABEL: &str = "#54616c";
+const VALUE: &str = "#102030";
+/// 武器表で 1 画面に並べる行数。
+const MAX_WEAPON_ROWS: usize = 5;
+/// 折り返しの桁幅 (12px の文字で半角 1 桁 = 6px)。
+const COLUMN_PX: f64 = 6.0;
+
+/// 左寄せ・上下中央の文字。
+fn label(x: f64, y: f64, text: impl Into<String>, font: Font, color: &'static str) -> Prim {
+    text_at(x, y, text, font, color, Align::Left, Baseline::Middle)
+}
+
+/// 「見出し 値」の 1 行。
+fn stat(out: &mut Vec<Prim>, x: f64, y: f64, name: &str, value: impl Into<String>) {
+    out.push(label(x, y, name, font(12, false), LABEL));
+    out.push(label(x + 64.0, y, value, font(12, false), VALUE));
+}
+
+/// `items` を ` / ` で繋ぎ `max_w` px で折り返す (最大 `max_lines` 行。捨てた分は
+/// 最後の行の右端に「…」)。
+fn wrapped(
+    out: &mut Vec<Prim>,
+    items: &[String],
+    (x, y): (f64, f64),
+    max_w: f64,
+    max_lines: usize,
+    color: &'static str,
+) {
+    const LINE_H: f64 = 18.0;
+    let (lines, truncated) =
+        crate::util::text::wrap_items(items, (max_w / COLUMN_PX) as usize, max_lines);
+    let mut last_y = y;
+    for (i, line) in lines.into_iter().enumerate() {
+        last_y = y + LINE_H * i as f64;
+        out.push(label(x, last_y, line, font(12, false), color));
+    }
+    if truncated {
+        out.push(label(x + max_w - 8.0, last_y, "…", font(12, false), color));
+    }
+}
+
+fn section_header(x: f64, y: f64, text: &str) -> Prim {
+    label(x, y, text, font(13, true), "#2b6080")
+}
+
+/// フッタのボタン (`rect` はシーン左上から)。
+fn button(out: &mut Vec<Prim>, (ox, oy): (f64, f64), rect: Rect, text: &str) {
+    let (x, y) = (ox + f64::from(rect.x), oy + f64::from(rect.y));
+    let (w, h) = (f64::from(rect.w), f64::from(rect.h));
+    out.push(Prim::FillRect {
+        rect: Area::new(x, y, w, h),
+        color: "#d4dde4",
+    });
+    out.push(Prim::StrokeRect {
+        rect: Area::new(x + 0.5, y + 0.5, w - 1.0, h - 1.0),
+        color: "#6b7a86",
+        width: 1.0,
+    });
+    out.push(text_at(
+        x + w / 2.0,
+        y + h / 2.0,
+        text,
+        font(12, true),
+        "#1a2730",
+        Align::Center,
+        Baseline::Middle,
+    ));
+}
+
+/// 名前と愛称 (違うときだけ括弧で添える)。
+fn name_with_nickname(name: &str, nickname: &str) -> String {
+    if nickname.is_empty() || nickname == name {
+        name.to_string()
+    } else {
+        format!("{name}（{nickname}）")
+    }
+}
+
+/// 単機ステータス詳細画面の表示リスト。`detail` が `None` (ロスターが空) なら
+/// 案内文と「閉じる」だけ。
+pub fn build_frame(detail: Option<&StatusDetail>) -> RenderFrame {
+    let (ox, oy) = super::Scene::UnitDetail.origin();
+    let (ox, oy) = (f64::from(ox), f64::from(oy));
+    let w = f64::from(UNIT_DETAIL_WIDTH);
+    let h = f64::from(UNIT_DETAIL_HEIGHT);
+    let mut p = vec![
+        Prim::FillRect {
+            rect: Area::new(ox, oy, w, h),
+            color: "#eef2f6",
+        },
+        Prim::StrokeRect {
+            rect: Area::new(ox + 0.5, oy + 0.5, w - 1.0, h - 1.0),
+            color: "#44525e",
+            width: 1.0,
+        },
+    ];
+    match detail {
+        Some(d) => detail_body(&mut p, (ox, oy), d),
+        None => {
+            // ロスターが空 (本来 ステータス 項目自体が出ないが防御的に)。
+            p.push(text_at(
+                ox + w / 2.0,
+                oy + h / 2.0,
+                "表示できるユニットがいません",
+                font(14, false),
+                "#445",
+                Align::Center,
+                Baseline::Middle,
+            ));
+            button(&mut p, (ox, oy), close_button(), "閉じる");
+        }
+    }
+    let mut f = RenderFrame::new(super::LETTERBOX_COLOR);
+    f.extend(Layer::Background, p);
+    f
+}
+
+fn detail_body(p: &mut Vec<Prim>, (ox, oy): (f64, f64), d: &StatusDetail) {
+    let w = f64::from(UNIT_DETAIL_WIDTH);
+    let h = f64::from(UNIT_DETAIL_HEIGHT);
+
+    // タイトルバー
+    p.push(Prim::FillRect {
+        rect: Area::new(ox + 1.0, oy + 1.0, w - 2.0, 27.0),
+        color: "#2b3a4a",
+    });
+    let title = name_with_nickname(&d.unit_name, &d.unit_nickname);
+    p.push(label(
+        ox + 12.0,
+        oy + 15.0,
+        format!("ステータス  ◆ {title}  [{}]", d.party_label),
+        font(14, true),
+        "#fff",
+    ));
+    p.push(text_at(
+        ox + w - 12.0,
+        oy + 15.0,
+        format!("{} / {}", d.index + 1, d.total),
+        font(14, true),
+        "#fff",
+        Align::Right,
+        Baseline::Middle,
+    ));
+
+    // ===== 機体 (左) =====
+    let lx = ox + 16.0;
+    p.push(section_header(lx, oy + 44.0, "■ 機体"));
+    p.push(Prim::Image {
+        keys: vec![d.unit_name.clone()],
+        rect: Area::new(ox + 250.0, oy + 36.0, 48.0, 48.0),
+        overlay: Vec::new(),
+        fallback: Vec::new(),
+    });
+    let class = if d.class.is_empty() { "—" } else { &d.class };
+    let lines = [
+        ("クラス", class.to_string()),
+        ("サイズ", format!("{}   適応 {}", d.size, d.unit_adaption)),
+        ("HP", format!("{} / {}", d.hp_cur, d.hp_max)),
+        ("EN", format!("{} / {}", d.en_cur, d.en_max)),
+        ("装甲", format!("{}    運動性 {}", d.armor, d.mobility)),
+        (
+            "移動力",
+            format!("{}    改造 +{}", d.speed, d.upgrade_level),
+        ),
+        ("士気", d.unit_morale.to_string()),
+    ];
+    let mut ly = oy + 68.0;
+    for (name, value) in lines {
+        stat(p, lx, ly, name, value);
+        ly += 20.0;
+    }
+    p.push(label(lx, ly, "状態", font(12, false), LABEL));
+    let (cond, color) = if d.conditions.is_empty() {
+        ("—".to_string(), VALUE)
+    } else {
+        (d.conditions.join(" / "), "#b5483a")
+    };
+    wrapped(p, &[cond], (lx + 64.0, ly), 232.0, 2, color);
+
+    // ===== パイロット (右) =====
+    let rx = ox + 330.0;
+    p.push(section_header(rx, oy + 44.0, "■ パイロット"));
+    p.push(Prim::Image {
+        keys: vec![d.pilot_name.clone()],
+        rect: Area::new(ox + 568.0, oy + 36.0, 48.0, 48.0),
+        overlay: Vec::new(),
+        fallback: Vec::new(),
+    });
+    let mut ry = oy + 68.0;
+    if d.has_pilot {
+        p.push(label(
+            rx,
+            ry,
+            name_with_nickname(&d.pilot_name, &d.pilot_nickname),
+            font(12, true),
+            VALUE,
+        ));
+        let lines = [
+            ("Lv", format!("{}    Exp {}", d.level, d.exp)),
+            ("SP", format!("{} / {}", d.sp_cur, d.sp_max)),
+            ("格闘", format!("{}    射撃 {}", d.infight, d.shooting)),
+            ("命中", format!("{}    回避 {}", d.hit, d.dodge)),
+            ("技量", format!("{}    反応 {}", d.technique, d.intuition)),
+            ("適応", d.pilot_adaption.clone()),
+        ];
+        for (name, value) in lines {
+            ry += 20.0;
+            stat(p, rx, ry, name, value);
+        }
+        ry += 22.0;
+        list_row(p, (rx, ry), "精神", &d.spirit_commands, 3);
+        ry += if d.spirit_commands.len() > 4 {
+            56.0
+        } else {
+            38.0
+        };
+        list_row(p, (rx, ry), "技能", &d.skills, 2);
+    } else {
+        p.push(label(rx, ry, "（パイロット不在）", font(12, false), "#8a6"));
+    }
+
+    // ===== 武器 (下) =====
+    let wy0 = oy + 308.0;
+    p.push(section_header(lx, wy0, "■ 武器"));
+    let rule_y = wy0 + 14.0 + 0.5;
+    p.push(Prim::Polyline {
+        points: vec![(lx, rule_y), (ox + w - 16.0, rule_y)],
+        color: "#aab4bc",
+        width: 1.0,
+    });
+    let cols = [lx, ox + 280.0, ox + 380.0, ox + 470.0];
+    let hy = wy0 + 28.0;
+    for (x, title) in cols.iter().zip(["名称", "攻撃力", "射程", "弾/EN"]) {
+        p.push(label(*x, hy, title, font(11, true), LABEL));
+    }
+    for (i, wrow) in d.weapons.iter().take(MAX_WEAPON_ROWS).enumerate() {
+        let y = hy + 20.0 + 20.0 * i as f64;
+        // 必要技能未達の武器はグレー表示し、名称に「技能不足」を併記する。
+        let (name, color) = if wrow.usable {
+            (wrow.name.clone(), VALUE)
+        } else {
+            (format!("{} (技能不足)", wrow.name), "#9aa0a8")
+        };
+        let cells = [
+            name,
+            wrow.power.to_string(),
+            wrow.range.clone(),
+            wrow.ammo.clone(),
+        ];
+        for (x, text) in cols.iter().zip(cells) {
+            p.push(label(*x, y, text, font(12, false), color));
+        }
+    }
+    if d.weapons.is_empty() {
+        p.push(label(
+            lx,
+            hy + 20.0,
+            "（武器なし）",
+            font(12, false),
+            "#8a929a",
+        ));
+    } else if d.weapons.len() > MAX_WEAPON_ROWS {
+        p.push(label(
+            lx,
+            hy + 20.0 + 20.0 * MAX_WEAPON_ROWS as f64,
+            format!("… 他 {} 件", d.weapons.len() - MAX_WEAPON_ROWS),
+            font(12, false),
+            "#8a929a",
+        ));
+    }
+
+    // ===== フッタ =====
+    button(p, (ox, oy), prev_button(), "◀ 前");
+    button(p, (ox, oy), next_button(), "次 ▶");
+    button(p, (ox, oy), close_button(), "閉じる");
+    p.push(text_at(
+        ox + w / 2.0,
+        oy + h - 8.0,
+        "◀ / ▶ で他の機体  ·  Enter / 右クリックで戻る",
+        Font::italic(10),
+        "#5a6b78",
+        Align::Center,
+        Baseline::Middle,
+    ));
+}
+
+/// 「精神」「技能」の行: 見出しと、` / ` で繋いだ項目 (空なら「—」)。
+fn list_row(p: &mut Vec<Prim>, (x, y): (f64, f64), name: &str, items: &[String], max_lines: usize) {
+    p.push(label(x, y, name, font(12, false), LABEL));
+    if items.is_empty() {
+        p.push(label(x + 40.0, y, "—", font(12, false), "#234"));
+    } else {
+        wrapped(p, items, (x + 40.0, y), 240.0, max_lines, "#234");
     }
 }
 
@@ -356,5 +656,24 @@ mod tests {
         // ボタン外。
         assert_eq!(hit_button(0, 0), None);
         assert_eq!(hit_button(300, 100), None);
+    }
+
+    /// 描いた「閉じる」の文字の位置をクリックすると「閉じる」が選ばれる。
+    #[test]
+    fn drawn_close_button_is_the_clicked_one() {
+        let f = build_frame(None);
+        let (ox, oy) = crate::scene::Scene::UnitDetail.origin();
+        let (x, y) = f
+            .sorted_cmds()
+            .iter()
+            .find_map(|c| match &c.prim {
+                Prim::Text { text, x, y, .. } if text == "閉じる" => Some((*x, *y)),
+                _ => None,
+            })
+            .expect("閉じる が描かれる");
+        assert_eq!(
+            hit_button(x as i32 - ox, y as i32 - oy),
+            Some(DetailButton::Close)
+        );
     }
 }

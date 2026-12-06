@@ -235,6 +235,9 @@ pub fn build_frame(view: &FrameView) -> Option<RenderFrame> {
         Scene::Configuration => Some(crate::scene::configuration::build_frame(view.settings)),
         Scene::PilotList => Some(crate::scene::pilot_list::build_frame(view.database)),
         Scene::UnitList => Some(crate::scene::unit_list::build_frame(view.database)),
+        Scene::UnitDetail => Some(crate::scene::unit_detail::build_frame(
+            view.unit_detail.as_ref(),
+        )),
         Scene::Intermission => Some(crate::scene::intermission::build_frame(
             &view.intermission_items,
             view.intermission_cursor,

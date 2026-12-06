@@ -492,9 +492,36 @@ pub fn wrap_columns(s: &str, max_columns: usize) -> Vec<String> {
     out
 }
 
+/// 項目を ` / ` で繋いで並べ、繋ぐと表示幅 ([`str_display_width`]) が `max_columns` を
+/// 超える項目の手前で改行する。`max_lines` 行を超える分は捨て、捨てたかどうかを
+/// 2 番目の値で返す (1 項目がそれだけで幅を超えるときは折らずにその行に置く)。
+pub fn wrap_items(items: &[String], max_columns: usize, max_lines: usize) -> (Vec<String>, bool) {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for it in items {
+        let candidate = if line.is_empty() {
+            it.clone()
+        } else {
+            format!("{line} / {it}")
+        };
+        if str_display_width(&candidate) > max_columns && !line.is_empty() {
+            lines.push(std::mem::replace(&mut line, it.clone()));
+            if lines.len() >= max_lines {
+                return (lines, true);
+            }
+        } else {
+            line = candidate;
+        }
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    (lines, false)
+}
+
 #[cfg(test)]
 mod wrap_tests {
-    use super::wrap_columns;
+    use super::{wrap_columns, wrap_items};
 
     #[test]
     fn wrap_columns_counts_fullwidth_as_two() {
@@ -506,5 +533,32 @@ mod wrap_tests {
         assert_eq!(wrap_columns("a\nb", 36), vec!["a", "b"]);
         // 改行だけの行も 1 行。
         assert_eq!(wrap_columns("\n", 36), vec![""]);
+    }
+
+    #[test]
+    fn wrap_items_breaks_between_items() {
+        let items: Vec<String> = ["集中", "根性", "熱血", "忍耐"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        // "集中 / 根性" = 11 桁。
+        assert_eq!(
+            wrap_items(&items, 11, 3),
+            (
+                vec!["集中 / 根性".to_string(), "熱血 / 忍耐".to_string()],
+                false
+            )
+        );
+        // 2 行目に入りきらない分は捨てる。
+        assert_eq!(
+            wrap_items(&items, 4, 2),
+            (vec!["集中".to_string(), "根性".to_string()], true)
+        );
+        // 1 項目が幅を超えても折らない。
+        assert_eq!(
+            wrap_items(&items[..1], 2, 2),
+            (vec!["集中".to_string()], false)
+        );
+        assert_eq!(wrap_items(&[], 10, 2), (vec![], false));
     }
 }
