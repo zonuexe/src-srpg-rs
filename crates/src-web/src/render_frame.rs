@@ -18,13 +18,6 @@ pub fn execute(ctx: &CanvasRenderingContext2d, assets: &Assets, frame: &RenderFr
     }
 }
 
-/// 層を持たない図形列 (core の部品が返すもの) をそのまま順に描く。
-pub fn draw_prims(ctx: &CanvasRenderingContext2d, assets: &Assets, prims: &[Prim]) {
-    for p in prims {
-        draw(ctx, assets, p);
-    }
-}
-
 fn draw(ctx: &CanvasRenderingContext2d, assets: &Assets, prim: &Prim) {
     match prim {
         Prim::FillRect { rect, color } => {
@@ -79,6 +72,40 @@ fn draw(ctx: &CanvasRenderingContext2d, assets: &Assets, prim: &Prim) {
             }
             ctx.stroke();
         }
+        Prim::Alpha { alpha, prims } => {
+            ctx.save();
+            ctx.set_global_alpha((ctx.global_alpha() * alpha).clamp(0.0, 1.0));
+            for p in prims {
+                draw(ctx, assets, p);
+            }
+            ctx.restore();
+        }
+        Prim::FillCircle { cx, cy, r, color } => {
+            ctx.set_fill_style_str(color);
+            ctx.begin_path();
+            let _ = ctx.arc(*cx, *cy, *r, 0.0, std::f64::consts::TAU);
+            ctx.fill();
+        }
+        Prim::Sprite {
+            key,
+            rect,
+            alpha,
+            fallback,
+        } => match assets.transparent_image(key) {
+            Some(canvas) => {
+                let prev = ctx.global_alpha();
+                ctx.set_global_alpha((prev * alpha).clamp(0.0, 1.0));
+                let _ = ctx.draw_image_with_html_canvas_element_and_dw_and_dh(
+                    &canvas, rect.x, rect.y, rect.w, rect.h,
+                );
+                ctx.set_global_alpha(prev);
+            }
+            None => {
+                for p in fallback {
+                    draw(ctx, assets, p);
+                }
+            }
+        },
         Prim::Clip { rect, prims } => {
             ctx.save();
             ctx.begin_path();

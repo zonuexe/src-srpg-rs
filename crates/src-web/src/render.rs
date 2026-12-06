@@ -7,11 +7,9 @@ use web_sys::CanvasRenderingContext2d;
 
 use src_core::scene::frame::FrameView;
 use src_core::scene::map_view::{
-    MAP_AREA_H, MAP_AREA_W, MAP_AREA_X, MAP_AREA_Y, MAP_VIEW_HEIGHT, MAP_VIEW_WIDTH, TILE_SIZE,
+    MAP_AREA_H, MAP_AREA_W, MAP_AREA_X, MAP_AREA_Y, MAP_VIEW_HEIGHT, MAP_VIEW_WIDTH,
 };
-use src_core::scene::widgets;
-use src_core::util::text::wrap_columns;
-use src_core::{GameDatabase, Scene, CANVAS_HEIGHT, CANVAS_WIDTH};
+use src_core::{Scene, CANVAS_HEIGHT, CANVAS_WIDTH};
 
 use crate::assets::Assets;
 
@@ -76,9 +74,15 @@ pub fn draw_scene(ctx: &CanvasRenderingContext2d, assets: &Assets, frame: &Frame
                 // ネイティブ戦闘演出 (命中フラッシュ・着弾・ダメージ数字)。
                 // ユニットチップの上、コマンドメニュー/暗幕の下に重ねる。
                 if let Some(anim) = battle_anim {
-                    draw_battle_anim(ctx, anim, scroll, assets);
-                    // オリジナル SRC 風の戦闘ウィンドウ (攻防 2 機の HP/EN + 結果)。
-                    draw_combat_window(ctx, database, anim, last_message, assets);
+                    use src_core::scene::combat_view;
+                    let fx = combat_view::build_battle_effects_frame(anim, scroll);
+                    crate::render_frame::execute(ctx, assets, &fx);
+                    // 戦闘会話窓 (攻防 2 機の HP/EN + 攻撃側のメッセージ)。
+                    if let Some(win) =
+                        combat_view::build_combat_window_frame(database, anim, last_message)
+                    {
+                        crate::render_frame::execute(ctx, assets, &win);
+                    }
                 }
                 // コマンドメニュー（ユニット / マップ）
                 if let Some(m) = command_menu {
@@ -599,236 +603,6 @@ fn clear(ctx: &CanvasRenderingContext2d, color: &str) {
 /// ネイティブ戦闘演出を 1 フレーム描画する。攻撃側→防御側タイルへの弾道/斬撃、
 /// 着弾フラッシュ、ダメージ数字（またはミス表示）を `anim.progress()` に従って
 /// 重ねる。SRC_BA の `.eve` は使わずエンジン側のみで完結する最小演出。
-fn draw_battle_anim(
-    ctx: &CanvasRenderingContext2d,
-    anim: &src_core::BattleAnim,
-    scroll: (u32, u32),
-    assets: &Assets,
-) {
-    use src_core::AttackKind;
-    let ts = f64::from(TILE_SIZE);
-    // タイル中心のスクリーン座標。
-    let center = |tx: u32, ty: u32| {
-        src_core::scene::map_view::map_to_pixel_center(i64::from(tx), i64::from(ty), scroll)
-    };
-    let p = anim.progress();
-    let (dcx, dcy) = center(anim.defender.0, anim.defender.1);
-    let (acx, acy) = center(anim.attacker.0, anim.attacker.1);
-
-    // 演出種別ごとの基調色 (R,G,B)。
-    let (kr, kg, kb) = match anim.kind {
-        AttackKind::Beam => (120u8, 220u8, 255u8),
-        AttackKind::Shoot => (255, 220, 120),
-        AttackKind::Melee => (255, 255, 255),
-        AttackKind::Generic => (255, 200, 200),
-    };
-
-    if anim.hit {
-        // 1) 弾道 / 斬撃: 攻撃側→防御側のラインを前半で伸ばす (ビームは持続)。
-        let travel = (p / 0.45).clamp(0.0, 1.0);
-        let beam = anim.kind == AttackKind::Beam;
-        if travel < 1.0 || beam {
-            let (ex, ey) = if beam {
-                (dcx, dcy)
-            } else {
-                (acx + (dcx - acx) * travel, acy + (dcy - acy) * travel)
-            };
-            let line_alpha = if beam { (1.0 - p) * 0.8 } else { 0.7 };
-            ctx.set_stroke_style_str(&format!("rgba({kr},{kg},{kb},{line_alpha:.3})"));
-            ctx.set_line_width(if anim.kind == AttackKind::Melee {
-                2.0
-            } else {
-                4.0
-            });
-            ctx.begin_path();
-            ctx.move_to(acx, acy);
-            ctx.line_to(ex, ey);
-            ctx.stroke();
-        }
-        // 2) 着弾エフェクト: SRC_BA のフレームスプライト (色キー透過) を優先し、
-        //    読み込まれていない/未デコードならジオメトリックなフラッシュにフォール
-        //    バックする。フレームは impact 進捗 (p=0.25 以降) に沿って 1 枚ずつ進む。
-        let mut sprite_drawn = false;
-        if p >= 0.25 {
-            let impact = ((p - 0.25) / 0.75).clamp(0.0, 1.0);
-            // 種別ごとのフレームセット (basename stem prefix, 枚数)。
-            let (prefix, count) = match anim.kind {
-                AttackKind::Beam => ("effect_burn(lightblue)", 11usize),
-                AttackKind::Shoot => ("effect_burn(red)", 11),
-                AttackKind::Melee => ("effect_flair", 8),
-                AttackKind::Generic => ("effect_burn(white)", 11),
-            };
-            let frame = ((impact * count as f64) as usize).min(count - 1) + 1;
-            let key = format!("{prefix}{frame:02}");
-            if let Some(canvas) = assets.transparent_image(&key) {
-                let size = ts * 1.8;
-                // 終盤 (impact>0.8) でフェードアウト。
-                let fade = if impact > 0.8 {
-                    ((1.0 - impact) / 0.2).clamp(0.0, 1.0)
-                } else {
-                    1.0
-                };
-                let prev = ctx.global_alpha();
-                ctx.set_global_alpha((prev * fade).clamp(0.0, 1.0));
-                let _ = ctx.draw_image_with_html_canvas_element_and_dw_and_dh(
-                    &canvas,
-                    dcx - size / 2.0,
-                    dcy - size / 2.0,
-                    size,
-                    size,
-                );
-                ctx.set_global_alpha(prev);
-                sprite_drawn = true;
-            }
-        }
-        // フォールバック: 防御側に拡大しながら消えるリング + 白コア。
-        if !sprite_drawn && p >= 0.25 {
-            let impact = ((p - 0.3) / 0.7).clamp(0.0, 1.0);
-            let radius = ts * (0.25 + impact * 0.55);
-            let flash_alpha = (1.0 - impact) * 0.85;
-            ctx.set_fill_style_str(&format!("rgba({kr},{kg},{kb},{flash_alpha:.3})"));
-            ctx.begin_path();
-            let _ = ctx.arc(dcx, dcy, radius, 0.0, std::f64::consts::TAU);
-            ctx.fill();
-            let core_alpha = (1.0 - impact) * 0.9;
-            ctx.set_fill_style_str(&format!("rgba(255,255,255,{core_alpha:.3})"));
-            ctx.begin_path();
-            let _ = ctx.arc(dcx, dcy, radius * 0.4, 0.0, std::f64::consts::TAU);
-            ctx.fill();
-        }
-        // 3) ダメージ数字: 着弾後に上昇しながらフェード。
-        if p >= 0.3 && anim.damage > 0 {
-            let rise = (p - 0.3) / 0.7;
-            let ny = dcy - ts * 0.3 - rise * ts * 0.7;
-            let num_alpha = (1.0 - rise).clamp(0.0, 1.0);
-            let text = anim.damage.to_string();
-            ctx.set_font(&format!("bold 22px {JP_SANS}"));
-            ctx.set_text_align("center");
-            ctx.set_text_baseline("middle");
-            ctx.set_fill_style_str(&format!("rgba(0,0,0,{:.3})", num_alpha * 0.8));
-            let _ = ctx.fill_text(&text, dcx + 1.5, ny + 1.5);
-            ctx.set_fill_style_str(&format!("rgba(255,90,70,{num_alpha:.3})"));
-            let _ = ctx.fill_text(&text, dcx, ny);
-        }
-        // 4) 撃破表示。
-        if anim.killed && p >= 0.45 {
-            let ka = ((p - 0.45) / 0.55).clamp(0.0, 1.0);
-            let alpha = (1.0 - (ka - 0.5).abs() * 2.0).clamp(0.0, 1.0);
-            ctx.set_font(&format!("bold 16px {JP_SANS}"));
-            ctx.set_text_align("center");
-            ctx.set_text_baseline("middle");
-            ctx.set_fill_style_str(&format!("rgba(255,210,80,{alpha:.3})"));
-            let _ = ctx.fill_text("撃破", dcx, dcy - ts * 1.1);
-        }
-    } else {
-        // ミス: "MISS" が上昇しながらフェード。
-        let ny = dcy - ts * 0.3 - p * ts * 0.6;
-        let alpha = (1.0 - p).clamp(0.0, 1.0);
-        ctx.set_font(&format!("bold 18px {JP_SANS}"));
-        ctx.set_text_align("center");
-        ctx.set_text_baseline("middle");
-        ctx.set_fill_style_str(&format!("rgba(0,0,0,{:.3})", alpha * 0.7));
-        let _ = ctx.fill_text("MISS", dcx + 1.0, ny + 1.0);
-        ctx.set_fill_style_str(&format!("rgba(220,235,255,{alpha:.3})"));
-        let _ = ctx.fill_text("MISS", dcx, ny);
-    }
-}
-
-/// 戦闘演出中に重ねる戦闘会話 (メッセージ) ウィンドウ。非戦闘の Talk ダイアログと
-/// 同じ暗色パネル + 金枠・同サイズ (画面下部) に統一し、Windows 風 VB5 デザインは廃止。
-/// 上段に攻防 2 機の HUD (機体アイコン + HP/EN)、下段に発話者 (攻撃側) の顔・名前・
-/// メッセージを表示する。データは `battle_anim` の攻撃側 / 防御側タイルから live
-/// `database` を引いて解決する (撃破され盤面から除去された側は欠落 → 非表示)。
-fn draw_combat_window(
-    ctx: &CanvasRenderingContext2d,
-    database: &GameDatabase,
-    anim: &src_core::BattleAnim,
-    last_message: Option<&str>,
-    assets: &Assets,
-) {
-    let resolve = |pos: (u32, u32)| widgets::resolve_combatant_hud(database, pos);
-    let atk = resolve(anim.attacker);
-    let def = resolve(anim.defender);
-    if atk.is_none() && def.is_none() {
-        return;
-    }
-
-    let cw = f64::from(CANVAS_WIDTH);
-    let ch = f64::from(CANVAS_HEIGHT);
-    // 対話ウィンドウと同じ窓 (`scene::dialog::window_area`、画面下 45%・暗色パネル + 金枠)。
-    use src_core::scene::dialog as dlg;
-    let win = dlg::window_area();
-    let (win_top, win_h, pad) = (win.y, win.h, dlg::PAD);
-    ctx.set_fill_style_str(dlg::BACKDROP_COLOR);
-    ctx.fill_rect(0.0, 0.0, cw, ch);
-    ctx.set_fill_style_str(dlg::WINDOW_FILL);
-    ctx.fill_rect(win.x, win.y, win.w, win.h);
-    ctx.set_stroke_style_str(dlg::WINDOW_BORDER);
-    ctx.set_line_width(2.0);
-    ctx.stroke_rect(win.x, win.y, win.w, win.h);
-
-    // 上段: 攻防 2 機の HUD (機体アイコン + HP/EN のみ、暗背景用の明色)。
-    let block_w = (cw - 12.0 - pad * 3.0) / 2.0;
-    let hud_top = win_top + pad;
-    if let Some(a) = atk.as_ref() {
-        let prims = widgets::combatant_hud(6.0 + pad, hud_top, block_w, a, false, true);
-        crate::render_frame::draw_prims(ctx, assets, &prims);
-    }
-    if let Some(d) = def.as_ref() {
-        let prims =
-            widgets::combatant_hud(6.0 + pad * 2.0 + block_w, hud_top, block_w, d, false, true);
-        crate::render_frame::draw_prims(ctx, assets, &prims);
-    }
-
-    // 区切り線。
-    let div_y = hud_top + 44.0;
-    ctx.set_stroke_style_str("#4a5068");
-    ctx.set_line_width(1.0);
-    ctx.begin_path();
-    ctx.move_to(6.0 + pad, div_y + 0.5);
-    ctx.line_to(cw - 6.0 - pad, div_y + 0.5);
-    ctx.stroke();
-
-    // 下段: 発話者 (攻撃側) の顔 + 名前 + メッセージ (Talk 風)。
-    let sy = div_y + pad;
-    let face_x = 6.0 + pad;
-    let face_size = ((win_top + win_h - pad) - sy).clamp(48.0, 88.0);
-    ctx.set_stroke_style_str("#a8b8d0");
-    ctx.set_line_width(1.0);
-    ctx.stroke_rect(face_x, sy, face_size, face_size);
-    if let Some(a) = atk.as_ref() {
-        if let Some(img) = assets.find_image(&a.face) {
-            let _ = ctx.draw_image_with_html_image_element_and_dw_and_dh(
-                img, face_x, sy, face_size, face_size,
-            );
-        }
-    }
-
-    let text_x = face_x + face_size + pad;
-    let mut ty = sy;
-    ctx.set_text_align("left");
-    ctx.set_text_baseline("top");
-    if let Some(a) = atk.as_ref() {
-        if !a.name.is_empty() {
-            ctx.set_fill_style_str("#ffffff");
-            ctx.set_font(&format!("bold 15px {JP_SANS}"));
-            let _ = ctx.fill_text(&a.name, text_x, ty);
-            ty += 22.0;
-        }
-    }
-    if let Some(msg) = last_message {
-        ctx.set_fill_style_str("#e6e6f0");
-        ctx.set_font(&format!("14px {JP_SANS}"));
-        for line in wrap_columns(msg, 46) {
-            let _ = ctx.fill_text(&line, text_x, ty);
-            ty += 19.0;
-            if ty > win_top + win_h - 18.0 {
-                break;
-            }
-        }
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 /// マップ画面の盤面以外の地: マップがあれば右のステータスパネル
 /// (`scene::status_panel::build_status_panel_frame`)、無ければ黒地。

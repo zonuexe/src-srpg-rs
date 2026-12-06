@@ -183,6 +183,26 @@ pub enum Prim {
         rect: Area,
         prims: Vec<Prim>,
     },
+    /// `prims` を不透明度 `alpha` (0〜1、外側の不透明度に掛ける) で描く (フェードする演出)。
+    Alpha {
+        alpha: f64,
+        prims: Vec<Prim>,
+    },
+    /// 中心 `(cx, cy)`・半径 `r` の円を塗る。
+    FillCircle {
+        cx: f64,
+        cy: f64,
+        r: f64,
+        color: &'static str,
+    },
+    /// 戦闘演出の効果画像 (SRC_BA のフレーム) を、色キー (左上の色) を透過して
+    /// 不透明度 `alpha` で描く。画像が無ければ `fallback`。
+    Sprite {
+        key: String,
+        rect: Area,
+        alpha: f64,
+        fallback: Vec<Prim>,
+    },
 }
 
 /// 層付きの基本図形 1 つ。

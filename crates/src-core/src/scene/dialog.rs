@@ -101,6 +101,26 @@ pub fn menu_choice_at(prompt: &str, num_options: usize, x: i32, y: i32) -> Optio
         .map(|i| (i + 1) as u32)
 }
 
+/// 画面を暗くする幕と、対話ウィンドウの枠 (戦闘会話窓も同じ窓を使う)。
+pub fn window_prims() -> Vec<Prim> {
+    let win = window_area();
+    vec![
+        Prim::FillRect {
+            rect: screen_area(),
+            color: BACKDROP_COLOR,
+        },
+        Prim::FillRect {
+            rect: win,
+            color: WINDOW_FILL,
+        },
+        Prim::StrokeRect {
+            rect: win,
+            color: WINDOW_BORDER,
+            width: 2.0,
+        },
+    ]
+}
+
 /// 対話ウィンドウの表示リスト (`clear: None`。シーンの上に重ねる)。
 /// 描かないもの (`Wait Click` の無音待ち、Hotpoint を直接クリックして選ぶ `Menu`) は `None`。
 pub fn build_dialog_frame(
@@ -125,21 +145,8 @@ pub fn build_dialog_frame(
         align,
         baseline,
     };
+    f.extend(Layer::Dialog, window_prims());
     let mut push = |p| f.push(Layer::Dialog, p);
-
-    push(Prim::FillRect {
-        rect: screen_area(),
-        color: BACKDROP_COLOR,
-    });
-    push(Prim::FillRect {
-        rect: win,
-        color: WINDOW_FILL,
-    });
-    push(Prim::StrokeRect {
-        rect: win,
-        color: WINDOW_BORDER,
-        width: 2.0,
-    });
 
     match dialog {
         PendingDialog::Talk { speaker, body } => {

@@ -63,8 +63,8 @@
   (`item_top` / `option_top` / `row_top`) はクリック判定と同じ関数から取る。
   - 複数の画面が使う部品は `scene::widgets` (`vb_dialog`・`combatant_hud`・`combat_bar`・
     `resolve_combatant_hud`) に置き、図形列 (`Vec<Prim>`) を返す。まだ表示リストに移して
-    いない画面 (設定画面の枠・戦闘会話窓の見出し) は src-web の
-    `render_frame::draw_prims` でその図形列を描くので、部品の定義は 1 つだけ。
+    いない画面は一時 src-web の `render_frame::draw_prims` でその図形列を描いていた
+    (戦闘会話窓を移して不要になり、削除した)。
   - 図形に `Prim::Polyline` (ベベル枠の 2 辺・区切り線) と `Baseline::Bottom`・`Align::Right`
     を足した。ゲージ見出し「ＨＰ」「ＥＮ」の幅は全角 2 文字 = 20px として固定した
     (旧描画は `measureText` で測っていた。結果は同じ)。
@@ -108,6 +108,20 @@
   - Tukabark のデータでパイロット 2 人を `Create` してインターミッションの「ステータス」から
     開き、2 機とも旧描画とピクセル一致 (精神コマンドの 2 行折り返しを含む) を確認した。
   - 見つけた不具合 (未修正): この手順で `Create` した機体は武器欄が「（武器なし）」になる。
+- **戦闘演出・戦闘会話窓（済、2026-12）**: `scene::combat_view` の
+  `build_battle_effects_frame` (弾道・着弾・ダメージ数字・撃破・MISS) と
+  `build_combat_window_frame` (攻防 2 機の HUD と攻撃側のメッセージ)。窓の暗幕と枠は
+  対話ウィンドウと同じ `dialog::window_prims` から作る。src-web の `draw_prims` は使う所が
+  なくなったので削除した。
+  - 演出の形は `BattleAnim::progress` だけで決まる。フェードは色の文字列に不透明度を
+    埋め込むのをやめ、`Prim::Alpha { alpha, prims }` (外側の不透明度に掛ける) で表す
+    (図形の色は `&'static str` のまま)。円は `Prim::FillCircle`。SRC_BA の効果画像は
+    色キー透過が要るので `Prim::Sprite { key, rect, alpha, fallback }` とし、読めなければ
+    `fallback` のリングを描く。
+  - 確認: 時計 (`performance.now`) と `requestAnimationFrame` を JS で差し替えて 16ms ずつ
+    手で進め、Tukabark (`animation.txt` を除いて内蔵演出を使わせる) の攻撃の 3 時点を
+    旧描画と比べた。2 時点は一致、1 時点は 1 画素が 1 階調違う (旧描画は不透明度を
+    小数 3 桁に丸めて色の文字列に入れていた)。
 
 ---
 
