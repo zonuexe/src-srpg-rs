@@ -28,6 +28,7 @@ use src_core::scene::unit_list::{
     self as ulist, COLUMNS as UL_COLUMNS, HEADER_TOP as UL_HEADER_TOP, ROW_HEIGHT as UL_ROW_HEIGHT,
     UNIT_LIST_HEIGHT, UNIT_LIST_WIDTH,
 };
+use src_core::scene::widgets;
 use src_core::settings::Settings;
 use src_core::util::text::wrap_columns;
 use src_core::{GameDatabase, Scene, Turn, CANVAS_HEIGHT, CANVAS_WIDTH};
@@ -70,7 +71,7 @@ pub fn draw_scene(ctx: &CanvasRenderingContext2d, assets: &Assets, frame: &Frame
     match scene {
         _ if listed.is_some() => {}
         Scene::Title => draw_title(ctx, assets),
-        Scene::Configuration => draw_configuration(ctx, settings),
+        Scene::Configuration => draw_configuration(ctx, settings, assets),
         // 表示リスト (`src_core::scene::intermission::build_frame`) で描く。
         Scene::Intermission => {}
         Scene::MapView => {
@@ -116,7 +117,8 @@ pub fn draw_scene(ctx: &CanvasRenderingContext2d, assets: &Assets, frame: &Frame
                 }
                 // コマンドメニュー（ユニット / マップ）
                 if let Some(m) = command_menu {
-                    draw_command_menu(ctx, m);
+                    let rf = src_core::scene::command_menu::build_command_menu_frame(m);
+                    crate::render_frame::execute(ctx, assets, &rf);
                 }
             }
         }
@@ -126,12 +128,14 @@ pub fn draw_scene(ctx: &CanvasRenderingContext2d, assets: &Assets, frame: &Frame
     }
     // 反撃手段選択中はオリジナル風の戦闘窓を最優先で描画 (素の Menu より上)。
     if let Some(rd) = reaction_data {
-        draw_reaction_window(ctx, database, rd, assets);
+        let rf = src_core::scene::reaction::build_reaction_frame(rd, database);
+        crate::render_frame::execute(ctx, assets, &rf);
         return;
     }
     // 武器選択中も同様に専用窓を描画。
     if let Some(wd) = weapon_select_data {
-        draw_weapon_select_window(ctx, database, wd, assets);
+        let rf = src_core::scene::weapon_select::build_weapon_select_frame(wd, database);
+        crate::render_frame::execute(ctx, assets, &rf);
         return;
     }
     // 対話ウィンドウは全シーンより上に描く (`scene::dialog::build_dialog_frame`)。
@@ -139,49 +143,6 @@ pub fn draw_scene(ctx: &CanvasRenderingContext2d, assets: &Assets, frame: &Frame
         .and_then(|d| src_core::scene::dialog::build_dialog_frame(d, hotpoints, database))
     {
         crate::render_frame::execute(ctx, assets, &rf);
-    }
-}
-
-/// コマンドメニューを画面左上の決まった位置に描画。
-fn draw_command_menu(ctx: &CanvasRenderingContext2d, menu: &src_core::CommandMenu) {
-    use src_core::scene::command_menu::{
-        MENU_ITEM_HEIGHT, MENU_PADDING, MENU_WIDTH, MENU_X, MENU_Y,
-    };
-    let (labels, title): (Vec<String>, &str) = match menu {
-        src_core::CommandMenu::Unit { items, .. } => (
-            items.iter().map(|a| a.label().to_string()).collect(),
-            "ユニット",
-        ),
-        src_core::CommandMenu::Map { items, .. } => (
-            items.iter().map(|a| a.label().to_string()).collect(),
-            "マップ",
-        ),
-    };
-    let n = labels.len() as i32;
-    let height = MENU_ITEM_HEIGHT * n + MENU_PADDING * 2;
-    let x = MENU_X as f64;
-    let y = MENU_Y as f64;
-    let w = MENU_WIDTH as f64;
-    let h = height as f64;
-    // 枠
-    ctx.set_fill_style_str("rgba(20,24,40,0.95)");
-    ctx.fill_rect(x, y, w, h);
-    ctx.set_stroke_style_str("#f0e68c");
-    ctx.set_line_width(2.0);
-    ctx.stroke_rect(x, y, w, h);
-    // タイトル（小さく）
-    ctx.set_fill_style_str("#9aa0b4");
-    ctx.set_text_align("right");
-    ctx.set_text_baseline("top");
-    ctx.set_font(&format!("11px {JP_SANS}"));
-    let _ = ctx.fill_text(title, x + w - 6.0, y + 2.0);
-    // 項目列
-    ctx.set_text_align("left");
-    ctx.set_font(&format!("bold 14px {JP_SANS}"));
-    ctx.set_fill_style_str("#e6e6f0");
-    for (i, label) in labels.iter().enumerate() {
-        let iy = y + (MENU_PADDING + MENU_ITEM_HEIGHT * i as i32) as f64 + 4.0;
-        let _ = ctx.fill_text(label, x + 12.0, iy);
     }
 }
 
@@ -811,228 +772,6 @@ fn draw_battle_anim(
     }
 }
 
-/// 戦闘ウィンドウに表示する 1 機ぶんのスナップショット。
-struct CombatantHud {
-    /// パイロット顔グラのヒント (bitmap → nickname)。
-    face: String,
-    /// 機体スプライトのヒント (UnitData.bitmap → unit_data_name)。オリジナル
-    /// 戦闘窓は顔グラの隣に機体アイコンも並べる。
-    sprite: String,
-    /// パイロット愛称 (反撃窓の「機体 パイロット」行用)。
-    name: String,
-    /// 機体名 (同上)。
-    unit: String,
-    level: i32,
-    morale: i32,
-    hp_cur: f64,
-    hp_max: f64,
-    en_cur: f64,
-    en_max: f64,
-}
-
-/// タイル位置から戦闘 HUD を解決する (顔・Lv・気力・HP/EN・名前)。盤上に
-/// ユニットが居なければ `None` (撃破され除去された側など)。
-fn resolve_combatant_hud(database: &GameDatabase, pos: (u32, u32)) -> Option<CombatantHud> {
-    let u = database.units_at(pos.0, pos.1).next()?;
-    let hp_max = database.effective_max_hp(u) as f64;
-    let hp_cur = (hp_max - u.displayed_damage).max(0.0);
-    let en_max = database.effective_max_en(u);
-    let en_cur = (en_max - u.en_consumed).max(0);
-    let mp = u.main_pilot_name();
-    let pilot = if mp.is_empty() {
-        None
-    } else {
-        database.effective_pilot_data(mp)
-    };
-    let pilot_inst = u
-        .pilot_ids
-        .first()
-        .and_then(|id| database.pilot_instance_by_id(id));
-    let level = pilot_inst.map(|p| p.level).unwrap_or(1);
-    let name = pilot
-        .as_ref()
-        .map(|p| p.nickname.clone())
-        .unwrap_or_default();
-    let face = pilot
-        .as_ref()
-        .and_then(|p| p.bitmap.clone())
-        .or_else(|| pilot.as_ref().map(|p| p.nickname.clone()))
-        .unwrap_or_default();
-    // 機体スプライト: UnitData.bitmap があれば優先、無ければ unit_data_name
-    // (マップ描画と同じ解決順)。
-    let unit_data = database.unit_by_name(&u.unit_data_name);
-    let sprite = unit_data
-        .as_ref()
-        .map(|d| d.bitmap.clone())
-        .filter(|b| !b.is_empty())
-        .unwrap_or_else(|| u.unit_data_name.clone());
-    Some(CombatantHud {
-        face,
-        sprite,
-        name,
-        unit: unit_data.map(|d| d.name.clone()).unwrap_or_default(),
-        level,
-        morale: u.morale,
-        hp_cur,
-        hp_max,
-        en_cur: en_cur as f64,
-        en_max: en_max as f64,
-    })
-}
-
-/// HP/EN の値テキスト + ゲージ (オリジナル SRC `Status.bas` 準拠)。値を上、
-/// ゲージを直下に描く。ゲージは「赤地に緑の現在値 + 沈み込みベベル枠」で、
-/// 原典の `upic.Line ... rgb(0,210,0)/rgb(200,0,0)` と枠 rgb(100,100,100)/
-/// rgb(220,220,220) を再現する (減った分が赤く見える。緑→黄→赤の変化はしない)。
-#[allow(clippy::too_many_arguments)]
-fn draw_combat_bar(
-    ctx: &CanvasRenderingContext2d,
-    x: f64,
-    y: f64,
-    w: f64,
-    label: &str,
-    cur: f64,
-    max: f64,
-    dark: bool,
-) {
-    // ラベル「ＨＰ/ＥＮ」= 青、数値 = 黒 (原典 rgb(0,0,150) / rgb(0,0,0))。
-    // 暗背景の戦闘会話窓では視認性のため明色に振る。
-    let (label_col, value_col) = if dark {
-        ("#8fd6e6", "#f2f2f2")
-    } else {
-        ("#000096", "#101010")
-    };
-    ctx.set_font(&format!("10px {JP_SANS}"));
-    ctx.set_text_align("left");
-    ctx.set_text_baseline("top");
-    ctx.set_fill_style_str(label_col);
-    let _ = ctx.fill_text(label, x, y);
-    let label_w = ctx.measure_text(label).map(|m| m.width()).unwrap_or(20.0) + 4.0;
-    ctx.set_fill_style_str(value_col);
-    let _ = ctx.fill_text(
-        &format!("{}/{}", cur.round() as i64, max.round() as i64),
-        x + label_w,
-        y,
-    );
-
-    // ゲージ (枠 7px / 塗り高 5px)。
-    let gy = y + 11.0;
-    let gh = 6.0;
-    let frac = if max <= 0.0 {
-        0.0
-    } else {
-        (cur / max).clamp(0.0, 1.0)
-    };
-    // 赤背景 → 緑の現在値。
-    ctx.set_fill_style_str("#c80000");
-    ctx.fill_rect(x + 1.0, gy + 1.0, w - 1.0, gh - 1.0);
-    ctx.set_fill_style_str("#00d200");
-    ctx.fill_rect(x + 1.0, gy + 1.0, (w - 1.0) * frac, gh - 1.0);
-    // 沈み込みベベル枠: 上/左 = 暗灰、下/右 = 明灰。
-    ctx.set_line_width(1.0);
-    ctx.set_stroke_style_str("#646464");
-    ctx.begin_path();
-    ctx.move_to(x + 0.5, gy + gh - 0.5);
-    ctx.line_to(x + 0.5, gy + 0.5);
-    ctx.line_to(x + w - 0.5, gy + 0.5);
-    ctx.stroke();
-    ctx.set_stroke_style_str("#dcdcdc");
-    ctx.begin_path();
-    ctx.move_to(x + w - 0.5, gy + 0.5);
-    ctx.line_to(x + w - 0.5, gy + gh - 0.5);
-    ctx.line_to(x + 0.5, gy + gh - 0.5);
-    ctx.stroke();
-}
-
-/// 戦闘窓ヘッダの 1 機分を描く。`with_pilot` で 2 種のレイアウトを切り替える:
-/// - `true` (武器選択 / 反撃窓): `[パイロット顔] [Lv / 気力] [機体スプライト] [HP / EN]`
-/// - `false` (戦闘会話メッセージ窓): `[機体スプライト] [HP / EN]` のみ (顔・Lv/気力なし。
-///   発話者の顔は窓下段のポートレートにのみ出る)。
-///
-/// 画像 (顔・機体) が無いスロットは灰塗りせず薄枠のみ (原典では敵の「怪」等も画像で、
-/// 素材未配置時に文字代替はしない方針)。
-#[allow(clippy::too_many_arguments)]
-fn draw_combatant_hud(
-    ctx: &CanvasRenderingContext2d,
-    x: f64,
-    top: f64,
-    block_w: f64,
-    hud: &CombatantHud,
-    assets: &Assets,
-    with_pilot: bool,
-    dark: bool,
-) {
-    let fs = 32.0;
-    let gap = 5.0;
-    let sprite_img = if hud.sprite.is_empty() {
-        None
-    } else {
-        assets.find_image(&hud.sprite)
-    };
-    // 暗背景 (戦闘会話窓) では枠・文字を明色に。
-    let frame_col = if dark { "#6b7a92" } else { "#b9b6a3" };
-    let lv_col = if dark { "#cfe0ff" } else { "#000080" };
-
-    // 画像スロット (画像があれば描画、無ければ薄い空枠のみ)。
-    let draw_slot = |img: Option<&web_sys::HtmlImageElement>, ix: f64| {
-        if let Some(im) = img {
-            let _ = ctx.draw_image_with_html_image_element_and_dw_and_dh(im, ix, top, fs, fs);
-            ctx.set_stroke_style_str(if dark { "#20242c" } else { "#404040" });
-        } else {
-            ctx.set_stroke_style_str(frame_col);
-        }
-        ctx.set_line_width(1.0);
-        ctx.stroke_rect(ix + 0.5, top + 0.5, fs, fs);
-    };
-
-    let mut cur_x = x;
-    if with_pilot {
-        // 1) パイロット顔。
-        let face_img = if hud.face.is_empty() {
-            None
-        } else {
-            assets.find_image(&hud.face)
-        };
-        draw_slot(face_img, cur_x);
-        cur_x += fs + gap;
-        // 2) Lv / 気力 (2 行)。
-        ctx.set_fill_style_str(lv_col);
-        ctx.set_font(&format!("bold 11px {JP_SANS}"));
-        ctx.set_text_align("left");
-        ctx.set_text_baseline("top");
-        let _ = ctx.fill_text(&format!("Lv{}", hud.level), cur_x, top + 3.0);
-        let _ = ctx.fill_text(&format!("M{}", hud.morale), cur_x, top + 18.0);
-        cur_x += 32.0; // Lv/気力 列幅
-    }
-
-    // 3) 機体スプライト。
-    draw_slot(sprite_img, cur_x);
-    cur_x += fs + gap;
-
-    // 4) HP / EN (数値 + 緑バー) を 2 行。
-    let bw = (x + block_w) - cur_x;
-    draw_combat_bar(
-        ctx,
-        cur_x,
-        top + 2.0,
-        bw,
-        "ＨＰ",
-        hud.hp_cur,
-        hud.hp_max,
-        dark,
-    );
-    draw_combat_bar(
-        ctx,
-        cur_x,
-        top + 20.0,
-        bw,
-        "ＥＮ",
-        hud.en_cur,
-        hud.en_max,
-        dark,
-    );
-}
-
 /// 戦闘演出中に重ねる戦闘会話 (メッセージ) ウィンドウ。非戦闘の Talk ダイアログと
 /// 同じ暗色パネル + 金枠・同サイズ (画面下部) に統一し、Windows 風 VB5 デザインは廃止。
 /// 上段に攻防 2 機の HUD (機体アイコン + HP/EN)、下段に発話者 (攻撃側) の顔・名前・
@@ -1045,7 +784,7 @@ fn draw_combat_window(
     last_message: Option<&str>,
     assets: &Assets,
 ) {
-    let resolve = |pos: (u32, u32)| resolve_combatant_hud(database, pos);
+    let resolve = |pos: (u32, u32)| widgets::resolve_combatant_hud(database, pos);
     let atk = resolve(anim.attacker);
     let def = resolve(anim.defender);
     if atk.is_none() && def.is_none() {
@@ -1070,19 +809,13 @@ fn draw_combat_window(
     let block_w = (cw - 12.0 - pad * 3.0) / 2.0;
     let hud_top = win_top + pad;
     if let Some(a) = atk.as_ref() {
-        draw_combatant_hud(ctx, 6.0 + pad, hud_top, block_w, a, assets, false, true);
+        let prims = widgets::combatant_hud(6.0 + pad, hud_top, block_w, a, false, true);
+        crate::render_frame::draw_prims(ctx, assets, &prims);
     }
     if let Some(d) = def.as_ref() {
-        draw_combatant_hud(
-            ctx,
-            6.0 + pad * 2.0 + block_w,
-            hud_top,
-            block_w,
-            d,
-            assets,
-            false,
-            true,
-        );
+        let prims =
+            widgets::combatant_hud(6.0 + pad * 2.0 + block_w, hud_top, block_w, d, false, true);
+        crate::render_frame::draw_prims(ctx, assets, &prims);
     }
 
     // 区切り線。
@@ -1132,238 +865,6 @@ fn draw_combat_window(
             }
         }
     }
-}
-
-/// 反撃手段選択ウィンドウ (オリジナル SRC 戦闘窓風)。中央寄せの明色 VB5 窓に、
-/// タイトル (反撃：<武器> 攻撃力=N 命中率=N%) + 攻防 2 機の HUD + 防御側
-/// 「機体 パイロット」+ 各選択肢 (反撃/回避/防御/援護防御) を命中率付きで描く。
-/// 選択肢行のジオメトリは src-core `scene::reaction::reaction_choice_at` と共有する。
-fn draw_reaction_window(
-    ctx: &CanvasRenderingContext2d,
-    database: &GameDatabase,
-    data: &src_core::scene::reaction::ReactionWindowData,
-    assets: &Assets,
-) {
-    use src_core::scene::reaction::{
-        reaction_win_x, REACTION_OPT_H, REACTION_OPT_TOP, REACTION_PAD, REACTION_WIN_H,
-        REACTION_WIN_W, REACTION_WIN_Y,
-    };
-    let cw = f64::from(CANVAS_WIDTH);
-    let ch = f64::from(CANVAS_HEIGHT);
-    // 半透明バックドロップ。
-    ctx.set_fill_style_str("rgba(0,0,0,0.30)");
-    ctx.fill_rect(0.0, 0.0, cw, ch);
-
-    let wx = reaction_win_x();
-    let wy = REACTION_WIN_Y;
-    let ww = REACTION_WIN_W;
-    let wh = REACTION_WIN_H;
-    draw_vb6_dialog(
-        ctx,
-        wx as i64,
-        wy as i64,
-        ww as u32,
-        wh as u32,
-        &format!(
-            "反撃：{} 攻撃力={} 命中率={}%",
-            truncate(&data.weapon, 8),
-            data.power,
-            data.base_hit
-        ),
-    );
-
-    let pad = REACTION_PAD;
-    // 2 機ヘッダ (攻撃側 左 / 防御側 右)。
-    let hud_top = wy + 22.0;
-    let block_w = (ww - pad * 3.0) / 2.0;
-    if let Some(a) = resolve_combatant_hud(database, data.attacker) {
-        draw_combatant_hud(ctx, wx + pad, hud_top, block_w, &a, assets, true, false);
-    }
-    let def_hud = resolve_combatant_hud(database, data.defender);
-    if let Some(d) = def_hud.as_ref() {
-        draw_combatant_hud(
-            ctx,
-            wx + pad * 2.0 + block_w,
-            hud_top,
-            block_w,
-            d,
-            assets,
-            true,
-            false,
-        );
-        // 防御側「機体 パイロット」行。
-        ctx.set_fill_style_str("#101010");
-        ctx.set_font(&format!("bold 12px {JP_SANS}"));
-        ctx.set_text_align("left");
-        ctx.set_text_baseline("top");
-        let _ = ctx.fill_text(&format!("{} {}", d.unit, d.name), wx + pad, wy + 74.0);
-    }
-
-    // 選択肢 (反撃/回避/防御/援護防御の切り替え) + 命中率。クリック判定と同一ジオメトリ。
-    let opt_top = wy + REACTION_OPT_TOP;
-    ctx.set_text_baseline("middle");
-    for (i, opt) in data.options.iter().take(6).enumerate() {
-        let oy = opt_top + i as f64 * REACTION_OPT_H;
-        let mid = oy + REACTION_OPT_H / 2.0;
-        // 先頭 (既定=反撃) の行をうっすらハイライト。
-        if i == 0 {
-            ctx.set_fill_style_str("rgba(40,90,200,0.12)");
-            ctx.fill_rect(wx + pad - 2.0, oy, ww - pad * 2.0 + 4.0, REACTION_OPT_H);
-        }
-        ctx.set_text_align("left");
-        ctx.set_fill_style_str("#1840c0");
-        ctx.set_font(&format!("bold 13px {JP_SANS}"));
-        let _ = ctx.fill_text(&format!("[{}]", i + 1), wx + pad + 4.0, mid);
-        ctx.set_fill_style_str("#101010");
-        ctx.set_font(&format!("13px {JP_SANS}"));
-        let _ = ctx.fill_text(&opt.label, wx + pad + 38.0, mid);
-        ctx.set_text_align("right");
-        ctx.set_fill_style_str("#0a6a78");
-        if let Some(hit) = opt.hit_pct {
-            let _ = ctx.fill_text(&format!("命中 {hit}%"), wx + ww - pad - 4.0, mid);
-        }
-    }
-
-    ctx.set_text_align("right");
-    ctx.set_text_baseline("bottom");
-    ctx.set_fill_style_str("#6a6a60");
-    ctx.set_font(&format!("11px {JP_SANS}"));
-    let _ = ctx.fill_text("番号キー / クリックで選択", wx + ww - pad, wy + wh - 6.0);
-}
-
-/// 武器選択ウィンドウ (オリジナル SRC 武器選択窓風)。中央寄せの明色 VB5 窓に、
-/// タイトル + 攻防 2 機の HUD + 武器表 (名称/攻撃/命中/CT/弾EN/適応/分類)。
-/// ×=使用不可 (グレー)。行のジオメトリは src-core `scene::weapon_select::weapon_select_choice_at`
-/// と共有する。
-fn draw_weapon_select_window(
-    ctx: &CanvasRenderingContext2d,
-    database: &GameDatabase,
-    data: &src_core::scene::weapon_select::WeaponSelectWindowData,
-    assets: &Assets,
-) {
-    use src_core::scene::weapon_select::{
-        weapon_win_x, WEAPON_PAD, WEAPON_ROW_H, WEAPON_ROW_TOP, WEAPON_WIN_H, WEAPON_WIN_W,
-        WEAPON_WIN_Y,
-    };
-    let cw = f64::from(CANVAS_WIDTH);
-    let ch = f64::from(CANVAS_HEIGHT);
-    ctx.set_fill_style_str("rgba(0,0,0,0.30)");
-    ctx.fill_rect(0.0, 0.0, cw, ch);
-
-    let wx = weapon_win_x();
-    let wy = WEAPON_WIN_Y;
-    let ww = WEAPON_WIN_W;
-    let wh = WEAPON_WIN_H;
-    let title = if data.is_counter {
-        "反撃武器選択"
-    } else {
-        "武器選択"
-    };
-    draw_vb6_dialog(ctx, wx as i64, wy as i64, ww as u32, wh as u32, title);
-
-    let pad = WEAPON_PAD;
-    // 上段: 攻防 2 機の HUD。
-    let hud_top = wy + 22.0;
-    let block_w = (ww - pad * 3.0) / 2.0;
-    if let Some(a) = resolve_combatant_hud(database, data.attacker) {
-        draw_combatant_hud(ctx, wx + pad, hud_top, block_w, &a, assets, true, false);
-    }
-    if let Some(d) = resolve_combatant_hud(database, data.defender) {
-        draw_combatant_hud(
-            ctx,
-            wx + pad * 2.0 + block_w,
-            hud_top,
-            block_w,
-            &d,
-            assets,
-            true,
-            false,
-        );
-    }
-
-    // 列 X (名称=左, 数値=右寄せ, 適応/分類=左)。
-    let col_name = wx + 14.0;
-    let col_pow = wx + 318.0;
-    let col_hit = wx + 380.0;
-    let col_ct = wx + 428.0;
-    let col_ammo = wx + 502.0;
-    let col_adp = wx + 512.0;
-    let col_cls = wx + 556.0;
-
-    // 表ヘッダ。
-    let hdr_y = wy + 74.0;
-    ctx.set_font(&format!("bold 11px {JP_SANS}"));
-    ctx.set_fill_style_str("#13409a");
-    ctx.set_text_baseline("top");
-    ctx.set_text_align("left");
-    let _ = ctx.fill_text("名称", col_name, hdr_y);
-    let _ = ctx.fill_text("適応", col_adp, hdr_y);
-    let _ = ctx.fill_text("分類", col_cls, hdr_y);
-    ctx.set_text_align("right");
-    let _ = ctx.fill_text("攻撃", col_pow, hdr_y);
-    let _ = ctx.fill_text("命中", col_hit, hdr_y);
-    let _ = ctx.fill_text("CT", col_ct, hdr_y);
-    let _ = ctx.fill_text("弾/EN", col_ammo, hdr_y);
-    // ヘッダ下の区切り線。
-    ctx.set_stroke_style_str("#b9b6a3");
-    ctx.set_line_width(1.0);
-    ctx.begin_path();
-    ctx.move_to(wx + pad, hdr_y + 16.0);
-    ctx.line_to(wx + ww - pad, hdr_y + 16.0);
-    ctx.stroke();
-
-    // 武器行。
-    let row_top = wy + WEAPON_ROW_TOP;
-    ctx.set_font(&format!("12px {JP_SANS}"));
-    ctx.set_text_baseline("middle");
-    for (i, r) in data.rows.iter().take(9).enumerate() {
-        let ry = row_top + i as f64 * WEAPON_ROW_H;
-        let mid = ry + WEAPON_ROW_H / 2.0;
-        let col = if r.usable { "#101010" } else { "#9a988c" };
-        ctx.set_fill_style_str(col);
-        ctx.set_text_align("left");
-        // 使用不可は名称頭に × (オリジナル準拠)。
-        let name = if r.usable {
-            format!(" {}", truncate(&r.name, 12))
-        } else {
-            format!("×{}", truncate(&r.name, 12))
-        };
-        let _ = ctx.fill_text(&name, col_name, mid);
-        let _ = ctx.fill_text(&truncate(&r.adaption, 4), col_adp, mid);
-        let _ = ctx.fill_text(&truncate(&r.class, 6), col_cls, mid);
-        ctx.set_text_align("right");
-        let _ = ctx.fill_text(&r.power.to_string(), col_pow, mid);
-        let _ = ctx.fill_text(&format!("{}%", r.hit_pct), col_hit, mid);
-        let ct = if r.critical > 0 {
-            format!("{}%", r.critical)
-        } else {
-            "-".to_string()
-        };
-        let _ = ctx.fill_text(&ct, col_ct, mid);
-        let _ = ctx.fill_text(&r.ammo, col_ammo, mid);
-    }
-    // 武器行の次: 援護攻撃の使用/不使用の切り替え行 (原典 `WeaponListBox`)。
-    if let Some(on) = data.support_attack.filter(|_| data.rows.len() < 9) {
-        let mid = row_top + data.rows.len() as f64 * WEAPON_ROW_H + WEAPON_ROW_H / 2.0;
-        ctx.set_fill_style_str("#13409a");
-        ctx.set_text_align("left");
-        let label = if on {
-            " 援護攻撃：使用する"
-        } else {
-            " 援護攻撃：使用しない"
-        };
-        let _ = ctx.fill_text(label, col_name, mid);
-    }
-
-    ctx.set_text_align("right");
-    ctx.set_text_baseline("bottom");
-    ctx.set_fill_style_str("#6a6a60");
-    ctx.set_font(&format!("11px {JP_SANS}"));
-    let _ = ctx.fill_text(
-        "番号キー / クリックで選択   右クリックで戻る",
-        wx + ww - pad,
-        wy + wh - 6.0,
-    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1534,19 +1035,21 @@ fn draw_title(ctx: &CanvasRenderingContext2d, assets: &Assets) {
 
 // ===== Configuration scene =====
 
-fn draw_configuration(ctx: &CanvasRenderingContext2d, settings: &Settings) {
+fn draw_configuration(ctx: &CanvasRenderingContext2d, settings: &Settings, assets: &Assets) {
     let layout = ConfigurationLayout::original();
     let (offset_x, offset_y) = scene_origin(Scene::Configuration);
 
     // ダイアログ本体の枠 + タイトルバー風の描画
-    draw_vb6_dialog(
-        ctx,
-        offset_x,
-        offset_y,
-        CONFIG_WIDTH,
-        CONFIG_HEIGHT,
+    let frame = widgets::vb_dialog(
+        src_core::render::Area::new(
+            offset_x as f64,
+            offset_y as f64,
+            f64::from(CONFIG_WIDTH),
+            f64::from(CONFIG_HEIGHT),
+        ),
         CFG_CAPTION,
     );
+    crate::render_frame::draw_prims(ctx, assets, &frame);
 
     // クライアント領域開始 (タイトルバー分下にずらす — 値は src-core と共有)
     let cx = offset_x;
@@ -1866,7 +1369,7 @@ fn draw_status_panel(
     );
     if !stage.is_empty() {
         ctx.set_text_align("right");
-        let _ = ctx.fill_text(&truncate(stage, 9), right, y);
+        let _ = ctx.fill_text(&widgets::truncate_chars(stage, 9), right, y);
         ctx.set_text_align("left");
     }
     y += 14.0;
@@ -1949,7 +1452,7 @@ fn draw_status_panel(
         .as_ref()
         .map(|p| p.nickname.clone())
         .unwrap_or_else(|| "(無人)".to_string());
-    let _ = ctx.fill_text(&truncate(&pname, 10), tx, py);
+    let _ = ctx.fill_text(&widgets::truncate_chars(&pname, 10), tx, py);
     py += 13.0;
     ctx.set_font(&format!("10px {JP_SANS}"));
     // レベル (撃墜数)。撃墜数は PilotInstance.skills の「撃墜数 N」(increment_kill_count
@@ -2034,7 +1537,7 @@ fn draw_status_panel(
     if let Some(d) = unit_def {
         ctx.set_fill_style_str(VALUE);
         ctx.set_font(&format!("bold 11px {JP_SANS}"));
-        let _ = ctx.fill_text(&truncate(&d.name, 20), pad_x, y);
+        let _ = ctx.fill_text(&widgets::truncate_chars(&d.name, 20), pad_x, y);
         y += 13.0;
         // 現在地形 + 回避補正。
         if let Some(map) = database.map.as_ref() {
@@ -2146,7 +1649,7 @@ fn draw_status_panel(
     let preview = view.and_then(|v| v.forecast.as_ref()).map(|f| {
         format!(
             "▶{} 命中{}% 与{}",
-            truncate(&f.target, 5),
+            widgets::truncate_chars(&f.target, 5),
             f.hit_pct,
             f.damage
         )
@@ -2189,7 +1692,11 @@ fn draw_status_panel(
                 ctx.set_fill_style_str(if disabled { DISABLED } else { VALUE });
                 ctx.set_text_align("left");
                 let prefix = if active { "▶" } else { "" };
-                let _ = ctx.fill_text(&format!("{prefix}{}", truncate(&wd.name, 16)), pad_x, y);
+                let _ = ctx.fill_text(
+                    &format!("{prefix}{}", widgets::truncate_chars(&wd.name, 16)),
+                    pad_x,
+                    y,
+                );
                 // 攻撃 / 射程 (右寄せ)。
                 ctx.set_text_align("right");
                 let _ = ctx.fill_text(&wd.power.to_string(), col_pow, y);
@@ -2219,18 +1726,6 @@ fn draw_status_panel(
         let _ = ctx.fill_text(&preview_line, pad_x, bottom);
     }
 }
-
-fn truncate(s: &str, max_chars: usize) -> String {
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if i >= max_chars {
-            break;
-        }
-        out.push(c);
-    }
-    out
-}
-
 // ===== Unit list scene =====
 
 fn draw_unit_list(ctx: &CanvasRenderingContext2d, database: &GameDatabase, assets: &Assets) {
@@ -2775,43 +2270,6 @@ fn draw_vb6_etched_frame(ctx: &CanvasRenderingContext2d, x: i64, y: i64, w: u32,
     ctx.line_to(xf + wf, yf + hf);
     ctx.line_to(xf, yf + hf);
     ctx.stroke();
-}
-
-/// VB5 ダイアログ枠（タイトルバー付き）/ VB5 modal dialog frame with title bar.
-fn draw_vb6_dialog(ctx: &CanvasRenderingContext2d, x: i64, y: i64, w: u32, h: u32, caption: &str) {
-    let xf = x as f64;
-    let yf = y as f64;
-    let wf = f64::from(w);
-    let hf = f64::from(h);
-
-    // ボディ
-    ctx.set_fill_style_str("#c0c0c0");
-    ctx.fill_rect(xf, yf, wf, hf);
-
-    // 外側 raised フレーム (上/左 明るく、下/右 暗く)
-    ctx.set_stroke_style_str("#ffffff");
-    ctx.set_line_width(1.0);
-    ctx.begin_path();
-    ctx.move_to(xf, yf + hf);
-    ctx.line_to(xf, yf);
-    ctx.line_to(xf + wf, yf);
-    ctx.stroke();
-    ctx.set_stroke_style_str("#404040");
-    ctx.begin_path();
-    ctx.move_to(xf + wf, yf);
-    ctx.line_to(xf + wf, yf + hf);
-    ctx.line_to(xf, yf + hf);
-    ctx.stroke();
-
-    // タイトルバー (Windows 9x 風の青)
-    let bar_h = 16.0;
-    ctx.set_fill_style_str("#000080");
-    ctx.fill_rect(xf + 2.0, yf + 2.0, wf - 4.0, bar_h);
-    ctx.set_fill_style_str("#ffffff");
-    ctx.set_text_align("left");
-    ctx.set_text_baseline("middle");
-    ctx.set_font(&format!("bold 11px {JP_SANS}"));
-    let _ = ctx.fill_text(caption, xf + 6.0, yf + 2.0 + bar_h / 2.0);
 }
 
 fn draw_label(ctx: &CanvasRenderingContext2d, ox: i64, oy: i64, c: LabelledControl) {

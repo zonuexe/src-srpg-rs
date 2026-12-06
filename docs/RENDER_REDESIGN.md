@@ -57,6 +57,19 @@
   `window_area` を使う。旧描画とのピクセル一致を 3 画面で確認した。
   - 比較の注意: Chrome はキャンバスの `getImageData` が続くとソフトウェア描画に切り替え、
     文字の縁が 1〜2 階調変わる。新旧を比べるときは、読み出しの回数と順序を揃えること。
+- **コマンドメニュー・反撃窓・武器選択窓（済、2026-12）**: それぞれ
+  `scene::command_menu::build_command_menu_frame` / `scene::reaction::build_reaction_frame` /
+  `scene::weapon_select::build_weapon_select_frame` で組み立てる。項目行の位置
+  (`item_top` / `option_top` / `row_top`) はクリック判定と同じ関数から取る。
+  - 複数の画面が使う部品は `scene::widgets` (`vb_dialog`・`combatant_hud`・`combat_bar`・
+    `resolve_combatant_hud`) に置き、図形列 (`Vec<Prim>`) を返す。まだ表示リストに移して
+    いない画面 (設定画面の枠・戦闘会話窓の見出し) は src-web の
+    `render_frame::draw_prims` でその図形列を描くので、部品の定義は 1 つだけ。
+  - 図形に `Prim::Polyline` (ベベル枠の 2 辺・区切り線) と `Baseline::Bottom`・`Align::Right`
+    を足した。ゲージ見出し「ＨＰ」「ＥＮ」の幅は全角 2 文字 = 20px として固定した
+    (旧描画は `measureText` で測っていた。結果は同じ)。
+  - TukabarkSampleScenario01 で設定画面・ユニットメニュー 2 種・武器選択窓・反撃窓が
+    旧描画とピクセル一致し、反撃窓の 2 行目クリックで回避が選ばれることを確認した。
 
 ---
 

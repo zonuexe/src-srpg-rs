@@ -61,18 +61,157 @@ pub fn reaction_win_x() -> f64 {
 /// `Some(i+1)` (1-based)。行外 / ウィンドウ外は `None`。描画ジオメトリと共有。
 pub fn reaction_choice_at(num_options: usize, x: i32, y: i32) -> Option<u32> {
     let wx = reaction_win_x();
-    let opt_top = REACTION_WIN_Y + REACTION_OPT_TOP;
     let (fx, fy) = (f64::from(x), f64::from(y));
     if fx < wx + REACTION_PAD || fx > wx + REACTION_WIN_W - REACTION_PAD {
         return None;
     }
-    for i in 0..num_options.min(6) {
-        let top = opt_top + (i as f64) * REACTION_OPT_H;
-        if fy >= top && fy < top + REACTION_OPT_H {
-            return Some((i + 1) as u32);
+    (0..num_options.min(REACTION_MAX_OPTIONS))
+        .find(|&i| {
+            let top = option_top(i);
+            fy >= top && fy < top + REACTION_OPT_H
+        })
+        .map(|i| (i + 1) as u32)
+}
+
+/// 表示する選択肢の最大数 (1-6 キー)。
+const REACTION_MAX_OPTIONS: usize = 6;
+
+/// `i` 番目 (0 始まり) の選択肢行の上端。描画とクリック判定が共有する。
+fn option_top(i: usize) -> f64 {
+    REACTION_WIN_Y + REACTION_OPT_TOP + i as f64 * REACTION_OPT_H
+}
+
+/// 反撃窓の表示リスト (`clear: None`、`Layer::Dialog`)。
+pub fn build_reaction_frame(
+    data: &ReactionWindowData,
+    db: &crate::db::GameDatabase,
+) -> crate::render::RenderFrame {
+    use crate::render::{Align, Area, Baseline, Layer, Prim, RenderFrame};
+    use crate::scene::widgets::{
+        combatant_hud, font, resolve_combatant_hud, text_at, truncate_chars, vb_dialog,
+    };
+    let mut f = RenderFrame::default();
+    let l = Layer::Dialog;
+    f.push(
+        l,
+        Prim::FillRect {
+            rect: crate::scene::dialog::screen_area(),
+            color: crate::scene::dialog::BACKDROP_COLOR,
+        },
+    );
+    let (wx, wy, ww, wh) = (
+        reaction_win_x(),
+        REACTION_WIN_Y,
+        REACTION_WIN_W,
+        REACTION_WIN_H,
+    );
+    let caption = format!(
+        "反撃：{} 攻撃力={} 命中率={}%",
+        truncate_chars(&data.weapon, 8),
+        data.power,
+        data.base_hit
+    );
+    f.extend(l, vb_dialog(Area::new(wx, wy, ww, wh), &caption));
+
+    // 2 機の見出し (攻撃側 左 / 防御側 右)。
+    let pad = REACTION_PAD;
+    let hud_top = wy + 22.0;
+    let block_w = (ww - pad * 3.0) / 2.0;
+    if let Some(a) = resolve_combatant_hud(db, data.attacker) {
+        f.extend(
+            l,
+            combatant_hud(wx + pad, hud_top, block_w, &a, true, false),
+        );
+    }
+    if let Some(d) = resolve_combatant_hud(db, data.defender) {
+        let x = wx + pad * 2.0 + block_w;
+        f.extend(l, combatant_hud(x, hud_top, block_w, &d, true, false));
+        // 防御側の「機体 パイロット」行。
+        f.push(
+            l,
+            text_at(
+                wx + pad,
+                wy + 74.0,
+                format!("{} {}", d.unit, d.name),
+                font(12, true),
+                "#101010",
+                Align::Left,
+                Baseline::Top,
+            ),
+        );
+    }
+
+    // 選択肢 (反撃 / 回避 / 防御 / 援護防御の切り替え) と命中率。
+    for (i, opt) in data.options.iter().take(REACTION_MAX_OPTIONS).enumerate() {
+        let oy = option_top(i);
+        let mid = oy + REACTION_OPT_H / 2.0;
+        // 先頭 (既定 = 反撃) の行をうっすら強調。
+        if i == 0 {
+            f.push(
+                l,
+                Prim::FillRect {
+                    rect: Area::new(wx + pad - 2.0, oy, ww - pad * 2.0 + 4.0, REACTION_OPT_H),
+                    color: "rgba(40,90,200,0.12)",
+                },
+            );
+        }
+        let row_text = |x, s: String, size_bold: (u32, bool), color, align| {
+            text_at(
+                x,
+                mid,
+                s,
+                font(size_bold.0, size_bold.1),
+                color,
+                align,
+                Baseline::Middle,
+            )
+        };
+        f.push(
+            l,
+            row_text(
+                wx + pad + 4.0,
+                format!("[{}]", i + 1),
+                (13, true),
+                "#1840c0",
+                Align::Left,
+            ),
+        );
+        f.push(
+            l,
+            row_text(
+                wx + pad + 38.0,
+                opt.label.clone(),
+                (13, false),
+                "#101010",
+                Align::Left,
+            ),
+        );
+        if let Some(hit) = opt.hit_pct {
+            f.push(
+                l,
+                row_text(
+                    wx + ww - pad - 4.0,
+                    format!("命中 {hit}%"),
+                    (13, false),
+                    "#0a6a78",
+                    Align::Right,
+                ),
+            );
         }
     }
-    None
+    f.push(
+        l,
+        text_at(
+            wx + ww - pad,
+            wy + wh - 6.0,
+            "番号キー / クリックで選択",
+            font(11, false),
+            "#6a6a60",
+            Align::Right,
+            Baseline::Bottom,
+        ),
+    );
+    f
 }
 
 /// 反撃手段選択中なら、ウィンドウ表示用データを構築する (front が描画)。

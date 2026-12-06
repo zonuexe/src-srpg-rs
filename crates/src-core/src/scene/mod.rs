@@ -22,6 +22,7 @@ pub mod screen;
 pub mod unit_detail;
 pub mod unit_list;
 pub mod weapon_select;
+pub mod widgets;
 
 /// シーンの外側 (レターボックス) の塗り色。
 pub const LETTERBOX_COLOR: &str = "#2a2a30";

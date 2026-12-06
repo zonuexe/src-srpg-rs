@@ -45,6 +45,7 @@ pub enum Align {
 pub enum Baseline {
     Top,
     Middle,
+    Bottom,
 }
 
 /// 文字のフォント。書体は描画側の既定 (MS P ゴシック系) を使う。
@@ -102,6 +103,12 @@ pub enum Prim {
         align: Align,
         baseline: Baseline,
     },
+    /// 点を順に結ぶ折れ線 (閉じない)。ベベル枠の 2 辺や区切り線に使う。
+    Polyline {
+        points: Vec<(f64, f64)>,
+        color: &'static str,
+        width: f64,
+    },
     /// 画像を `rect` に引き伸ばして描く。`keys` を先頭から素材名として引き、最初に
     /// 見つかった画像を使う。見つかれば続けて `overlay` を、どれも無ければ代わりに
     /// `fallback` を描く (どの画像が読めたかは描画側しか知らないため)。
@@ -138,6 +145,13 @@ impl RenderFrame {
 
     pub fn push(&mut self, layer: Layer, prim: Prim) {
         self.cmds.push(FrameCmd { layer, prim });
+    }
+
+    /// 同じ層に図形をまとめて積む (部品が返す図形列用)。
+    pub fn extend(&mut self, layer: Layer, prims: impl IntoIterator<Item = Prim>) {
+        for prim in prims {
+            self.push(layer, prim);
+        }
     }
 
     /// 描く順に並べた図形。層の順に並べ、同じ層の中は積んだ順を保つ。

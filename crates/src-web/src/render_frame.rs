@@ -18,6 +18,13 @@ pub fn execute(ctx: &CanvasRenderingContext2d, assets: &Assets, frame: &RenderFr
     }
 }
 
+/// 層を持たない図形列 (core の部品が返すもの) をそのまま順に描く。
+pub fn draw_prims(ctx: &CanvasRenderingContext2d, assets: &Assets, prims: &[Prim]) {
+    for p in prims {
+        draw(ctx, assets, p);
+    }
+}
+
 fn draw(ctx: &CanvasRenderingContext2d, assets: &Assets, prim: &Prim) {
     match prim {
         Prim::FillRect { rect, color } => {
@@ -28,6 +35,23 @@ fn draw(ctx: &CanvasRenderingContext2d, assets: &Assets, prim: &Prim) {
             ctx.set_stroke_style_str(color);
             ctx.set_line_width(*width);
             ctx.stroke_rect(rect.x, rect.y, rect.w, rect.h);
+        }
+        Prim::Polyline {
+            points,
+            color,
+            width,
+        } => {
+            let Some((&(x0, y0), rest)) = points.split_first() else {
+                return;
+            };
+            ctx.set_stroke_style_str(color);
+            ctx.set_line_width(*width);
+            ctx.begin_path();
+            ctx.move_to(x0, y0);
+            for &(x, y) in rest {
+                ctx.line_to(x, y);
+            }
+            ctx.stroke();
         }
         Prim::Image {
             keys,
@@ -69,6 +93,7 @@ fn draw(ctx: &CanvasRenderingContext2d, assets: &Assets, prim: &Prim) {
             ctx.set_text_baseline(match baseline {
                 Baseline::Top => "top",
                 Baseline::Middle => "middle",
+                Baseline::Bottom => "bottom",
             });
             let _ = ctx.fill_text(text, *x, *y);
         }
