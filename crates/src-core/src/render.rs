@@ -7,6 +7,8 @@
 //! 移行中は [`build_frame`] が対応済みのシーンだけ `Some` を返し、src-web は `None`
 //! のシーンを従来の描画関数で描く (新旧の切り替えはこの 1 か所)。
 
+use std::borrow::Cow;
+
 use crate::scene::frame::FrameView;
 use crate::scene::title::Rect;
 use crate::scene::Scene;
@@ -50,8 +52,11 @@ pub enum Baseline {
     Alphabetic,
 }
 
+/// CSS の色文字列。エンジンの配色は `&'static str`、スクリプトが指定した色は `String`。
+pub type Color = Cow<'static, str>;
+
 /// 書体。既定 (`Ui`) は描画側の日本語 UI 書体 (MS P ゴシック系)。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum FontFamily {
     #[default]
     Ui,
@@ -61,6 +66,8 @@ pub enum FontFamily {
     Sans,
     /// 等幅 (`monospace`)。
     Mono,
+    /// シナリオが `Font` 命令で名指しした書体。無ければ `Ui` で代える。
+    Named(String),
 }
 
 /// タイトル画面の 2 枚の画像 (原典 `Title.frx` に埋め込み) を指す素材名。シナリオの
@@ -69,7 +76,7 @@ pub const TITLE_ICON_KEY: &str = ":title_icon";
 pub const TITLE_LOGO_KEY: &str = ":title_logo";
 
 /// 文字のフォント。書体は描画側の既定 (MS P ゴシック系) を使う。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Font {
     pub size_px: u32,
     pub bold: bool,
@@ -98,7 +105,7 @@ impl Font {
     }
 
     /// 書体を変えたもの。
-    pub const fn with_family(self, family: FontFamily) -> Self {
+    pub fn with_family(self, family: FontFamily) -> Self {
         Self { family, ..self }
     }
 }
@@ -134,12 +141,12 @@ impl From<Rect> for Area {
 pub enum Prim {
     FillRect {
         rect: Area,
-        color: &'static str,
+        color: Color,
     },
     /// 矩形の縁を線で描く。線は `rect` の縁を中心に `width` の太さで引く。
     StrokeRect {
         rect: Area,
-        color: &'static str,
+        color: Color,
         width: f64,
     },
     Text {
@@ -147,26 +154,28 @@ pub enum Prim {
         y: f64,
         text: String,
         font: Font,
-        color: &'static str,
+        color: Color,
         align: Align,
         baseline: Baseline,
     },
-    /// 点を順に結んで閉じた多角形を塗る (コンボボックスの三角など)。
-    FillPolygon {
+    /// 点を順に結んで閉じた多角形。`fill` で中を塗ってから `stroke` で縁を描く
+    /// (コンボボックスの三角、スクリプトの `Polygon`)。
+    Polygon {
         points: Vec<(f64, f64)>,
-        color: &'static str,
+        fill: Option<Color>,
+        stroke: Option<Stroke>,
     },
     /// 破線で矩形の縁を描く (`dash` = 線の長さと間隔)。
     StrokeDashedRect {
         rect: Area,
-        color: &'static str,
+        color: Color,
         width: f64,
         dash: (f64, f64),
     },
     /// 点を順に結ぶ折れ線 (閉じない)。ベベル枠の 2 辺や区切り線に使う。
     Polyline {
         points: Vec<(f64, f64)>,
-        color: &'static str,
+        color: Color,
         width: f64,
     },
     /// 画像を `rect` に引き伸ばして描く。`keys` を先頭から素材名として引き、最初に
@@ -188,12 +197,37 @@ pub enum Prim {
         alpha: f64,
         prims: Vec<Prim>,
     },
-    /// 中心 `(cx, cy)`・半径 `r` の円を塗る。
-    FillCircle {
+    /// 中心 `(cx, cy)`・横半径 `rx`・縦半径 `ry` の楕円。`fill` で中を塗ってから
+    /// `stroke` で縁を描く。半径が 0 以下なら何も描かない。
+    Ellipse {
+        cx: f64,
+        cy: f64,
+        rx: f64,
+        ry: f64,
+        fill: Option<Color>,
+        stroke: Option<Stroke>,
+    },
+    /// 中心 `(cx, cy)`・半径 `r` の円弧。角度は Canvas の向き (ラジアン、右 = 0、
+    /// 時計回りに増える) で、`start` から `end` へ反時計回りに描く。`pie_fill` が
+    /// あれば中心と結んだ扇形を塗ってから弧を `stroke` で描く。
+    Arc {
         cx: f64,
         cy: f64,
         r: f64,
-        color: &'static str,
+        start: f64,
+        end: f64,
+        pie_fill: Option<Color>,
+        stroke: Stroke,
+    },
+    /// スクリプトの `PaintPicture` の 1 枚。
+    Picture(Box<Picture>),
+    /// 矩形の内側を透明に消す。下の描画まで消えるので [`Prim::Offscreen`] の中で使う。
+    ClearRect {
+        rect: Area,
+    },
+    /// `prims` を別の透明な画面に描いてから重ねる (中の `ClearRect` が下を消さない)。
+    Offscreen {
+        prims: Vec<Prim>,
     },
     /// 戦闘演出の効果画像 (SRC_BA のフレーム) を、色キー (左上の色) を透過して
     /// 不透明度 `alpha` で描く。画像が無ければ `fallback`。
@@ -203,6 +237,51 @@ pub enum Prim {
         alpha: f64,
         fallback: Vec<Prim>,
     },
+}
+
+/// 線の色と太さ。
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stroke {
+    pub color: Color,
+    pub width: f64,
+}
+
+impl Stroke {
+    pub fn new(color: impl Into<Color>, width: f64) -> Self {
+        Self {
+            color: color.into(),
+            width,
+        }
+    }
+}
+
+/// 画像の位置の 1 軸分。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Place {
+    /// 画像の左端 (上端) をここに置く。
+    Start(f64),
+    /// 画像の中心をここに合わせる。大きさを指定しない画像は実寸が描画側にしか
+    /// わからないので、位置もそこで決まる。
+    Center(f64),
+}
+
+/// [`Prim::Picture`] の中身。`key` の素材を `w`×`h` (省略は実寸) で描く。
+/// `transparent` は色キー (左上の色) を透過した画像を使う (まだ作れていなければ元の画像)。
+/// 回転と反転は画像の中心を軸にかける。
+#[derive(Debug, Clone, PartialEq)]
+pub struct Picture {
+    pub key: String,
+    pub x: Place,
+    pub y: Place,
+    pub w: Option<f64>,
+    pub h: Option<f64>,
+    pub transparent: bool,
+    pub flip_x: bool,
+    pub flip_y: bool,
+    /// 度数法、+ が右回り。
+    pub rotation_deg: f64,
+    pub monochrome: bool,
+    pub sepia: bool,
 }
 
 /// 層付きの基本図形 1 つ。
@@ -273,7 +352,7 @@ mod tests {
     fn fill(color: &'static str) -> Prim {
         Prim::FillRect {
             rect: Area::new(0.0, 0.0, 1.0, 1.0),
-            color,
+            color: color.into(),
         }
     }
 
@@ -287,7 +366,7 @@ mod tests {
             .sorted_cmds()
             .iter()
             .map(|c| match &c.prim {
-                Prim::FillRect { color, .. } => *color,
+                Prim::FillRect { color, .. } => color.as_ref(),
                 _ => unreachable!(),
             })
             .collect();

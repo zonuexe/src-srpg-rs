@@ -75,7 +75,7 @@ pub fn build_frame(items: &[String], cursor: usize) -> crate::render::RenderFram
         Layer::Background,
         Prim::FillRect {
             rect: Rect::new(0, 0, w, h).into(),
-            color: "#16213a",
+            color: "#16213a".into(),
         },
     );
     let text = |x: i32, y: i32, s: &str, font: Font, color, align, baseline| Prim::Text {
@@ -95,7 +95,7 @@ pub fn build_frame(items: &[String], cursor: usize) -> crate::render::RenderFram
             24,
             TITLE_LABEL,
             Font::new(28, true),
-            "#fff176",
+            "#fff176".into(),
             Align::Center,
             Baseline::Top,
         ),
@@ -107,7 +107,7 @@ pub fn build_frame(items: &[String], cursor: usize) -> crate::render::RenderFram
             60,
             "矢印キー / クリックで選択、Enter で決定",
             Font::new(14, false),
-            "#aab",
+            "#aab".into(),
             Align::Center,
             Baseline::Top,
         ),
@@ -119,8 +119,8 @@ pub fn build_frame(items: &[String], cursor: usize) -> crate::render::RenderFram
                 cx,
                 (h / 2) as i32,
                 "(項目が登録されていません)",
-                item_font,
-                "#777",
+                item_font.clone(),
+                "#777".into(),
                 Align::Center,
                 Baseline::Middle,
             ),
@@ -141,14 +141,22 @@ pub fn build_frame(items: &[String], cursor: usize) -> crate::render::RenderFram
             Layer::Menu,
             Prim::FillRect {
                 rect: r.into(),
-                color: if selected { "#3b4a78" } else { "#22304d" },
+                color: if selected {
+                    "#3b4a78".into()
+                } else {
+                    "#22304d".into()
+                },
             },
         );
         f.push(
             Layer::Menu,
             Prim::StrokeRect {
                 rect: r.into(),
-                color: if selected { "#fff176" } else { "#4a5b8a" },
+                color: if selected {
+                    "#fff176".into()
+                } else {
+                    "#4a5b8a".into()
+                },
                 width: if selected { 2.0 } else { 1.0 },
             },
         );
@@ -158,8 +166,12 @@ pub fn build_frame(items: &[String], cursor: usize) -> crate::render::RenderFram
                 r.x + 16,
                 r.y + (r.h / 2) as i32,
                 label,
-                item_font,
-                if selected { "#fff" } else { "#cfd6e6" },
+                item_font.clone(),
+                if selected {
+                    "#fff".into()
+                } else {
+                    "#cfd6e6".into()
+                },
                 Align::Left,
                 Baseline::Middle,
             ),
@@ -180,8 +192,8 @@ pub fn build_frame(items: &[String], cursor: usize) -> crate::render::RenderFram
                     arrow_x,
                     r.y + (r.h / 2) as i32,
                     mark,
-                    item_font,
-                    "#fff176",
+                    item_font.clone(),
+                    "#fff176".into(),
                     Align::Left,
                     Baseline::Middle,
                 ),
@@ -204,7 +216,7 @@ mod tests {
             .sorted_cmds()
             .iter()
             .filter_map(|c| match &c.prim {
-                Prim::FillRect { rect, color } => Some((*rect, *color)),
+                Prim::FillRect { rect, color } => Some((*rect, color.as_ref())),
                 _ => None,
             })
             .collect();

@@ -32,6 +32,18 @@ fn impact_frames(kind: AttackKind) -> (&'static str, usize) {
     }
 }
 
+/// 中心 `(cx, cy)`・半径 `r` の塗った円。
+fn disc(cx: f64, cy: f64, r: f64, color: &'static str) -> Prim {
+    Prim::Ellipse {
+        cx,
+        cy,
+        rx: r,
+        ry: r,
+        fill: Some(color.into()),
+        stroke: None,
+    }
+}
+
 fn faded(alpha: f64, prims: Vec<Prim>) -> Prim {
     Prim::Alpha {
         alpha: alpha.clamp(0.0, 1.0),
@@ -118,7 +130,7 @@ fn battle_effects(anim: &BattleAnim, scroll: (u32, u32)) -> Vec<Prim> {
             alpha,
             vec![Prim::Polyline {
                 points: vec![(acx, acy), end],
-                color,
+                color: color.into(),
                 width,
             }],
         ));
@@ -144,23 +156,10 @@ fn battle_effects(anim: &BattleAnim, scroll: (u32, u32)) -> Vec<Prim> {
             rect: Area::new(dcx - size / 2.0, dcy - size / 2.0, size, size),
             alpha: fade,
             fallback: vec![
-                faded(
-                    (1.0 - ring) * 0.85,
-                    vec![Prim::FillCircle {
-                        cx: dcx,
-                        cy: dcy,
-                        r: radius,
-                        color,
-                    }],
-                ),
+                faded((1.0 - ring) * 0.85, vec![disc(dcx, dcy, radius, color)]),
                 faded(
                     (1.0 - ring) * 0.9,
-                    vec![Prim::FillCircle {
-                        cx: dcx,
-                        cy: dcy,
-                        r: radius * 0.4,
-                        color: "#fff",
-                    }],
+                    vec![disc(dcx, dcy, radius * 0.4, "#fff")],
                 ),
             ],
         });
@@ -238,7 +237,7 @@ pub fn build_combat_window_frame(
     let div_y = hud_top + 44.0;
     p.push(Prim::Polyline {
         points: vec![(6.0 + PAD, div_y + 0.5), (cw - 6.0 - PAD, div_y + 0.5)],
-        color: "#4a5068",
+        color: "#4a5068".into(),
         width: 1.0,
     });
 
@@ -249,7 +248,7 @@ pub fn build_combat_window_frame(
     let face = Area::new(face_x, sy, face_size, face_size);
     p.push(Prim::StrokeRect {
         rect: face,
-        color: "#a8b8d0",
+        color: "#a8b8d0".into(),
         width: 1.0,
     });
     let text_x = face_x + face_size + PAD;

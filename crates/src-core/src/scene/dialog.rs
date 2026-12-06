@@ -107,15 +107,15 @@ pub fn window_prims() -> Vec<Prim> {
     vec![
         Prim::FillRect {
             rect: screen_area(),
-            color: BACKDROP_COLOR,
+            color: BACKDROP_COLOR.into(),
         },
         Prim::FillRect {
             rect: win,
-            color: WINDOW_FILL,
+            color: WINDOW_FILL.into(),
         },
         Prim::StrokeRect {
             rect: win,
-            color: WINDOW_BORDER,
+            color: WINDOW_BORDER.into(),
             width: 2.0,
         },
     ]
@@ -154,7 +154,7 @@ pub fn build_dialog_frame(
             let face = Area::new(PAD + MARGIN, win.y + PAD, 96.0, 96.0);
             push(Prim::StrokeRect {
                 rect: face,
-                color: "#a8b8d0",
+                color: "#a8b8d0".into(),
                 width: 1.0,
             });
             if let Some(b) = db.pilot_by_name(speaker).and_then(|p| p.bitmap.as_deref()) {
@@ -173,7 +173,7 @@ pub fn build_dialog_frame(
                     speaker,
                     16,
                     true,
-                    "#fff",
+                    "#fff".into(),
                     Align::Left,
                     Baseline::Top,
                 ));
@@ -188,7 +188,7 @@ pub fn build_dialog_frame(
                     &line,
                     15,
                     false,
-                    "#e6e6f0",
+                    "#e6e6f0".into(),
                     Align::Left,
                     Baseline::Top,
                 ));
@@ -207,7 +207,7 @@ pub fn build_dialog_frame(
                     &line,
                     18,
                     true,
-                    "#e0e0ff",
+                    "#e0e0ff".into(),
                     Align::Center,
                     Baseline::Top,
                 ));
@@ -224,7 +224,7 @@ pub fn build_dialog_frame(
                     label,
                     16,
                     true,
-                    color,
+                    color.into(),
                     Align::Center,
                     Baseline::Top,
                 ));
@@ -238,7 +238,7 @@ pub fn build_dialog_frame(
                 prompt,
                 18,
                 true,
-                "#e0e0ff",
+                "#e0e0ff".into(),
                 Align::Center,
                 Baseline::Middle,
             ));
@@ -248,7 +248,7 @@ pub fn build_dialog_frame(
                 "▶ 上のフォームに入力して Enter / Esc でキャンセル",
                 13,
                 false,
-                "#9aa0b4",
+                "#9aa0b4".into(),
                 Align::Center,
                 Baseline::Middle,
             ));
@@ -268,7 +268,7 @@ pub fn build_dialog_frame(
                     line,
                     17,
                     true,
-                    "#e0e0ff",
+                    "#e0e0ff".into(),
                     Align::Left,
                     Baseline::Top,
                 ));
@@ -280,7 +280,7 @@ pub fn build_dialog_frame(
                     &format!("[{}]", i + 1),
                     15,
                     false,
-                    "#fff176",
+                    "#fff176".into(),
                     Align::Left,
                     Baseline::Top,
                 ));
@@ -290,7 +290,7 @@ pub fn build_dialog_frame(
                     opt,
                     15,
                     false,
-                    "#e6e6f0",
+                    "#e6e6f0".into(),
                     Align::Left,
                     Baseline::Top,
                 ));
@@ -306,7 +306,7 @@ pub fn build_dialog_frame(
                 hint,
                 12,
                 true,
-                "#9aa0b4",
+                "#9aa0b4".into(),
                 Align::Right,
                 Baseline::Top,
             ));

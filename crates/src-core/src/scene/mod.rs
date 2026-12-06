@@ -21,6 +21,7 @@ pub mod map_view;
 pub mod pilot_list;
 pub mod reaction;
 pub mod screen;
+pub mod script_view;
 pub mod status_panel;
 pub mod unit_detail;
 pub mod unit_list;

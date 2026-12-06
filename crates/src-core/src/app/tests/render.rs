@@ -60,18 +60,12 @@ fn board_layers_ranges_under_units_and_cursor_on_top() {
         .unwrap();
     assert!(matches!(
         cmds[pos + 1].prim,
-        Prim::FillRect {
-            color: "rgba(0,0,0,0.45)",
-            ..
-        }
+        Prim::FillRect { ref color, .. } if color == "rgba(0,0,0,0.45)"
     ));
     // カーソルは最後。
     assert!(matches!(
         cmds.last().unwrap().prim,
-        Prim::StrokeRect {
-            color: "#ffeb3b",
-            ..
-        }
+        Prim::StrokeRect { ref color, .. } if color == "#ffeb3b"
     ));
 }
 

@@ -361,10 +361,13 @@ pub fn build_map_frame(
             let (px, py) = to_screen(x, y);
             let rect = cell_area((px, py));
             let mut fallback = vec![
-                Prim::FillRect { rect, color },
+                Prim::FillRect {
+                    rect,
+                    color: color.into(),
+                },
                 Prim::StrokeRect {
                     rect: Area::new(rect.x + 0.5, rect.y + 0.5, tile - 1.0, tile - 1.0),
-                    color: "rgba(0,0,0,0.15)",
+                    color: "rgba(0,0,0,0.15)".into(),
                     width: 1.0,
                 },
             ];
@@ -374,7 +377,7 @@ pub fn build_map_frame(
                     rect.y + tile / 2.0,
                     glyph,
                     14,
-                    "rgba(0,0,0,0.55)",
+                    "rgba(0,0,0,0.55)".into(),
                 ));
             }
             f.push(
@@ -397,7 +400,7 @@ pub fn build_map_frame(
                     Layer::Ranges,
                     Prim::FillRect {
                         rect: cell_area(to_screen(rx, ry)),
-                        color,
+                        color: color.into(),
                     },
                 );
             }
@@ -503,14 +506,14 @@ pub fn build_map_frame(
         let overlay = vec![
             Prim::StrokeRect {
                 rect: image_rect,
-                color: party_color(u.party),
+                color: party_color(u.party).into(),
                 width: 2.0,
             },
             Prim::FillRect {
                 rect: Area::new(x + cell - 8.0, y + cell - 8.0, 12.0, 12.0),
-                color: "rgba(0,0,0,0.7)",
+                color: "rgba(0,0,0,0.7)".into(),
             },
-            centered(x + cell - 2.0, y + cell - 2.0, party, 9, "#fff"),
+            centered(x + cell - 2.0, y + cell - 2.0, party, 9, "#fff".into()),
         ];
         // 画像が無いときのチップ。
         let (cx, cy, size) = (x + 3.0, y + 3.0, tile - 6.0);
@@ -518,19 +521,19 @@ pub fn build_map_frame(
         let fallback = vec![
             Prim::FillRect {
                 rect: Area::new(cx, cy, size, size),
-                color: party_color(u.party),
+                color: party_color(u.party).into(),
             },
             Prim::StrokeRect {
                 rect: Area::new(cx + 0.5, cy + 0.5, size - 1.0, size - 1.0),
-                color: "rgba(0,0,0,0.55)",
+                color: "rgba(0,0,0,0.55)".into(),
                 width: 1.0,
             },
             Prim::FillRect {
                 rect: Area::new(cx + 1.0, cy + 1.0, size - 2.0, size * 0.4),
-                color: "rgba(255,255,255,0.85)",
+                color: "rgba(255,255,255,0.85)".into(),
             },
-            centered(cx + size / 2.0, cy + size * 0.25, &label, 9, "#111"),
-            centered(cx + size / 2.0, cy + size * 0.72, party, 11, "#fff"),
+            centered(cx + size / 2.0, cy + size * 0.25, &label, 9, "#111".into()),
+            centered(cx + size / 2.0, cy + size * 0.72, party, 11, "#fff".into()),
         ];
         f.push(
             Layer::Units,
@@ -546,7 +549,7 @@ pub fn build_map_frame(
                 Layer::Units,
                 Prim::FillRect {
                     rect: cell_area(to_screen(u.x, u.y)),
-                    color: "rgba(0,0,0,0.45)",
+                    color: "rgba(0,0,0,0.45)".into(),
                 },
             );
         }
@@ -559,7 +562,7 @@ pub fn build_map_frame(
                 Layer::Cursor,
                 Prim::StrokeRect {
                     rect: Area::new(px as f64 + 1.5, py as f64 + 1.5, tile - 3.0, tile - 3.0),
-                    color: "#ffeb3b",
+                    color: "#ffeb3b".into(),
                     width: 3.0,
                 },
             );

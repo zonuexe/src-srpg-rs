@@ -122,6 +122,27 @@
     手で進め、Tukabark (`animation.txt` を除いて内蔵演出を使わせる) の攻撃の 3 時点を
     旧描画と比べた。2 時点は一致、1 時点は 1 画素が 1 階調違う (旧描画は不透明度を
     小数 3 桁に丸めて色の文字列に入れていた)。
+  - 後で `Prim::FillCircle` は `Prim::Ellipse` に、`Prim::FillPolygon` は `Prim::Polygon` に
+    まとめた (スクリプト描画の項)。
+- **スクリプト描画（済、2026-12）**: `.eve` の `PaintString` / `Line` / `PSet` / `Circle` /
+  `Oval` / `Arc` / `Polygon` / `PaintPicture` / `ClearPicture x1 y1 x2 y2` / フェードの命令列
+  (`ScriptOverlay`) を `scene::script_view::build_script_frame` が組み立てる。これで src-web が
+  自前で描く画面は無くなった。
+  - スクリプトは色・書体を自由に指定するので、図形の色を `render::Color`
+    (`Cow<'static, str>`: エンジンの配色は借用、スクリプトの色は所有) にし、書体に
+    `FontFamily::Named` を足した (このため `Font` は `Copy` でなくなった)。
+  - 足した図形: 楕円 `Ellipse` と多角形 `Polygon` (どちらも塗りと縁取り `Stroke` を
+    選べる)、円弧 `Arc` (扇形の塗り付き)、画像 `Picture` (大きさ省略は実寸、
+    `Place::Center` は実寸で位置を決める。反転・回転・白黒・セピア・色キー透過)、
+    矩形消去 `ClearRect` と、それを下の盤面まで効かせないための `Offscreen`
+    (別の画面に描いてから重ねる)。
+  - 半分マスク (`上半分` 等) は画像の実寸に依らない (大きさ省略時は 32) ので、core が
+    黒の矩形・三角形として出す。
+  - 確認: 上の命令を一通り使う `.eve` (原典パッケージのユニット画像を同梱した zip) を、
+    `ClearPicture` で一部を消す版と消さない版の 2 つ読み込み、どちらも旧描画とピクセル
+    一致を確かめた。
+  - 既知のずれ (未修正、移行前から): ペンの初期値は overlay が覚えている「最後の」色・
+    書体なので、同じ命令列で最初の `Color` / `Font` より前にある描画も最後の値で描かれる。
 
 ---
 

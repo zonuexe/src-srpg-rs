@@ -24,7 +24,7 @@ pub fn text_at(
         y,
         text: text.into(),
         font,
-        color,
+        color: color.into(),
         align,
         baseline,
     }
@@ -46,23 +46,23 @@ pub fn vb_dialog(rect: Area, caption: &str) -> Vec<Prim> {
     vec![
         Prim::FillRect {
             rect,
-            color: "#c0c0c0",
+            color: "#c0c0c0".into(),
         },
         // 浮き出し枠: 上・左は明るく、下・右は暗く。
         Prim::Polyline {
             points: vec![(x, y + h), (x, y), (x + w, y)],
-            color: "#ffffff",
+            color: "#ffffff".into(),
             width: 1.0,
         },
         Prim::Polyline {
             points: vec![(x + w, y), (x + w, y + h), (x, y + h)],
-            color: "#404040",
+            color: "#404040".into(),
             width: 1.0,
         },
         // タイトルバー (Windows 9x 風の青)。
         Prim::FillRect {
             rect: Area::new(x + 2.0, y + 2.0, w - 4.0, bar_h),
-            color: "#000080",
+            color: "#000080".into(),
         },
         text_at(
             x + 6.0,
@@ -193,11 +193,11 @@ pub fn combat_bar(
         // 赤地 → 緑の現在値。
         Prim::FillRect {
             rect: Area::new(x + 1.0, gy + 1.0, w - 1.0, gh - 1.0),
-            color: "#c80000",
+            color: "#c80000".into(),
         },
         Prim::FillRect {
             rect: Area::new(x + 1.0, gy + 1.0, (w - 1.0) * frac, gh - 1.0),
-            color: "#00d200",
+            color: "#00d200".into(),
         },
         // 沈み込みの枠: 上・左 = 暗い灰、下・右 = 明るい灰。
         Prim::Polyline {
@@ -206,7 +206,7 @@ pub fn combat_bar(
                 (x + 0.5, gy + 0.5),
                 (x + w - 0.5, gy + 0.5),
             ],
-            color: "#646464",
+            color: "#646464".into(),
             width: 1.0,
         },
         Prim::Polyline {
@@ -215,7 +215,7 @@ pub fn combat_bar(
                 (x + w - 0.5, gy + gh - 0.5),
                 (x + 0.5, gy + gh - 0.5),
             ],
-            color: "#dcdcdc",
+            color: "#dcdcdc".into(),
             width: 1.0,
         },
     ]
@@ -252,8 +252,8 @@ pub fn combatant_hud(
                 vec![key.to_string()]
             },
             rect: Area::new(ix, top, fs, fs),
-            overlay: vec![frame(image_frame_col)],
-            fallback: vec![frame(frame_col)],
+            overlay: vec![frame(image_frame_col.into())],
+            fallback: vec![frame(frame_col.into())],
         }
     };
 
@@ -327,12 +327,12 @@ fn bevel(a: Area, top_left: &'static str, bottom_right: &'static str) -> [Prim; 
     [
         Prim::Polyline {
             points: vec![(x, y + h), (x, y), (x + w, y)],
-            color: top_left,
+            color: top_left.into(),
             width: 1.0,
         },
         Prim::Polyline {
             points: vec![(x + w, y), (x + w, y + h), (x, y + h)],
-            color: bottom_right,
+            color: bottom_right.into(),
             width: 1.0,
         },
     ]
@@ -364,13 +364,13 @@ pub fn vb_checkbox(origin: (i32, i32), c: LabelledControl, checked: bool) -> Vec
     let boxa = Area::new(x, y, size, size);
     let mut out = vec![Prim::FillRect {
         rect: boxa,
-        color: "#ffffff",
+        color: "#ffffff".into(),
     }];
     out.extend(bevel(boxa, "#808080", "#404040"));
     if checked {
         out.push(Prim::Polyline {
             points: vec![(x + 2.0, y + 6.0), (x + 5.0, y + 9.0), (x + 10.0, y + 3.0)],
-            color: "#000",
+            color: "#000".into(),
             width: 1.5,
         });
     }
@@ -391,11 +391,11 @@ fn input_box(a: Area) -> [Prim; 2] {
     [
         Prim::FillRect {
             rect: a,
-            color: "#ffffff",
+            color: "#ffffff".into(),
         },
         Prim::StrokeRect {
             rect: Area::new(a.x + 0.5, a.y + 0.5, a.w - 1.0, a.h - 1.0),
-            color: "#808080",
+            color: "#808080".into(),
             width: 1.0,
         },
     ]
@@ -409,15 +409,16 @@ pub fn vb_combo(origin: (i32, i32), r: Rect, value: &str) -> Vec<Prim> {
     let mut out: Vec<Prim> = input_box(a).into();
     out.push(Prim::FillRect {
         rect: Area::new(arrow_x, y + 1.0, h - 1.0, h - 2.0),
-        color: "#c0c0c0",
+        color: "#c0c0c0".into(),
     });
-    out.push(Prim::FillPolygon {
+    out.push(Prim::Polygon {
         points: vec![
             (arrow_x + h * 0.3, y + h * 0.4),
             (arrow_x + h * 0.7, y + h * 0.4),
             (arrow_x + h * 0.5, y + h * 0.7),
         ],
-        color: "#000",
+        fill: Some("#000".into()),
+        stroke: None,
     });
     out.push(text_at(
         x + 4.0,
@@ -453,7 +454,7 @@ pub fn vb_scrollbar(origin: (i32, i32), r: Rect, value: u8) -> Vec<Prim> {
     let btn = h;
     let frame = |fx: f64, fw: f64| Prim::StrokeRect {
         rect: Area::new(fx + 0.5, y + 0.5, fw - 1.0, h - 1.0),
-        color: "#404040",
+        color: "#404040".into(),
         width: 1.0,
     };
     let fill = |fx: f64, fw: f64, color| Prim::FillRect {
@@ -465,12 +466,12 @@ pub fn vb_scrollbar(origin: (i32, i32), r: Rect, value: u8) -> Vec<Prim> {
     let thumb_w = (track_w * 0.2).max(8.0);
     let thumb_x = track_x + (track_w - thumb_w) * f64::from(value) / 100.0;
     vec![
-        fill(x, w, "#a0a0a0"),
-        fill(x, btn, "#c0c0c0"),
-        fill(x + w - btn, btn, "#c0c0c0"),
+        fill(x, w, "#a0a0a0".into()),
+        fill(x, btn, "#c0c0c0".into()),
+        fill(x + w - btn, btn, "#c0c0c0".into()),
         frame(x, btn),
         frame(x + w - btn, btn),
-        fill(thumb_x, thumb_w, "#c0c0c0"),
+        fill(thumb_x, thumb_w, "#c0c0c0".into()),
         frame(thumb_x, thumb_w),
     ]
 }
@@ -480,7 +481,7 @@ pub fn vb_button(origin: (i32, i32), c: LabelledControl) -> Vec<Prim> {
     let a = area_at(origin, c.bounds);
     let mut out = vec![Prim::FillRect {
         rect: a,
-        color: "#c0c0c0",
+        color: "#c0c0c0".into(),
     }];
     out.extend(bevel(a, "#ffffff", "#404040"));
     out.push(text_at(
@@ -500,11 +501,11 @@ pub fn image_placeholder(a: Area, label: &str) -> Vec<Prim> {
     vec![
         Prim::FillRect {
             rect: a,
-            color: "#e8e8e8",
+            color: "#e8e8e8".into(),
         },
         Prim::StrokeDashedRect {
             rect: Area::new(a.x + 0.5, a.y + 0.5, a.w - 1.0, a.h - 1.0),
-            color: "#888",
+            color: "#888".into(),
             width: 1.0,
             dash: (4.0, 3.0),
         },
@@ -545,19 +546,13 @@ mod tests {
         assert!(keys.is_empty());
         assert!(matches!(
             fallback[0],
-            Prim::StrokeRect {
-                color: "#b9b6a3",
-                ..
-            }
+            Prim::StrokeRect { ref color, .. } if color == "#b9b6a3"
         ));
         // HP ゲージの緑は半分の長さ。
         let greens: Vec<f64> = prims
             .iter()
             .filter_map(|p| match p {
-                Prim::FillRect {
-                    rect,
-                    color: "#00d200",
-                } => Some(rect.w),
+                Prim::FillRect { rect, color } if color == "#00d200" => Some(rect.w),
                 _ => None,
             })
             .collect();
@@ -565,10 +560,7 @@ mod tests {
         let full = prims
             .iter()
             .find_map(|p| match p {
-                Prim::FillRect {
-                    rect,
-                    color: "#c80000",
-                } => Some(rect.w),
+                Prim::FillRect { rect, color } if color == "#c80000" => Some(rect.w),
                 _ => None,
             })
             .unwrap();

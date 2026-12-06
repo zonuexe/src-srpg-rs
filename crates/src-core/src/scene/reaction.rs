@@ -96,7 +96,7 @@ pub fn build_reaction_frame(
         l,
         Prim::FillRect {
             rect: crate::scene::dialog::screen_area(),
-            color: crate::scene::dialog::BACKDROP_COLOR,
+            color: crate::scene::dialog::BACKDROP_COLOR.into(),
         },
     );
     let (wx, wy, ww, wh) = (
@@ -151,7 +151,7 @@ pub fn build_reaction_frame(
                 l,
                 Prim::FillRect {
                     rect: Area::new(wx + pad - 2.0, oy, ww - pad * 2.0 + 4.0, REACTION_OPT_H),
-                    color: "rgba(40,90,200,0.12)",
+                    color: "rgba(40,90,200,0.12)".into(),
                 },
             );
         }

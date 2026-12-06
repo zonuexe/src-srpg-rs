@@ -118,7 +118,7 @@ pub fn build_frame() -> crate::render::RenderFrame {
                 f64::from(TITLE_WIDTH),
                 f64::from(TITLE_HEIGHT),
             ),
-            color: "#c0c0c0",
+            color: "#c0c0c0".into(),
         },
     );
     f.extend(layer, etched_frame(area_at(origin, l.frame)));
@@ -143,7 +143,7 @@ pub fn build_frame() -> crate::render::RenderFrame {
             fallback: vec![
                 Prim::FillRect {
                     rect: pic,
-                    color: "#1a1a40",
+                    color: "#1a1a40".into(),
                 },
                 text_at(
                     pic.x + pic.w / 2.0,
