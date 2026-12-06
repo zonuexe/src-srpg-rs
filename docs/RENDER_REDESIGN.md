@@ -70,6 +70,12 @@
     (旧描画は `measureText` で測っていた。結果は同じ)。
   - TukabarkSampleScenario01 で設定画面・ユニットメニュー 2 種・武器選択窓・反撃窓が
     旧描画とピクセル一致し、反撃窓の 2 行目クリックで回避が選ばれることを確認した。
+- **ステータスパネル（済、2026-12）**: マップ画面右のパネルを
+  `scene::status_panel::build_status_panel_frame` (`Layer::StatusWindow`) で組み立てる。
+  src-web の `draw_map_view` はこれを描くか、マップが無ければ黒地を塗るだけになった。
+  `render::Font` に斜体 (`Font::italic`) を足し、フォントの生成は `Font::new` / `widgets::font`
+  に揃えた。ユニット上・空きマス・武器選択中 (敵のパネルと戦闘予測) の 3 画面で旧描画と
+  ピクセル一致を確認した。
 
 ---
 

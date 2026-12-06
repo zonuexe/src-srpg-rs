@@ -53,6 +53,26 @@ pub enum Baseline {
 pub struct Font {
     pub size_px: u32,
     pub bold: bool,
+    pub italic: bool,
+}
+
+impl Font {
+    pub const fn new(size_px: u32, bold: bool) -> Self {
+        Self {
+            size_px,
+            bold,
+            italic: false,
+        }
+    }
+
+    /// 斜体 (太字なし)。案内文など控えめな文字に使う。
+    pub const fn italic(size_px: u32) -> Self {
+        Self {
+            size_px,
+            bold: false,
+            italic: true,
+        }
+    }
 }
 
 /// 図形の矩形 (Canvas の座標。線を画素の中央に置く `+0.5` などのため小数)。

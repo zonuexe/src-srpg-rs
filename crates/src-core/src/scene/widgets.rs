@@ -29,7 +29,7 @@ pub fn text_at(
 }
 
 pub const fn font(size_px: u32, bold: bool) -> Font {
-    Font { size_px, bold }
+    Font::new(size_px, bold)
 }
 
 /// 先頭 `max_chars` 文字だけを残す (表の列に収めるための切り詰め)。

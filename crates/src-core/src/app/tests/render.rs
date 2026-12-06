@@ -83,3 +83,42 @@ fn board_needs_a_map() {
             .is_none()
     );
 }
+
+fn panel_texts(app: &App) -> Vec<String> {
+    let view = crate::scene::frame::FrameView::build(app);
+    let frame = crate::scene::status_panel::build_status_panel_frame(&view)
+        .expect("マップがあればパネルを出す");
+    assert!(frame.clear.is_none());
+    frame
+        .sorted_cmds()
+        .iter()
+        .inspect(|c| assert_eq!(c.layer, Layer::StatusWindow))
+        .filter_map(|c| match &c.prim {
+            Prim::Text { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// ステータスパネル: カーソルが無ければ案内、ユニットの上なら機体名と HP を出し、
+/// パネルはすべてステータス窓の層に積む。
+#[test]
+fn status_panel_follows_the_cursor() {
+    let mut app = App::new();
+    enter_mapview_with_demo_map(&mut app);
+    place_player_unit(&mut app, "テスト機", 3, 3);
+    app.map_cursor = None;
+    assert!(panel_texts(&app).iter().any(|t| t == "カーソルなし"));
+
+    app.map_cursor = Some((3, 3));
+    let texts = panel_texts(&app);
+    assert!(texts.iter().any(|t| t == "ＨＰ"), "{texts:?}");
+    assert!(!texts.iter().any(|t| t == "カーソルなし"));
+}
+
+#[test]
+fn status_panel_needs_a_map() {
+    let app = App::new();
+    let view = crate::scene::frame::FrameView::build(&app);
+    assert!(crate::scene::status_panel::build_status_panel_frame(&view).is_none());
+}

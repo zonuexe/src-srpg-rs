@@ -120,7 +120,7 @@ pub fn build_dialog_frame(
         x,
         y,
         text: text.to_string(),
-        font: Font { size_px, bold },
+        font: Font::new(size_px, bold),
         color,
         align,
         baseline,

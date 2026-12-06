@@ -87,20 +87,14 @@ pub fn build_frame(items: &[String], cursor: usize) -> crate::render::RenderFram
         align,
         baseline,
     };
-    let item_font = Font {
-        size_px: 18,
-        bold: false,
-    };
+    let item_font = Font::new(18, false);
     f.push(
         Layer::Menu,
         text(
             cx,
             24,
             TITLE_LABEL,
-            Font {
-                size_px: 28,
-                bold: true,
-            },
+            Font::new(28, true),
             "#fff176",
             Align::Center,
             Baseline::Top,
@@ -112,10 +106,7 @@ pub fn build_frame(items: &[String], cursor: usize) -> crate::render::RenderFram
             cx,
             60,
             "矢印キー / クリックで選択、Enter で決定",
-            Font {
-                size_px: 14,
-                bold: false,
-            },
+            Font::new(14, false),
             "#aab",
             Align::Center,
             Baseline::Top,

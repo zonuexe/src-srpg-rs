@@ -346,10 +346,7 @@ pub fn build_map_frame(
         x,
         y,
         text: text.to_string(),
-        font: Font {
-            size_px,
-            bold: true,
-        },
+        font: Font::new(size_px, true),
         color,
         align: Align::Center,
         baseline: Baseline::Middle,

@@ -83,8 +83,9 @@ fn draw(ctx: &CanvasRenderingContext2d, assets: &Assets, prim: &Prim) {
             baseline,
         } => {
             ctx.set_fill_style_str(color);
+            let style = if font.italic { "italic " } else { "" };
             let weight = if font.bold { "bold " } else { "" };
-            ctx.set_font(&format!("{weight}{}px {JP_SANS}", font.size_px));
+            ctx.set_font(&format!("{style}{weight}{}px {JP_SANS}", font.size_px));
             ctx.set_text_align(match align {
                 Align::Left => "left",
                 Align::Center => "center",

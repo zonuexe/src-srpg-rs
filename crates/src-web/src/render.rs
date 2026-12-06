@@ -11,8 +11,7 @@ use src_core::scene::configuration::{
 };
 use src_core::scene::frame::FrameView;
 use src_core::scene::map_view::{
-    MAP_AREA_H, MAP_AREA_W, MAP_AREA_X, MAP_AREA_Y, MAP_VIEW_HEIGHT, MAP_VIEW_WIDTH,
-    STATUS_PANEL_H, STATUS_PANEL_WIDTH, STATUS_PANEL_X, STATUS_PANEL_Y, TILE_SIZE,
+    MAP_AREA_H, MAP_AREA_W, MAP_AREA_X, MAP_AREA_Y, MAP_VIEW_HEIGHT, MAP_VIEW_WIDTH, TILE_SIZE,
 };
 use src_core::scene::pilot_list::{
     self as plist, COLUMNS as PL_COLUMNS, HEADER_TOP, PILOT_LIST_HEIGHT, PILOT_LIST_WIDTH,
@@ -31,7 +30,7 @@ use src_core::scene::unit_list::{
 use src_core::scene::widgets;
 use src_core::settings::Settings;
 use src_core::util::text::wrap_columns;
-use src_core::{GameDatabase, Scene, Turn, CANVAS_HEIGHT, CANVAS_WIDTH};
+use src_core::{GameDatabase, Scene, CANVAS_HEIGHT, CANVAS_WIDTH};
 
 use crate::assets::Assets;
 
@@ -44,12 +43,8 @@ pub fn draw_scene(ctx: &CanvasRenderingContext2d, assets: &Assets, frame: &Frame
         scene,
         settings,
         database,
-        cursor,
-        turn,
         scroll,
-        stage,
         last_message,
-        selected_weapon_idx,
         dialog: pending_dialog,
         script_overlay,
         command_menu,
@@ -60,7 +55,6 @@ pub fn draw_scene(ctx: &CanvasRenderingContext2d, assets: &Assets, frame: &Frame
     let unit_detail = frame.unit_detail.as_ref();
     let reaction_data = frame.reaction.as_ref();
     let weapon_select_data = frame.weapon_select.as_ref();
-    let status_panel = frame.status_panel.as_ref();
     // 表示リストへ移したシーンは core のフレームを描く (`docs/RENDER_REDESIGN.md`)。
     let listed = src_core::render::build_frame(frame);
     if let Some(rf) = &listed {
@@ -93,18 +87,7 @@ pub fn draw_scene(ctx: &CanvasRenderingContext2d, assets: &Assets, frame: &Frame
                 if let Some(board) = src_core::scene::map_view::build_map_frame(frame) {
                     crate::render_frame::execute(ctx, assets, &board);
                 }
-                draw_map_view(
-                    ctx,
-                    database,
-                    cursor,
-                    turn,
-                    scroll,
-                    stage,
-                    assets,
-                    selected_weapon_idx,
-                    script_active,
-                    status_panel,
-                );
+                draw_map_view(ctx, frame, assets, script_active);
                 // .eve スクリプトの蓄積描画コマンドは MapView のみで表示。
                 // 設定画面 / タイトルへの透過を防ぐ。
                 draw_script_overlay(ctx, script_overlay, assets);
@@ -868,57 +851,40 @@ fn draw_combat_window(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// マップ画面の盤面以外の地: マップがあれば右のステータスパネル
+/// (`scene::status_panel::build_status_panel_frame`)、無ければ黒地。
 fn draw_map_view(
     ctx: &CanvasRenderingContext2d,
-    database: &GameDatabase,
-    cursor: Option<(u32, u32)>,
-    turn: Turn,
-    scroll: (u32, u32),
-    stage: &str,
+    frame: &FrameView,
     assets: &Assets,
-    selected_weapon_idx: usize,
     script_active: bool,
-    status_panel: Option<&src_core::scene::map_view::StatusPanelView>,
 ) {
+    if let Some(rf) = src_core::scene::status_panel::build_status_panel_frame(frame) {
+        crate::render_frame::execute(ctx, assets, &rf);
+        return;
+    }
+    // マップ未ロード時は黒で塗っておく (後段の script_overlay の PaintPicture /
+    // PaintString が黒地に乗る前提)。`script_active = false` のときだけ
+    // 「マップが読み込まれていません」案内を中央に出す: 開発時の問題切り分け
+    // に必要だが、`.eve` の opening 中はそのストーリー演出を遮るので抑制する。
     let (ox, oy) = scene_origin(Scene::MapView);
-    if database.map.is_some() {
-        // 盤面は表示リスト (`build_map_frame`) で描いた。右側のステータスパネルだけ描く。
-        draw_status_panel(
-            ctx,
-            ox + i64::from(STATUS_PANEL_X),
-            oy + i64::from(STATUS_PANEL_Y),
-            database,
-            cursor,
-            turn,
-            stage,
-            scroll,
-            assets,
-            selected_weapon_idx,
-            status_panel,
+    ctx.set_fill_style_str("#000");
+    ctx.fill_rect(
+        ox as f64,
+        oy as f64,
+        f64::from(MAP_VIEW_WIDTH),
+        f64::from(MAP_VIEW_HEIGHT),
+    );
+    if !script_active {
+        ctx.set_fill_style_str("#666");
+        ctx.set_font(&format!("italic 12px {JP_SANS}"));
+        ctx.set_text_align("center");
+        ctx.set_text_baseline("middle");
+        let _ = ctx.fill_text(
+            "マップが読み込まれていません",
+            ox as f64 + f64::from(MAP_VIEW_WIDTH) / 2.0,
+            oy as f64 + f64::from(MAP_VIEW_HEIGHT) / 2.0,
         );
-    } else {
-        // マップ未ロード時は黒で塗っておく (後段の script_overlay の PaintPicture /
-        // PaintString が黒地に乗る前提)。`script_active = false` のときだけ
-        // 「マップが読み込まれていません」案内を中央に出す: 開発時の問題切り分け
-        // に必要だが、`.eve` の opening 中はそのストーリー演出を遮るので抑制する。
-        ctx.set_fill_style_str("#000");
-        ctx.fill_rect(
-            ox as f64,
-            oy as f64,
-            f64::from(MAP_VIEW_WIDTH),
-            f64::from(MAP_VIEW_HEIGHT),
-        );
-        if !script_active {
-            ctx.set_fill_style_str("#666");
-            ctx.set_font(&format!("italic 12px {JP_SANS}"));
-            ctx.set_text_align("center");
-            ctx.set_text_baseline("middle");
-            let _ = ctx.fill_text(
-                "マップが読み込まれていません",
-                ox as f64 + f64::from(MAP_VIEW_WIDTH) / 2.0,
-                oy as f64 + f64::from(MAP_VIEW_HEIGHT) / 2.0,
-            );
-        }
     }
 }
 
@@ -1305,427 +1271,6 @@ fn draw_pilot_list(ctx: &CanvasRenderingContext2d, database: &GameDatabase, asse
     );
 }
 
-/// 右側のステータスパネル（カーソル位置のユニット詳細 + ターン情報）。
-/// 実 SRC 風: 上段ターン / Stage、中段 HP/EN/装甲/運動/能力値、下段 武器一覧。
-#[allow(clippy::too_many_arguments, clippy::cast_precision_loss)]
-fn draw_status_panel(
-    ctx: &CanvasRenderingContext2d,
-    ox: i64,
-    oy: i64,
-    database: &GameDatabase,
-    cursor: Option<(u32, u32)>,
-    turn: Turn,
-    stage: &str,
-    _scroll: (u32, u32),
-    assets: &Assets,
-    selected_weapon_idx: usize,
-    view: Option<&src_core::scene::map_view::StatusPanelView>,
-) {
-    let w = f64::from(STATUS_PANEL_WIDTH);
-    let h = f64::from(STATUS_PANEL_H);
-
-    // ===== オリジナル SRC (Status.cs) 準拠の配色 =====
-    // 背景=明グレー / ラベル=シアン / 値=黒 / 能力名=青 / 無効武器=暗赤 / バー=緑。
-    const BG: &str = "#ece9d8";
-    const LABEL: &str = "#0a7e8c"; // シアン系の項目ラベル
-    const VALUE: &str = "#101010"; // 値・名前 (黒)
-    const ABILITY: &str = "#000096"; // 特殊能力名 (青) — StatusFontColorAbilityName
-    const DISABLED: &str = "#960000"; // 使用不可武器 (暗赤) — StatusFontColorAbilityDisable
-    const HEADER: &str = "#13409a"; // 武器列ヘッダ (青)
-    const MUTED: &str = "#76736a";
-
-    // 背景 + VB5 風の凹枠 (外=暗シャドウ / 内=明ハイライト)。
-    ctx.set_fill_style_str(BG);
-    ctx.fill_rect(ox as f64, oy as f64, w, h);
-    ctx.set_stroke_style_str("#ffffff");
-    ctx.set_line_width(1.0);
-    ctx.stroke_rect(ox as f64 + 1.5, oy as f64 + 1.5, w - 3.0, h - 3.0);
-    ctx.set_stroke_style_str("#82806f");
-    ctx.stroke_rect(ox as f64 + 0.5, oy as f64 + 0.5, w - 1.0, h - 1.0);
-
-    let pad_x = ox as f64 + 6.0;
-    let right = ox as f64 + w - 6.0;
-    let mut y = oy as f64 + 4.0;
-    ctx.set_text_align("left");
-    ctx.set_text_baseline("top");
-
-    // ラベル(シアン)+値(黒) を 1 行に描く小ヘルパ。フォントは呼び出し前に設定する。
-    let lv =
-        |ctx: &CanvasRenderingContext2d, x: f64, y: f64, label: &str, gap: f64, value: &str| {
-            ctx.set_text_align("left");
-            ctx.set_fill_style_str(LABEL);
-            let _ = ctx.fill_text(label, x, y);
-            ctx.set_fill_style_str(VALUE);
-            let _ = ctx.fill_text(value, x + gap, y);
-        };
-
-    // --- ターン / フェーズ (控えめな見出し行) ---
-    ctx.set_fill_style_str(MUTED);
-    ctx.set_font(&format!("10px {JP_SANS}"));
-    let _ = ctx.fill_text(
-        &format!("T{} {}", turn.number, turn.phase.label()),
-        pad_x,
-        y,
-    );
-    if !stage.is_empty() {
-        ctx.set_text_align("right");
-        let _ = ctx.fill_text(&widgets::truncate_chars(stage, 9), right, y);
-        ctx.set_text_align("left");
-    }
-    y += 14.0;
-
-    let Some((cx, cy)) = cursor else {
-        ctx.set_fill_style_str(MUTED);
-        ctx.set_font(&format!("italic 11px {JP_SANS}"));
-        let _ = ctx.fill_text("カーソルなし", pad_x, y + 4.0);
-        return;
-    };
-
-    let unit_inst = database.units_at(cx, cy).next();
-    let Some(u) = unit_inst else {
-        // ユニットがいないマス: 地形のみ表示。
-        if let Some(map) = database.map.as_ref() {
-            if cx < map.width && cy < map.height {
-                // シナリオの terrain.txt を優先する (命中・移動の判定と同じ値)。
-                let tid = map.cell(cx, cy).terrain_id;
-                if let Some(name) = database.terrain_name(tid) {
-                    ctx.set_font(&format!("11px {JP_SANS}"));
-                    lv(ctx, pad_x, y, "地形", 34.0, &format!("{name} ({cx},{cy})"));
-                    y += 16.0;
-                    lv(
-                        ctx,
-                        pad_x,
-                        y,
-                        "移動",
-                        34.0,
-                        &format!(
-                            "{}  回避 {:+}%",
-                            database.terrain_move_cost(tid),
-                            database.terrain_hit_mod(tid)
-                        ),
-                    );
-                }
-            }
-        }
-        return;
-    };
-
-    let unit_def = database.unit_by_name(&u.unit_data_name);
-    let main_pilot = u.main_pilot_name();
-    let pilot_data = if main_pilot.is_empty() {
-        None
-    } else {
-        database.effective_pilot_data(main_pilot)
-    };
-    let pilot_inst = u
-        .pilot_ids
-        .first()
-        .and_then(|id| database.pilot_instance_by_id(id));
-
-    // ===== パイロットブロック =====
-    let face = 42.0;
-    let face_top = y;
-    if let Some(pd) = pilot_data.as_ref() {
-        let hint = pd.bitmap.clone().unwrap_or_else(|| pd.nickname.clone());
-        match assets.find_image(&hint) {
-            Some(img) => {
-                let _ = ctx.draw_image_with_html_image_element_and_dw_and_dh(
-                    img, pad_x, face_top, face, face,
-                );
-            }
-            None => {
-                ctx.set_fill_style_str("#c9c6b5");
-                ctx.fill_rect(pad_x, face_top, face, face);
-            }
-        }
-        ctx.set_stroke_style_str("#82806f");
-        ctx.set_line_width(1.0);
-        ctx.stroke_rect(pad_x + 0.5, face_top + 0.5, face, face);
-    }
-
-    // 顔グラ右: 名前 / レベル / 気力 / ＳＰ
-    let tx = pad_x + face + 5.0;
-    let mut py = face_top;
-    ctx.set_fill_style_str(VALUE);
-    ctx.set_font(&format!("bold 12px {JP_SANS}"));
-    let pname = pilot_data
-        .as_ref()
-        .map(|p| p.nickname.clone())
-        .unwrap_or_else(|| "(無人)".to_string());
-    let _ = ctx.fill_text(&widgets::truncate_chars(&pname, 10), tx, py);
-    py += 13.0;
-    ctx.set_font(&format!("10px {JP_SANS}"));
-    // レベル (撃墜数)。撃墜数は PilotInstance.skills の「撃墜数 N」(increment_kill_count
-    // が書き戻す) を skill_level で読む。未撃破なら 0。
-    let level = pilot_inst.map(|p| p.level).unwrap_or(1);
-    let kills = pilot_inst.map(|p| p.skill_level("撃墜数")).unwrap_or(0);
-    lv(ctx, tx, py, "Lv", 22.0, &format!("{level} ({kills})"));
-    py += 12.0;
-    // 気力 + 性格 (例: 100 (強気))。
-    let personality = pilot_data.as_ref().and_then(|p| p.personality.clone());
-    let morale_text = match personality.as_deref() {
-        Some(per) if !per.is_empty() => format!("{} ({per})", u.morale),
-        _ => u.morale.to_string(),
-    };
-    lv(ctx, tx, py, "気力", 24.0, &morale_text);
-    py += 12.0;
-    if let Some(pd) = pilot_data.as_ref() {
-        let sp_max = pd.sp.unwrap_or(0);
-        if sp_max > 0 {
-            let sp_cur = pilot_inst.map(|p| p.sp_remaining).unwrap_or(sp_max);
-            lv(ctx, tx, py, "SP", 22.0, &format!("{sp_cur}/{sp_max}"));
-            py += 12.0;
-        }
-    }
-    y = (face_top + face).max(py) + 4.0;
-
-    // パイロット能力値 (2 列)。
-    if let Some(pd) = pilot_data.as_ref() {
-        ctx.set_font(&format!("10px {JP_SANS}"));
-        let col2 = pad_x + (w - 12.0) / 2.0;
-        lv(ctx, pad_x, y, "格闘", 28.0, &pd.infight.to_string());
-        lv(ctx, col2, y, "射撃", 28.0, &pd.shooting.to_string());
-        y += 12.0;
-        lv(ctx, pad_x, y, "命中", 28.0, &pd.hit.to_string());
-        lv(ctx, col2, y, "回避", 28.0, &pd.dodge.to_string());
-        y += 12.0;
-        lv(ctx, pad_x, y, "技量", 28.0, &pd.technique.to_string());
-        lv(ctx, col2, y, "反応", 28.0, &pd.intuition.to_string());
-        y += 13.0;
-
-        // 特殊能力 (スペシャルパワー + 技能) — 能力名は青。
-        let mut abilities: Vec<String> = pd.features.iter().map(|(n, _)| n.clone()).collect();
-        if let Some(pi) = pilot_inst {
-            for s in &pi.skills {
-                if !abilities.iter().any(|a| a == s) {
-                    abilities.push(s.clone());
-                }
-            }
-        }
-        if !abilities.is_empty() {
-            ctx.set_fill_style_str(ABILITY);
-            ctx.set_font(&format!("10px {JP_SANS}"));
-            for line in wrap_columns(&abilities.join(" "), 50).into_iter().take(2) {
-                let _ = ctx.fill_text(&line, pad_x, y);
-                y += 12.0;
-            }
-        }
-        // 霊力 (plana)。
-        if let Some(pi) = pilot_inst {
-            if pi.plana > 0 {
-                ctx.set_font(&format!("10px {JP_SANS}"));
-                lv(ctx, pad_x, y, "霊力", 28.0, &pi.plana.to_string());
-                y += 12.0;
-            }
-        }
-    }
-
-    // 区切り線。
-    let divider = |ctx: &CanvasRenderingContext2d, y: f64| {
-        ctx.set_stroke_style_str("#b9b6a3");
-        ctx.set_line_width(1.0);
-        ctx.begin_path();
-        ctx.move_to(pad_x, y + 0.5);
-        ctx.line_to(right, y + 0.5);
-        ctx.stroke();
-    };
-    y += 2.0;
-    divider(ctx, y);
-    y += 5.0;
-
-    // ===== 機体ブロック =====
-    if let Some(d) = unit_def {
-        ctx.set_fill_style_str(VALUE);
-        ctx.set_font(&format!("bold 11px {JP_SANS}"));
-        let _ = ctx.fill_text(&widgets::truncate_chars(&d.name, 20), pad_x, y);
-        y += 13.0;
-        // 現在地形 + 回避補正。
-        if let Some(map) = database.map.as_ref() {
-            if cx < map.width && cy < map.height {
-                let tid = map.cell(cx, cy).terrain_id;
-                if let Some(name) = database.terrain_name(tid) {
-                    let hit = database.terrain_hit_mod(tid);
-                    let eff = if hit != 0 {
-                        format!("  回避{hit:+}%")
-                    } else {
-                        String::new()
-                    };
-                    ctx.set_fill_style_str(LABEL);
-                    ctx.set_font(&format!("10px {JP_SANS}"));
-                    let _ = ctx.fill_text(&format!("{name}{eff}"), pad_x, y);
-                    y += 13.0;
-                }
-            }
-        }
-        // HP / EN (ラベル+値 + 緑バー)。
-        let bar = |ctx: &CanvasRenderingContext2d, y: f64, label: &str, cur: f64, max: f64| {
-            ctx.set_font(&format!("10px {JP_SANS}"));
-            lv(
-                ctx,
-                pad_x,
-                y,
-                label,
-                26.0,
-                &format!("{}/{}", cur.round() as i64, max.round() as i64),
-            );
-            let by = y + 11.0;
-            let bw = w - 12.0;
-            let bh = 4.0;
-            ctx.set_fill_style_str("#cfccba");
-            ctx.fill_rect(pad_x, by, bw, bh);
-            let frac = if max <= 0.0 {
-                0.0
-            } else {
-                (cur / max).clamp(0.0, 1.0)
-            };
-            ctx.set_fill_style_str("#1c9e3a");
-            ctx.fill_rect(pad_x, by, bw * frac, bh);
-            ctx.set_stroke_style_str("#82806f");
-            ctx.set_line_width(1.0);
-            ctx.stroke_rect(pad_x + 0.5, by + 0.5, bw - 1.0, bh - 1.0);
-        };
-        let hp_max = database.effective_max_hp(u);
-        let hp_cur = (hp_max as f64 - u.displayed_damage).max(0.0);
-        let en_max = database.effective_max_en(u);
-        let en_cur = (en_max - u.en_consumed).max(0);
-        bar(ctx, y, "ＨＰ", hp_cur, hp_max as f64);
-        y += 17.0;
-        bar(ctx, y, "ＥＮ", en_cur as f64, en_max as f64);
-        y += 17.0;
-        // 装甲 / 運動性 / 移動力 / サイズ / 適応。
-        ctx.set_font(&format!("10px {JP_SANS}"));
-        let col2 = pad_x + (w - 12.0) / 2.0;
-        // 装甲は base+bonus 表示 (改造段階・強化パーツ・ボス補正の上乗せ分を分割)。
-        let armor_eff = database.effective_armor(u);
-        let armor_bonus = armor_eff - d.armor;
-        let armor_text = if armor_bonus > 0 {
-            format!("{}+{}", d.armor, armor_bonus)
-        } else {
-            armor_eff.to_string()
-        };
-        lv(ctx, pad_x, y, "装甲", 28.0, &armor_text);
-        lv(
-            ctx,
-            col2,
-            y,
-            "運動",
-            28.0,
-            &database.effective_mobility(u).to_string(),
-        );
-        y += 12.0;
-        // タイプ (移動形態): base transportation + 移動系特殊能力の追加 (SRC 準拠)。
-        let move_type = src_core::data::unit::move_type_label(&d.transportation, |n| {
-            d.features.iter().any(|(f, _)| f == n) || pilot_inst.is_some_and(|p| p.has_skill(n))
-        });
-        lv(ctx, pad_x, y, "ﾀｲﾌﾟ", 28.0, &move_type);
-        lv(
-            ctx,
-            col2,
-            y,
-            "移動",
-            28.0,
-            &database.effective_speed(u).to_string(),
-        );
-        y += 12.0;
-        lv(ctx, pad_x, y, "適応", 28.0, d.adaption.as_str());
-        lv(ctx, col2, y, "ｻｲｽﾞ", 28.0, d.size.label());
-        y += 13.0;
-        // 機体特殊能力 (例: 霊力変換器) — 能力名青。
-        let ufeatures: Vec<String> = d.features.iter().map(|(n, _)| n.clone()).collect();
-        if !ufeatures.is_empty() {
-            ctx.set_fill_style_str(ABILITY);
-            ctx.set_font(&format!("10px {JP_SANS}"));
-            for line in wrap_columns(&ufeatures.join(" "), 50).into_iter().take(2) {
-                let _ = ctx.fill_text(&line, pad_x, y);
-                y += 12.0;
-            }
-        }
-    }
-
-    // ===== 武器ブロック (攻撃 / 射程 を右寄せ 2 カラム) =====
-    // 戦闘予測行はパネル末尾に出すので、表示される場合のみ 1 行ぶん確保する。
-    // 戦闘予測は src-core が実際の攻撃と同じ組み立てで求める (`scene::map_view::status_panel_view`)。
-    // 160px パネル幅に収まる短縮形 (相手愛称・命中率・与ダメージ)。
-    let preview = view.and_then(|v| v.forecast.as_ref()).map(|f| {
-        format!(
-            "▶{} 命中{}% 与{}",
-            widgets::truncate_chars(&f.target, 5),
-            f.hit_pct,
-            f.damage
-        )
-    });
-    if let Some(d) = unit_def {
-        if !d.weapons.is_empty() {
-            y += 1.0;
-            divider(ctx, y);
-            y += 4.0;
-            let col_pow = right - 46.0; // 攻撃列 (右寄せ基準)
-            let col_rng = right; // 射程列 (右端)
-            ctx.set_fill_style_str(HEADER);
-            ctx.set_font(&format!("bold 10px {JP_SANS}"));
-            ctx.set_text_align("right");
-            let _ = ctx.fill_text("攻撃", col_pow, y);
-            let _ = ctx.fill_text("射程", col_rng, y);
-            ctx.set_text_align("left");
-            y += 12.0;
-
-            ctx.set_font(&format!("10px {JP_SANS}"));
-            let reserve = if preview.is_some() { 13.0 } else { 3.0 };
-            let panel_bottom = oy as f64 + h - reserve;
-            for (i, wd) in d.weapons.iter().enumerate() {
-                if y + 11.0 > panel_bottom {
-                    ctx.set_fill_style_str(MUTED);
-                    ctx.set_text_align("left");
-                    let _ = ctx.fill_text("…", pad_x, y);
-                    break;
-                }
-                let active = selected_weapon_idx == i + 1;
-                // 現在使用不可 (必要技能・気力・EN・残弾。判定は src-core) → 暗赤。
-                let disabled = view
-                    .and_then(|v| v.weapon_firable.get(i))
-                    .is_some_and(|ok| !ok);
-                if active {
-                    ctx.set_fill_style_str("rgba(40,90,200,0.14)");
-                    ctx.fill_rect(pad_x - 2.0, y - 1.0, w - 8.0, 12.0);
-                }
-                // 名称 (左)。
-                ctx.set_fill_style_str(if disabled { DISABLED } else { VALUE });
-                ctx.set_text_align("left");
-                let prefix = if active { "▶" } else { "" };
-                let _ = ctx.fill_text(
-                    &format!("{prefix}{}", widgets::truncate_chars(&wd.name, 16)),
-                    pad_x,
-                    y,
-                );
-                // 攻撃 / 射程 (右寄せ)。
-                ctx.set_text_align("right");
-                let _ = ctx.fill_text(&wd.power.to_string(), col_pow, y);
-                let mut rng = if wd.min_range == wd.max_range {
-                    wd.max_range.to_string()
-                } else {
-                    format!("{}-{}", wd.min_range, wd.max_range)
-                };
-                // MAP 兵器 (class に全角Ｍ) は射程末尾に M を付す (オリジナル「1-3M」表記)。
-                if wd.class.contains('Ｍ') {
-                    rng.push('M');
-                }
-                let _ = ctx.fill_text(&rng, col_rng, y);
-                ctx.set_text_align("left");
-                y += 11.0;
-            }
-        }
-    }
-
-    // 戦闘予測 (パネル末尾, 控えめに)。
-    if let Some(preview_line) = preview {
-        let bottom = oy as f64 + h - 3.0;
-        ctx.set_fill_style_str("#0a6a78");
-        ctx.set_font(&format!("9px {JP_SANS}"));
-        ctx.set_text_align("left");
-        ctx.set_text_baseline("bottom");
-        let _ = ctx.fill_text(&preview_line, pad_x, bottom);
-    }
-}
 // ===== Unit list scene =====
 
 fn draw_unit_list(ctx: &CanvasRenderingContext2d, database: &GameDatabase, assets: &Assets) {
