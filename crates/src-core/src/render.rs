@@ -178,6 +178,11 @@ pub enum Prim {
         overlay: Vec<Prim>,
         fallback: Vec<Prim>,
     },
+    /// `prims` を `rect` の内側だけに描く (表のセルからはみ出す文字を切る)。
+    Clip {
+        rect: Area,
+        prims: Vec<Prim>,
+    },
 }
 
 /// 層付きの基本図形 1 つ。
@@ -228,6 +233,8 @@ pub fn build_frame(view: &FrameView) -> Option<RenderFrame> {
     match view.scene {
         Scene::Title => Some(crate::scene::title::build_frame()),
         Scene::Configuration => Some(crate::scene::configuration::build_frame(view.settings)),
+        Scene::PilotList => Some(crate::scene::pilot_list::build_frame(view.database)),
+        Scene::UnitList => Some(crate::scene::unit_list::build_frame(view.database)),
         Scene::Intermission => Some(crate::scene::intermission::build_frame(
             &view.intermission_items,
             view.intermission_cursor,

@@ -79,6 +79,16 @@ fn draw(ctx: &CanvasRenderingContext2d, assets: &Assets, prim: &Prim) {
             }
             ctx.stroke();
         }
+        Prim::Clip { rect, prims } => {
+            ctx.save();
+            ctx.begin_path();
+            ctx.rect(rect.x, rect.y, rect.w, rect.h);
+            ctx.clip();
+            for p in prims {
+                draw(ctx, assets, p);
+            }
+            ctx.restore();
+        }
         Prim::Image {
             keys,
             rect,
