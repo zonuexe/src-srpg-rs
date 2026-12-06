@@ -46,7 +46,27 @@ pub enum Baseline {
     Top,
     Middle,
     Bottom,
+    /// 欧文のベースライン (Canvas の既定)。
+    Alphabetic,
 }
+
+/// 書体。既定 (`Ui`) は描画側の日本語 UI 書体 (MS P ゴシック系)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FontFamily {
+    #[default]
+    Ui,
+    /// タイトル画面の版数・作者名 (原典 Times New Roman)。
+    Serif,
+    /// 欧文の汎用ゴシック (`sans-serif`)。
+    Sans,
+    /// 等幅 (`monospace`)。
+    Mono,
+}
+
+/// タイトル画面の 2 枚の画像 (原典 `Title.frx` に埋め込み) を指す素材名。シナリオの
+/// 画像と衝突しないよう `:` で始める。描画側は Assets の専用欄から引く。
+pub const TITLE_ICON_KEY: &str = ":title_icon";
+pub const TITLE_LOGO_KEY: &str = ":title_logo";
 
 /// 文字のフォント。書体は描画側の既定 (MS P ゴシック系) を使う。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +74,7 @@ pub struct Font {
     pub size_px: u32,
     pub bold: bool,
     pub italic: bool,
+    pub family: FontFamily,
 }
 
 impl Font {
@@ -62,6 +83,7 @@ impl Font {
             size_px,
             bold,
             italic: false,
+            family: FontFamily::Ui,
         }
     }
 
@@ -71,7 +93,13 @@ impl Font {
             size_px,
             bold: false,
             italic: true,
+            family: FontFamily::Ui,
         }
+    }
+
+    /// 書体を変えたもの。
+    pub const fn with_family(self, family: FontFamily) -> Self {
+        Self { family, ..self }
     }
 }
 
@@ -122,6 +150,18 @@ pub enum Prim {
         color: &'static str,
         align: Align,
         baseline: Baseline,
+    },
+    /// 点を順に結んで閉じた多角形を塗る (コンボボックスの三角など)。
+    FillPolygon {
+        points: Vec<(f64, f64)>,
+        color: &'static str,
+    },
+    /// 破線で矩形の縁を描く (`dash` = 線の長さと間隔)。
+    StrokeDashedRect {
+        rect: Area,
+        color: &'static str,
+        width: f64,
+        dash: (f64, f64),
     },
     /// 点を順に結ぶ折れ線 (閉じない)。ベベル枠の 2 辺や区切り線に使う。
     Polyline {
@@ -186,6 +226,8 @@ impl RenderFrame {
 /// `None` (src-web が従来の描画関数で描く)。
 pub fn build_frame(view: &FrameView) -> Option<RenderFrame> {
     match view.scene {
+        Scene::Title => Some(crate::scene::title::build_frame()),
+        Scene::Configuration => Some(crate::scene::configuration::build_frame(view.settings)),
         Scene::Intermission => Some(crate::scene::intermission::build_frame(
             &view.intermission_items,
             view.intermission_cursor,

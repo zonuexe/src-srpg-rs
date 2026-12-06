@@ -5,10 +5,6 @@
 
 use web_sys::CanvasRenderingContext2d;
 
-use src_core::scene::configuration::{
-    ConfigurationLayout, LabelledControl, CAPTION as CFG_CAPTION, CONFIG_HEIGHT, CONFIG_WIDTH,
-    TITLE_BAR_HEIGHT,
-};
 use src_core::scene::frame::FrameView;
 use src_core::scene::map_view::{
     MAP_AREA_H, MAP_AREA_W, MAP_AREA_X, MAP_AREA_Y, MAP_VIEW_HEIGHT, MAP_VIEW_WIDTH, TILE_SIZE,
@@ -17,9 +13,7 @@ use src_core::scene::pilot_list::{
     self as plist, COLUMNS as PL_COLUMNS, HEADER_TOP, PILOT_LIST_HEIGHT, PILOT_LIST_WIDTH,
     ROW_HEIGHT,
 };
-use src_core::scene::title::{
-    self, Rect, TitleLayout, AUTHORS, LICENSE_NOTICE, TITLE_HEIGHT, TITLE_WIDTH,
-};
+use src_core::scene::title::Rect;
 use src_core::scene::unit_detail::{
     self as udetail, StatusDetail, UNIT_DETAIL_HEIGHT, UNIT_DETAIL_WIDTH,
 };
@@ -28,7 +22,6 @@ use src_core::scene::unit_list::{
     UNIT_LIST_HEIGHT, UNIT_LIST_WIDTH,
 };
 use src_core::scene::widgets;
-use src_core::settings::Settings;
 use src_core::util::text::wrap_columns;
 use src_core::{GameDatabase, Scene, CANVAS_HEIGHT, CANVAS_WIDTH};
 
@@ -41,7 +34,6 @@ pub(crate) const JP_SANS: &str =
 pub fn draw_scene(ctx: &CanvasRenderingContext2d, assets: &Assets, frame: &FrameView) {
     let FrameView {
         scene,
-        settings,
         database,
         scroll,
         last_message,
@@ -64,10 +56,8 @@ pub fn draw_scene(ctx: &CanvasRenderingContext2d, assets: &Assets, frame: &Frame
     }
     match scene {
         _ if listed.is_some() => {}
-        Scene::Title => draw_title(ctx, assets),
-        Scene::Configuration => draw_configuration(ctx, settings, assets),
-        // 表示リスト (`src_core::scene::intermission::build_frame`) で描く。
-        Scene::Intermission => {}
+        // 表示リスト (`src_core::render::build_frame`) で描く。
+        Scene::Title | Scene::Configuration | Scene::Intermission => {}
         Scene::MapView => {
             // .eve が Hotpoint 付きの独自画面（タイトル / OP / 難易度設定 /
             // キャラメイキング等）を script_overlay で描いている間は、その画面が
@@ -896,197 +886,6 @@ fn scene_origin(scene: Scene) -> (i64, i64) {
 
 // ===== Title scene =====
 
-/// タイトル画面描画 / Draw the title screen.
-fn draw_title(ctx: &CanvasRenderingContext2d, assets: &Assets) {
-    let layout = TitleLayout::original();
-    let (offset_x, offset_y) = scene_origin(Scene::Title);
-
-    // タイトル本体の背景 (VB5 BUTTONFACE 相当)
-    ctx.set_fill_style_str("#c0c0c0");
-    ctx.fill_rect(
-        offset_x as f64,
-        offset_y as f64,
-        f64::from(TITLE_WIDTH),
-        f64::from(TITLE_HEIGHT),
-    );
-
-    // Frame1
-    draw_vb6_etched_frame(
-        ctx,
-        offset_x + i64::from(layout.frame.x),
-        offset_y + i64::from(layout.frame.y),
-        layout.frame.w,
-        layout.frame.h,
-    );
-
-    // Image1 (Title.frx:0x268C, ICO)
-    {
-        let x = (offset_x + i64::from(layout.logo.x)) as f64;
-        let y = (offset_y + i64::from(layout.logo.y)) as f64;
-        let w = f64::from(layout.logo.w);
-        let h = f64::from(layout.logo.h);
-        if let Some(img) = assets.title_icon.as_ref() {
-            let _ = ctx.draw_image_with_html_image_element_and_dw_and_dh(img, x, y, w, h);
-        } else {
-            draw_image_placeholder(
-                ctx,
-                offset_x + i64::from(layout.logo.x),
-                offset_y + i64::from(layout.logo.y),
-                layout.logo.w,
-                layout.logo.h,
-                "Image1",
-            );
-        }
-    }
-
-    // Picture1 ("SRC" バナー)
-    {
-        let x = (offset_x + i64::from(layout.title_picture.x)) as f64;
-        let y = (offset_y + i64::from(layout.title_picture.y)) as f64;
-        let w = f64::from(layout.title_picture.w);
-        let h = f64::from(layout.title_picture.h);
-        if let Some(img) = assets.title_logo.as_ref() {
-            let _ = ctx.draw_image_with_html_image_element_and_dw_and_dh(img, x, y, w, h);
-        } else {
-            draw_title_logo_text(
-                ctx,
-                offset_x + i64::from(layout.title_picture.x),
-                offset_y + i64::from(layout.title_picture.y),
-                layout.title_picture.w,
-                layout.title_picture.h,
-            );
-        }
-    }
-
-    // labVersion (Times New Roman 15.75pt, 右揃え)
-    ctx.set_fill_style_str("#000");
-    ctx.set_text_align("right");
-    ctx.set_text_baseline("middle");
-    ctx.set_font("italic 21px 'Times New Roman', serif");
-    let _ = ctx.fill_text(
-        &title::version_string(),
-        (offset_x + i64::from(layout.version_label.x) + i64::from(layout.version_label.w)) as f64,
-        (offset_y + i64::from(layout.version_label.y) + i64::from(layout.version_label.h) / 2)
-            as f64,
-    );
-
-    // labAuthor (Times New Roman 11.25pt, 右揃え)
-    ctx.set_font("15px 'Times New Roman', serif");
-    let _ = ctx.fill_text(
-        AUTHORS,
-        (offset_x + i64::from(layout.author_label.x) + i64::from(layout.author_label.w)) as f64,
-        (offset_y + i64::from(layout.author_label.y) + i64::from(layout.author_label.h) / 2) as f64,
-    );
-
-    // labLicense (中央揃え)
-    ctx.set_text_align("center");
-    ctx.set_font("12px sans-serif");
-    let _ = ctx.fill_text(
-        LICENSE_NOTICE,
-        (offset_x + i64::from(layout.license_label.x) + i64::from(layout.license_label.w) / 2)
-            as f64,
-        (offset_y + i64::from(layout.license_label.y) + i64::from(layout.license_label.h) / 2)
-            as f64,
-    );
-
-    // 入力プロンプト (移植版独自)
-    ctx.set_fill_style_str("#777");
-    ctx.set_font("italic 11px sans-serif");
-    let _ = ctx.fill_text(
-        "click or press any key to continue",
-        f64::from(CANVAS_WIDTH) / 2.0,
-        f64::from(CANVAS_HEIGHT) - 8.0,
-    );
-}
-
-// ===== Configuration scene =====
-
-fn draw_configuration(ctx: &CanvasRenderingContext2d, settings: &Settings, assets: &Assets) {
-    let layout = ConfigurationLayout::original();
-    let (offset_x, offset_y) = scene_origin(Scene::Configuration);
-
-    // ダイアログ本体の枠 + タイトルバー風の描画
-    let frame = widgets::vb_dialog(
-        src_core::render::Area::new(
-            offset_x as f64,
-            offset_y as f64,
-            f64::from(CONFIG_WIDTH),
-            f64::from(CONFIG_HEIGHT),
-        ),
-        CFG_CAPTION,
-    );
-    crate::render_frame::draw_prims(ctx, assets, &frame);
-
-    // クライアント領域開始 (タイトルバー分下にずらす — 値は src-core と共有)
-    let cx = offset_x;
-    let cy = offset_y + i64::from(TITLE_BAR_HEIGHT);
-
-    // 各ラベル
-    draw_label(ctx, cx, cy, layout.message_speed_label);
-    draw_combo(
-        ctx,
-        cx,
-        cy,
-        layout.message_speed_combo,
-        settings.message_speed.label(),
-    );
-
-    // チェックボックス群
-    for (cb, value) in [
-        (layout.battle_animation, settings.battle_animation),
-        (layout.extended_animation, settings.extended_animation),
-        (layout.weapon_animation, settings.weapon_animation),
-        (
-            layout.special_power_animation,
-            settings.special_power_animation,
-        ),
-        (layout.move_animation, settings.move_animation),
-        (layout.auto_move_cursor, settings.auto_move_cursor),
-        (layout.show_square_line, settings.show_square_line),
-        (layout.show_turn, settings.show_turn),
-        (layout.keep_enemy_bgm, settings.keep_enemy_bgm),
-        (layout.use_direct_music, settings.use_direct_music),
-    ] {
-        draw_checkbox(ctx, cx, cy, cb, value);
-    }
-
-    // MIDI リセット
-    draw_label(ctx, cx, cy, layout.midi_reset_label);
-    draw_combo(
-        ctx,
-        cx,
-        cy,
-        layout.midi_reset_combo,
-        settings.midi_reset.label(),
-    );
-
-    // MP3 音量
-    draw_label(ctx, cx, cy, layout.mp3_volume_label);
-    draw_text_input(
-        ctx,
-        cx,
-        cy,
-        layout.mp3_volume_text,
-        &settings.mp3_volume.to_string(),
-    );
-    draw_scrollbar(ctx, cx, cy, layout.mp3_volume_scroll, settings.mp3_volume);
-
-    // OK / Cancel
-    draw_button(ctx, cx, cy, layout.ok);
-    draw_button(ctx, cx, cy, layout.cancel);
-
-    // 入力プロンプト (移植版独自)
-    ctx.set_fill_style_str("#bbb");
-    ctx.set_font("italic 11px sans-serif");
-    ctx.set_text_align("center");
-    ctx.set_text_baseline("alphabetic");
-    let _ = ctx.fill_text(
-        "click or press any key to continue",
-        f64::from(CANVAS_WIDTH) / 2.0,
-        f64::from(CANVAS_HEIGHT) - 8.0,
-    );
-}
-
 // ===== Intermission scene =====
 
 // ===== Pilot list scene =====
@@ -1790,242 +1589,4 @@ fn draw_wrapped(
     if !line.is_empty() {
         let _ = ctx.fill_text(&line, x as f64, yy as f64);
     }
-}
-
-// ===== VB5 ウィジェット描画ヘルパ / VB5 widget drawing helpers =====
-
-/// VB5 標準の凹型枠（Frame1 など）/ Etched frame.
-fn draw_vb6_etched_frame(ctx: &CanvasRenderingContext2d, x: i64, y: i64, w: u32, h: u32) {
-    let xf = x as f64;
-    let yf = y as f64;
-    let wf = f64::from(w);
-    let hf = f64::from(h);
-
-    ctx.set_stroke_style_str("#808080");
-    ctx.set_line_width(1.0);
-    ctx.begin_path();
-    ctx.move_to(xf, yf + hf);
-    ctx.line_to(xf, yf);
-    ctx.line_to(xf + wf, yf);
-    ctx.stroke();
-
-    ctx.set_stroke_style_str("#ffffff");
-    ctx.begin_path();
-    ctx.move_to(xf + wf, yf);
-    ctx.line_to(xf + wf, yf + hf);
-    ctx.line_to(xf, yf + hf);
-    ctx.stroke();
-}
-
-fn draw_label(ctx: &CanvasRenderingContext2d, ox: i64, oy: i64, c: LabelledControl) {
-    ctx.set_fill_style_str("#000");
-    ctx.set_text_align("left");
-    ctx.set_text_baseline("middle");
-    ctx.set_font(&format!("12px {JP_SANS}"));
-    let _ = ctx.fill_text(
-        c.caption,
-        (ox + i64::from(c.bounds.x)) as f64,
-        (oy + i64::from(c.bounds.y) + i64::from(c.bounds.h) / 2) as f64,
-    );
-}
-
-fn draw_checkbox(
-    ctx: &CanvasRenderingContext2d,
-    ox: i64,
-    oy: i64,
-    c: LabelledControl,
-    checked: bool,
-) {
-    let x = (ox + i64::from(c.bounds.x)) as f64;
-    let y = (oy + i64::from(c.bounds.y) + i64::from(c.bounds.h) / 2 - 6) as f64;
-    let size = 12.0;
-
-    // 凹型ボックス
-    ctx.set_fill_style_str("#ffffff");
-    ctx.fill_rect(x, y, size, size);
-    ctx.set_stroke_style_str("#808080");
-    ctx.set_line_width(1.0);
-    ctx.begin_path();
-    ctx.move_to(x, y + size);
-    ctx.line_to(x, y);
-    ctx.line_to(x + size, y);
-    ctx.stroke();
-    ctx.set_stroke_style_str("#404040");
-    ctx.begin_path();
-    ctx.move_to(x + size, y);
-    ctx.line_to(x + size, y + size);
-    ctx.line_to(x, y + size);
-    ctx.stroke();
-
-    if checked {
-        ctx.set_stroke_style_str("#000");
-        ctx.set_line_width(1.5);
-        ctx.begin_path();
-        ctx.move_to(x + 2.0, y + 6.0);
-        ctx.line_to(x + 5.0, y + 9.0);
-        ctx.line_to(x + 10.0, y + 3.0);
-        ctx.stroke();
-    }
-
-    // 右側にラベル
-    ctx.set_fill_style_str("#000");
-    ctx.set_text_align("left");
-    ctx.set_text_baseline("middle");
-    ctx.set_font(&format!("12px {JP_SANS}"));
-    let _ = ctx.fill_text(c.caption, x + size + 4.0, y + size / 2.0);
-}
-
-fn draw_combo(ctx: &CanvasRenderingContext2d, ox: i64, oy: i64, r: Rect, value: &str) {
-    let x = (ox + i64::from(r.x)) as f64;
-    let y = (oy + i64::from(r.y)) as f64;
-    let w = f64::from(r.w);
-    let h = f64::from(r.h);
-
-    ctx.set_fill_style_str("#ffffff");
-    ctx.fill_rect(x, y, w, h);
-    ctx.set_stroke_style_str("#808080");
-    ctx.set_line_width(1.0);
-    ctx.stroke_rect(x + 0.5, y + 0.5, w - 1.0, h - 1.0);
-
-    // ドロップダウンの三角
-    let arrow_x = x + w - h;
-    ctx.set_fill_style_str("#c0c0c0");
-    ctx.fill_rect(arrow_x, y + 1.0, h - 1.0, h - 2.0);
-    ctx.set_fill_style_str("#000");
-    ctx.begin_path();
-    ctx.move_to(arrow_x + h * 0.3, y + h * 0.4);
-    ctx.line_to(arrow_x + h * 0.7, y + h * 0.4);
-    ctx.line_to(arrow_x + h * 0.5, y + h * 0.7);
-    ctx.close_path();
-    ctx.fill();
-
-    ctx.set_fill_style_str("#000");
-    ctx.set_text_align("left");
-    ctx.set_text_baseline("middle");
-    ctx.set_font(&format!("12px {JP_SANS}"));
-    let _ = ctx.fill_text(value, x + 4.0, y + h / 2.0);
-}
-
-fn draw_text_input(ctx: &CanvasRenderingContext2d, ox: i64, oy: i64, r: Rect, value: &str) {
-    let x = (ox + i64::from(r.x)) as f64;
-    let y = (oy + i64::from(r.y)) as f64;
-    let w = f64::from(r.w);
-    let h = f64::from(r.h);
-
-    ctx.set_fill_style_str("#ffffff");
-    ctx.fill_rect(x, y, w, h);
-    ctx.set_stroke_style_str("#808080");
-    ctx.set_line_width(1.0);
-    ctx.stroke_rect(x + 0.5, y + 0.5, w - 1.0, h - 1.0);
-
-    ctx.set_fill_style_str("#000");
-    ctx.set_text_align("center");
-    ctx.set_text_baseline("middle");
-    ctx.set_font(&format!("12px {JP_SANS}"));
-    let _ = ctx.fill_text(value, x + w / 2.0, y + h / 2.0);
-}
-
-fn draw_scrollbar(ctx: &CanvasRenderingContext2d, ox: i64, oy: i64, r: Rect, value: u8) {
-    let x = (ox + i64::from(r.x)) as f64;
-    let y = (oy + i64::from(r.y)) as f64;
-    let w = f64::from(r.w);
-    let h = f64::from(r.h);
-
-    // トラック
-    ctx.set_fill_style_str("#a0a0a0");
-    ctx.fill_rect(x, y, w, h);
-
-    // 両端ボタン
-    let btn = h;
-    ctx.set_fill_style_str("#c0c0c0");
-    ctx.fill_rect(x, y, btn, h);
-    ctx.fill_rect(x + w - btn, y, btn, h);
-    ctx.set_stroke_style_str("#404040");
-    ctx.set_line_width(1.0);
-    ctx.stroke_rect(x + 0.5, y + 0.5, btn - 1.0, h - 1.0);
-    ctx.stroke_rect(x + w - btn + 0.5, y + 0.5, btn - 1.0, h - 1.0);
-
-    // つまみ
-    let track_x = x + btn;
-    let track_w = w - 2.0 * btn;
-    let thumb_w = (track_w * 0.2).max(8.0);
-    let thumb_x = track_x + (track_w - thumb_w) * f64::from(value) / 100.0;
-    ctx.set_fill_style_str("#c0c0c0");
-    ctx.fill_rect(thumb_x, y, thumb_w, h);
-    ctx.stroke_rect(thumb_x + 0.5, y + 0.5, thumb_w - 1.0, h - 1.0);
-}
-
-fn draw_button(ctx: &CanvasRenderingContext2d, ox: i64, oy: i64, c: LabelledControl) {
-    let x = (ox + i64::from(c.bounds.x)) as f64;
-    let y = (oy + i64::from(c.bounds.y)) as f64;
-    let w = f64::from(c.bounds.w);
-    let h = f64::from(c.bounds.h);
-
-    ctx.set_fill_style_str("#c0c0c0");
-    ctx.fill_rect(x, y, w, h);
-    // 凸型枠
-    ctx.set_stroke_style_str("#ffffff");
-    ctx.set_line_width(1.0);
-    ctx.begin_path();
-    ctx.move_to(x, y + h);
-    ctx.line_to(x, y);
-    ctx.line_to(x + w, y);
-    ctx.stroke();
-    ctx.set_stroke_style_str("#404040");
-    ctx.begin_path();
-    ctx.move_to(x + w, y);
-    ctx.line_to(x + w, y + h);
-    ctx.line_to(x, y + h);
-    ctx.stroke();
-
-    ctx.set_fill_style_str("#000");
-    ctx.set_text_align("center");
-    ctx.set_text_baseline("middle");
-    ctx.set_font(&format!("12px {JP_SANS}"));
-    let _ = ctx.fill_text(c.caption, x + w / 2.0, y + h / 2.0);
-}
-
-fn draw_image_placeholder(
-    ctx: &CanvasRenderingContext2d,
-    x: i64,
-    y: i64,
-    w: u32,
-    h: u32,
-    label: &str,
-) {
-    let xf = x as f64;
-    let yf = y as f64;
-    let wf = f64::from(w);
-    let hf = f64::from(h);
-
-    ctx.set_fill_style_str("#e8e8e8");
-    ctx.fill_rect(xf, yf, wf, hf);
-    ctx.set_stroke_style_str("#888");
-    ctx.set_line_width(1.0);
-    ctx.set_line_dash(&js_sys::Array::of2(&4.0.into(), &3.0.into()).into())
-        .ok();
-    ctx.stroke_rect(xf + 0.5, yf + 0.5, wf - 1.0, hf - 1.0);
-    ctx.set_line_dash(&js_sys::Array::new().into()).ok();
-
-    ctx.set_fill_style_str("#666");
-    ctx.set_text_align("center");
-    ctx.set_text_baseline("middle");
-    ctx.set_font("10px monospace");
-    let _ = ctx.fill_text(label, xf + wf / 2.0, yf + hf / 2.0);
-}
-
-fn draw_title_logo_text(ctx: &CanvasRenderingContext2d, x: i64, y: i64, w: u32, h: u32) {
-    let xf = x as f64;
-    let yf = y as f64;
-    let wf = f64::from(w);
-    let hf = f64::from(h);
-
-    ctx.set_fill_style_str("#1a1a40");
-    ctx.fill_rect(xf, yf, wf, hf);
-
-    ctx.set_fill_style_str("#ffd966");
-    ctx.set_text_align("center");
-    ctx.set_text_baseline("middle");
-    ctx.set_font("bold 32px 'Times New Roman', serif");
-    let _ = ctx.fill_text("SRC", xf + wf / 2.0, yf + hf / 2.0);
 }

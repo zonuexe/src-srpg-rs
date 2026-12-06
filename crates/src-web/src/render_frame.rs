@@ -1,7 +1,7 @@
 //! core の表示リスト (`src_core::render::RenderFrame`) を Canvas に描く。
 //! 座標・色・文字の配置は core が決めるので、ここは図形を順に描くだけ。
 
-use src_core::render::{Align, Baseline, Prim, RenderFrame};
+use src_core::render::{Align, Baseline, FontFamily, Prim, RenderFrame};
 use src_core::{CANVAS_HEIGHT, CANVAS_WIDTH};
 use web_sys::CanvasRenderingContext2d;
 
@@ -35,6 +35,32 @@ fn draw(ctx: &CanvasRenderingContext2d, assets: &Assets, prim: &Prim) {
             ctx.set_stroke_style_str(color);
             ctx.set_line_width(*width);
             ctx.stroke_rect(rect.x, rect.y, rect.w, rect.h);
+        }
+        Prim::FillPolygon { points, color } => {
+            let Some((&(x0, y0), rest)) = points.split_first() else {
+                return;
+            };
+            ctx.set_fill_style_str(color);
+            ctx.begin_path();
+            ctx.move_to(x0, y0);
+            for &(x, y) in rest {
+                ctx.line_to(x, y);
+            }
+            ctx.close_path();
+            ctx.fill();
+        }
+        Prim::StrokeDashedRect {
+            rect,
+            color,
+            width,
+            dash,
+        } => {
+            ctx.set_stroke_style_str(color);
+            ctx.set_line_width(*width);
+            let pattern = js_sys::Array::of2(&dash.0.into(), &dash.1.into());
+            ctx.set_line_dash(&pattern.into()).ok();
+            ctx.stroke_rect(rect.x, rect.y, rect.w, rect.h);
+            ctx.set_line_dash(&js_sys::Array::new().into()).ok();
         }
         Prim::Polyline {
             points,
@@ -85,7 +111,13 @@ fn draw(ctx: &CanvasRenderingContext2d, assets: &Assets, prim: &Prim) {
             ctx.set_fill_style_str(color);
             let style = if font.italic { "italic " } else { "" };
             let weight = if font.bold { "bold " } else { "" };
-            ctx.set_font(&format!("{style}{weight}{}px {JP_SANS}", font.size_px));
+            let family = match font.family {
+                FontFamily::Ui => JP_SANS,
+                FontFamily::Serif => "'Times New Roman', serif",
+                FontFamily::Sans => "sans-serif",
+                FontFamily::Mono => "monospace",
+            };
+            ctx.set_font(&format!("{style}{weight}{}px {family}", font.size_px));
             ctx.set_text_align(match align {
                 Align::Left => "left",
                 Align::Center => "center",
@@ -95,6 +127,7 @@ fn draw(ctx: &CanvasRenderingContext2d, assets: &Assets, prim: &Prim) {
                 Baseline::Top => "top",
                 Baseline::Middle => "middle",
                 Baseline::Bottom => "bottom",
+                Baseline::Alphabetic => "alphabetic",
             });
             let _ = ctx.fill_text(text, *x, *y);
         }

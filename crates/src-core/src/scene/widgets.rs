@@ -6,6 +6,8 @@
 
 use crate::db::GameDatabase;
 use crate::render::{Align, Area, Baseline, Font, Prim};
+use crate::scene::configuration::LabelledControl;
+use crate::scene::title::Rect;
 
 /// 左上揃えの文字 1 つ。
 pub fn text_at(
@@ -298,6 +300,224 @@ pub fn combatant_hud(
         dark,
     ));
     out
+}
+
+// ===== VB5 風のコントロール (タイトル・設定画面) =====
+// 位置は `origin` (シーン左上の論理画面座標) + レイアウトの `Rect`。縦の中央は原典の
+// 整数座標どおり `h / 2` を整数で求める。
+
+/// レイアウトの矩形を論理画面の `Area` にする。
+pub fn area_at(origin: (i32, i32), r: Rect) -> Area {
+    Area::new(
+        f64::from(origin.0 + r.x),
+        f64::from(origin.1 + r.y),
+        f64::from(r.w),
+        f64::from(r.h),
+    )
+}
+
+/// 矩形の縦の中央 (整数)。
+fn mid_y(origin: (i32, i32), r: Rect) -> f64 {
+    f64::from(origin.1 + r.y + (r.h / 2) as i32)
+}
+
+/// 凸 (上・左が明るい) または凹 (上・左が暗い) の 2 色の縁。
+fn bevel(a: Area, top_left: &'static str, bottom_right: &'static str) -> [Prim; 2] {
+    let Area { x, y, w, h } = a;
+    [
+        Prim::Polyline {
+            points: vec![(x, y + h), (x, y), (x + w, y)],
+            color: top_left,
+            width: 1.0,
+        },
+        Prim::Polyline {
+            points: vec![(x + w, y), (x + w, y + h), (x, y + h)],
+            color: bottom_right,
+            width: 1.0,
+        },
+    ]
+}
+
+/// 彫り込みの枠 (原典 `Frame`)。
+pub fn etched_frame(a: Area) -> Vec<Prim> {
+    bevel(a, "#808080", "#ffffff").into()
+}
+
+/// 左揃え・縦中央の見出し。
+pub fn vb_label(origin: (i32, i32), c: LabelledControl) -> Prim {
+    text_at(
+        f64::from(origin.0 + c.bounds.x),
+        mid_y(origin, c.bounds),
+        c.caption,
+        font(12, false),
+        "#000",
+        Align::Left,
+        Baseline::Middle,
+    )
+}
+
+/// チェックボックス (凹んだ白い箱、チェック印、右に見出し)。
+pub fn vb_checkbox(origin: (i32, i32), c: LabelledControl, checked: bool) -> Vec<Prim> {
+    let x = f64::from(origin.0 + c.bounds.x);
+    let y = mid_y(origin, c.bounds) - 6.0;
+    let size = 12.0;
+    let boxa = Area::new(x, y, size, size);
+    let mut out = vec![Prim::FillRect {
+        rect: boxa,
+        color: "#ffffff",
+    }];
+    out.extend(bevel(boxa, "#808080", "#404040"));
+    if checked {
+        out.push(Prim::Polyline {
+            points: vec![(x + 2.0, y + 6.0), (x + 5.0, y + 9.0), (x + 10.0, y + 3.0)],
+            color: "#000",
+            width: 1.5,
+        });
+    }
+    out.push(text_at(
+        x + size + 4.0,
+        y + size / 2.0,
+        c.caption,
+        font(12, false),
+        "#000",
+        Align::Left,
+        Baseline::Middle,
+    ));
+    out
+}
+
+/// 白地に灰の縁の入力枠。
+fn input_box(a: Area) -> [Prim; 2] {
+    [
+        Prim::FillRect {
+            rect: a,
+            color: "#ffffff",
+        },
+        Prim::StrokeRect {
+            rect: Area::new(a.x + 0.5, a.y + 0.5, a.w - 1.0, a.h - 1.0),
+            color: "#808080",
+            width: 1.0,
+        },
+    ]
+}
+
+/// コンボボックス (値と、右端の ▼ ボタン)。
+pub fn vb_combo(origin: (i32, i32), r: Rect, value: &str) -> Vec<Prim> {
+    let a = area_at(origin, r);
+    let Area { x, y, w, h } = a;
+    let arrow_x = x + w - h;
+    let mut out: Vec<Prim> = input_box(a).into();
+    out.push(Prim::FillRect {
+        rect: Area::new(arrow_x, y + 1.0, h - 1.0, h - 2.0),
+        color: "#c0c0c0",
+    });
+    out.push(Prim::FillPolygon {
+        points: vec![
+            (arrow_x + h * 0.3, y + h * 0.4),
+            (arrow_x + h * 0.7, y + h * 0.4),
+            (arrow_x + h * 0.5, y + h * 0.7),
+        ],
+        color: "#000",
+    });
+    out.push(text_at(
+        x + 4.0,
+        y + h / 2.0,
+        value,
+        font(12, false),
+        "#000",
+        Align::Left,
+        Baseline::Middle,
+    ));
+    out
+}
+
+/// 1 行の入力欄 (値は中央揃え)。
+pub fn vb_text_input(origin: (i32, i32), r: Rect, value: &str) -> Vec<Prim> {
+    let a = area_at(origin, r);
+    let mut out: Vec<Prim> = input_box(a).into();
+    out.push(text_at(
+        a.x + a.w / 2.0,
+        a.y + a.h / 2.0,
+        value,
+        font(12, false),
+        "#000",
+        Align::Center,
+        Baseline::Middle,
+    ));
+    out
+}
+
+/// 横スクロールバー (`value` = 0..=100 でつまみの位置)。
+pub fn vb_scrollbar(origin: (i32, i32), r: Rect, value: u8) -> Vec<Prim> {
+    let Area { x, y, w, h } = area_at(origin, r);
+    let btn = h;
+    let frame = |fx: f64, fw: f64| Prim::StrokeRect {
+        rect: Area::new(fx + 0.5, y + 0.5, fw - 1.0, h - 1.0),
+        color: "#404040",
+        width: 1.0,
+    };
+    let fill = |fx: f64, fw: f64, color| Prim::FillRect {
+        rect: Area::new(fx, y, fw, h),
+        color,
+    };
+    let track_x = x + btn;
+    let track_w = w - 2.0 * btn;
+    let thumb_w = (track_w * 0.2).max(8.0);
+    let thumb_x = track_x + (track_w - thumb_w) * f64::from(value) / 100.0;
+    vec![
+        fill(x, w, "#a0a0a0"),
+        fill(x, btn, "#c0c0c0"),
+        fill(x + w - btn, btn, "#c0c0c0"),
+        frame(x, btn),
+        frame(x + w - btn, btn),
+        fill(thumb_x, thumb_w, "#c0c0c0"),
+        frame(thumb_x, thumb_w),
+    ]
+}
+
+/// 浮き出しのボタン (見出しは中央)。
+pub fn vb_button(origin: (i32, i32), c: LabelledControl) -> Vec<Prim> {
+    let a = area_at(origin, c.bounds);
+    let mut out = vec![Prim::FillRect {
+        rect: a,
+        color: "#c0c0c0",
+    }];
+    out.extend(bevel(a, "#ffffff", "#404040"));
+    out.push(text_at(
+        a.x + a.w / 2.0,
+        a.y + a.h / 2.0,
+        c.caption,
+        font(12, false),
+        "#000",
+        Align::Center,
+        Baseline::Middle,
+    ));
+    out
+}
+
+/// 画像が無いときの代わり (薄い灰の地、破線の縁、中央に名前)。
+pub fn image_placeholder(a: Area, label: &str) -> Vec<Prim> {
+    vec![
+        Prim::FillRect {
+            rect: a,
+            color: "#e8e8e8",
+        },
+        Prim::StrokeDashedRect {
+            rect: Area::new(a.x + 0.5, a.y + 0.5, a.w - 1.0, a.h - 1.0),
+            color: "#888",
+            width: 1.0,
+            dash: (4.0, 3.0),
+        },
+        text_at(
+            a.x + a.w / 2.0,
+            a.y + a.h / 2.0,
+            label,
+            font(10, false).with_family(crate::render::FontFamily::Mono),
+            "#666",
+            Align::Center,
+            Baseline::Middle,
+        ),
+    ]
 }
 
 #[cfg(test)]

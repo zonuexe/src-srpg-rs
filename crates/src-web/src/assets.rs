@@ -100,6 +100,13 @@ impl Assets {
         if hint.is_empty() {
             return None;
         }
+        // タイトル画面の埋め込み画像 (`render::TITLE_*_KEY`) は専用欄から引く。
+        if hint == src_core::render::TITLE_ICON_KEY {
+            return self.title_icon.as_ref();
+        }
+        if hint == src_core::render::TITLE_LOGO_KEY {
+            return self.title_logo.as_ref();
+        }
         let lower = hint.to_ascii_lowercase();
         if let Some(img) = self.images.get(&lower) {
             return Some(img);

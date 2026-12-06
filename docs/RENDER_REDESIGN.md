@@ -76,6 +76,18 @@
   `render::Font` に斜体 (`Font::italic`) を足し、フォントの生成は `Font::new` / `widgets::font`
   に揃えた。ユニット上・空きマス・武器選択中 (敵のパネルと戦闘予測) の 3 画面で旧描画と
   ピクセル一致を確認した。
+- **タイトル・設定画面（済、2026-12）**: `scene::title::build_frame` /
+  `scene::configuration::build_frame` が画面全体を組み立てる (`build_frame` が `Some` を返す
+  シーンになった)。VB5 風のコントロール (エッチング枠・ラベル・チェックボックス・
+  コンボ・テキスト欄・スクロールバー・ボタン・画像の代わりの点線枠) は `scene::widgets` に
+  置く。配置はタイトルが `TitleLayout`、設定画面がクリック判定 (`configuration::hit_test`) と
+  同じ `ConfigurationLayout` から取る。
+  - 図形に `Prim::FillPolygon` (コンボの▼)・`Prim::StrokeDashedRect` (画像の代わり)、
+    文字に `Baseline::Alphabetic` と `FontFamily` (Ui / Serif / Sans / Mono) を足した。
+  - タイトルの画像は予約キー `render::TITLE_ICON_KEY` / `TITLE_LOGO_KEY` で指定し、
+    src-web の `Assets::find_image` が読み込み済みの `title_icon` / `title_logo` に引き当てる。
+    無ければ `Prim::Image` の `fallback` (点線枠 / 「SRC」の文字) を描く。
+  - TukabarkSampleScenario01 のタイトル・設定画面で旧描画とピクセル一致を確認した。
 
 ---
 

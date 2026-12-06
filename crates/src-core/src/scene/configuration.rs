@@ -200,6 +200,81 @@ impl ConfigurationLayout {
 /// 元: `frmConfiguration.Caption`。
 pub const CAPTION: &str = "設定変更";
 
+/// 設定画面の表示リスト (外側はレターボックス)。
+pub fn build_frame(settings: &Settings) -> crate::render::RenderFrame {
+    use crate::render::{Align, Area, Baseline, Font, FontFamily, Layer, RenderFrame};
+    use crate::scene::widgets::{
+        text_at, vb_button, vb_checkbox, vb_combo, vb_dialog, vb_label, vb_scrollbar, vb_text_input,
+    };
+    let l = ConfigurationLayout::original();
+    let (ox, oy) = crate::scene::Scene::Configuration.origin();
+    let mut f = RenderFrame::new(super::LETTERBOX_COLOR);
+    let layer = Layer::Background;
+    f.extend(
+        layer,
+        vb_dialog(
+            Area::new(
+                f64::from(ox),
+                f64::from(oy),
+                f64::from(CONFIG_WIDTH),
+                f64::from(CONFIG_HEIGHT),
+            ),
+            CAPTION,
+        ),
+    );
+    // レイアウトはクライアント領域 (タイトルバーの下) が原点。
+    let c = (ox, oy + TITLE_BAR_HEIGHT);
+    f.push(layer, vb_label(c, l.message_speed_label));
+    f.extend(
+        layer,
+        vb_combo(c, l.message_speed_combo, settings.message_speed.label()),
+    );
+    for (cb, value) in [
+        (l.battle_animation, settings.battle_animation),
+        (l.extended_animation, settings.extended_animation),
+        (l.weapon_animation, settings.weapon_animation),
+        (l.special_power_animation, settings.special_power_animation),
+        (l.move_animation, settings.move_animation),
+        (l.auto_move_cursor, settings.auto_move_cursor),
+        (l.show_square_line, settings.show_square_line),
+        (l.show_turn, settings.show_turn),
+        (l.keep_enemy_bgm, settings.keep_enemy_bgm),
+        (l.use_direct_music, settings.use_direct_music),
+    ] {
+        f.extend(layer, vb_checkbox(c, cb, value));
+    }
+    f.push(layer, vb_label(c, l.midi_reset_label));
+    f.extend(
+        layer,
+        vb_combo(c, l.midi_reset_combo, settings.midi_reset.label()),
+    );
+    f.push(layer, vb_label(c, l.mp3_volume_label));
+    f.extend(
+        layer,
+        vb_text_input(c, l.mp3_volume_text, &settings.mp3_volume.to_string()),
+    );
+    f.extend(
+        layer,
+        vb_scrollbar(c, l.mp3_volume_scroll, settings.mp3_volume),
+    );
+    f.extend(layer, vb_button(c, l.ok));
+    f.extend(layer, vb_button(c, l.cancel));
+    // 入力の案内 (移植版独自)。
+    f.push(
+        layer,
+        text_at(
+            f64::from(crate::CANVAS_WIDTH) / 2.0,
+            f64::from(crate::CANVAS_HEIGHT) - 8.0,
+            "click or press any key to continue",
+            Font::italic(11).with_family(FontFamily::Sans),
+            "#bbb",
+            Align::Center,
+            Baseline::Alphabetic,
+        ),
+    );
+    f
+}
+
 // ===== ヒット判定 / Hit-testing =====
 
 /// チェックボックスで操作する `Settings` のフィールド識別子。
