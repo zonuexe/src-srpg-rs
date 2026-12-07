@@ -783,3 +783,42 @@ fn unit_pos_by_uid(app: &App, uid: &str) -> (u32, u32) {
     let u = app.database().unit_by_uid(uid).unwrap();
     (u.x, u.y)
 }
+
+/// AI の歩みの中で起きたイベントは、原典どおりその場で実行する。中立フェイズの
+/// ターンイベントで出た中立ユニットは、そのフェイズの行動キューに入って動く
+/// (原典 `StartTurn` はターンイベントの後にユニットを回す)。イベントを歩みの後へ
+/// 回すと、キューを作った後に出るので動かない。
+#[test]
+fn units_created_by_a_phase_turn_event_act_in_that_phase() {
+    let mut app = App::new();
+    enter_mapview_with_demo_map(&mut app);
+    let stage =
+        crate::data::event::parse("ターン 1 中立:\nCreate 中立 Foe 0 Foe 1 3 7\nExit\n").unwrap();
+    app.script_library_mut()
+        .append_with_name(&stage, "main.eve");
+    place_player_unit(&mut app, "Hero", 9, 6);
+    place_player_unit(&mut app, "Foe", 23, 15);
+    add_weapon(&mut app, "Foe", 60, 1);
+    spawn_party(&mut app, "Foe", crate::Party::Enemy, 22, 0); // 敵を残す (即勝利にしない)
+    app.set_stage_state(crate::stage::StageState::Battle);
+
+    app.handle_input(Input::EndPhase);
+    let created = app
+        .database()
+        .unit_instances
+        .iter()
+        .find(|u| u.party == crate::Party::Neutral)
+        .unwrap_or_else(|| {
+            panic!(
+                "中立のターンイベントで出た機体が無い: {:?} {:?}",
+                app.messages(),
+                app.database()
+                    .unit_instances
+                    .iter()
+                    .map(|u| (u.unit_data_name.clone(), u.party, u.x, u.y))
+                    .collect::<Vec<_>>()
+            )
+        });
+    assert_ne!((created.x, created.y), (2, 6), "出たフェイズで動いていない");
+    assert_eq!(app.turn().phase, crate::Phase::Player);
+}

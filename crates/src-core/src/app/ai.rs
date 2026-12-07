@@ -96,22 +96,26 @@ impl App {
         }
     }
 
-    /// `FlowCont::ResumeAiPhase` の本体: AI を 1 歩進める。
+    /// `FlowCont::ResumeAiPhase` の本体: AI を 1 歩進める ([`App::ai_step`])。
     ///
-    /// 1. 勝敗を確かめる (前の歩みで撃破され、破壊イベントも済んだあと)。決まっていれば
-    ///    ランナーを畳む。
-    /// 2. キューから次に行動できるユニット (撃破/退避/行動済みは飛ばす) を 1 体動かす。
-    /// 3. キューが空なら次フェイズへ (ＮＰＣ → 味方でランナーを畳む)。
+    /// 歩みの中で起きた割込みイベント (破壊・全滅・ターンイベント) は、原典どおり
+    /// その場で実行する: 継続の消化中でも歩みの間は消化を許し、床 (`flow_floor`) を
+    /// 歩みの前の長さに置いて、AI フェイズより先に積まれた継続は pop させない。
+    /// イベントが会話などで止まれば、歩みの残りを済ませてから止まる (旧来の逐次演出と
+    /// 同じ)。
     ///
-    /// ランナーが続くなら、この歩みの前の位置に継続を積み直す。歩みが投函した割込み
-    /// イベントと積んだ継続はその上 (先) に来るので、次の歩みより先に済む。歩みの中で
-    /// スクリプトが止まれば (会話など)、その完了で消化が再開する。
+    /// ランナーが続くなら、この歩みの前の位置に継続を積み直す。歩みが積んだ継続は
+    /// その上 (先) に来るので、次の歩みより先に済む。
     pub(super) fn resume_ai_phase(&mut self) {
         if self.ai_runner.is_none() {
             return;
         }
         let base = self.script.flow.len();
+        let saved = (self.script.flow_draining, self.script.flow_floor);
+        self.script.flow_draining = false;
+        self.script.flow_floor = base;
         self.ai_step();
+        (self.script.flow_draining, self.script.flow_floor) = saved;
         if self.ai_runner.is_none() {
             return;
         }
@@ -126,9 +130,10 @@ impl App {
             .insert(at, crate::flow::FlowCont::ResumeAiPhase);
     }
 
-    /// AI の 1 歩 ([`App::resume_ai_phase`] の中身)。
+    /// AI の 1 歩: キューから次に行動できるユニット (撃破/退避/行動済みは飛ばす) を
+    /// 1 体動かして勝敗を確かめるか、キューが空なら勝敗を確かめてから次フェイズへ
+    /// (ＮＰＣ → 味方でランナーを畳む)。勝敗が決まったらランナーを畳む。
     fn ai_step(&mut self) {
-        self.check_victory();
         if self.battle_decided() {
             self.ai_runner = None;
             return;
@@ -144,7 +149,14 @@ impl App {
             }
         }
         let Some(uid) = act_uid else {
-            self.advance_phase();
+            // このフェイズのキューが空。フェイズ開始時のイベント等で勝敗が動いていないか
+            // 確かめてから次フェイズへ。
+            self.check_victory();
+            if self.battle_decided() {
+                self.ai_runner = None;
+            } else {
+                self.advance_phase();
+            }
             return;
         };
         // 逐次演出ではカメラを行動ユニットへ寄せてから 1 体実行 (移動→攻撃)。
@@ -156,6 +168,10 @@ impl App {
         }
         if let Some(idx) = self.database.idx_by_uid(&uid) {
             self.ai_act_unit(idx);
+        }
+        self.check_victory();
+        if self.battle_decided() {
+            self.ai_runner = None;
         }
     }
 

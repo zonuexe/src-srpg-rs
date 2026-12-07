@@ -74,6 +74,11 @@ pub(super) struct ScriptRuntime {
     /// 外側のループに続きを任せる (再帰防止)。
     #[serde(skip)]
     pub(super) flow_draining: bool,
+    /// 継続の消化がこれより下 (先に積まれた継続) を pop しない床。AI の 1 歩の間だけ
+    /// 歩みの前の長さを置き、歩みの中の割込みイベントをその場で消化させつつ、
+    /// AI フェイズの後に続く継続には手を付けさせない (`App::resume_ai_phase`)。
+    #[serde(skip)]
+    pub(super) flow_floor: usize,
     /// 割込みイベントのキュー (原典 `Event.bas::EventQue` 相当)。
     /// スクリプト実行中に発生した自動発火イベント (`破壊` / `全滅` / `損傷率`
     /// 等) はここに積まれ、現在のスクリプト完了後に

@@ -87,6 +87,9 @@ impl App {
             if self.ai_paced() {
                 break;
             }
+            if self.script.flow.len() <= self.script.flow_floor {
+                break;
+            }
             let Some(cont) = self.script.flow.pop() else {
                 break;
             };
