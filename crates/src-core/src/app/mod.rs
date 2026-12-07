@@ -59,10 +59,11 @@ pub enum Input {
     RightClickAt { x: i32, y: i32 },
 }
 
-/// 逐次 AI 実行ランナー。`animate_ai=true` の敵/中立/ＮＰＣ フェイズで、
-/// `tick` が `step_timer` 間隔ごとに `queue` から 1 体取り出して行動させる。
-/// SRC.cs `StartTurn` の CPU ループ (1 体ずつ RedrawScreen + 間) に相当。
-#[derive(Debug, Clone, Default)]
+/// 敵/中立/ＮＰＣ フェイズの AI ランナー。`FlowCont::ResumeAiPhase` 継続が 1 歩ずつ
+/// `queue` から 1 体取り出して行動させる。逐次演出 (`animate_ai`) では 1 歩ごとに
+/// `step_timer` の「間」を置く。SRC.cs `StartTurn` の CPU ループ (1 体ずつ
+/// RedrawScreen + 間) に相当。
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 struct AiRunner {
     /// このフェイズで未行動の AI ユニット uid (行動順)。
     queue: std::collections::VecDeque<String>,
@@ -386,8 +387,9 @@ pub struct App {
     /// 持ち、`Partner` / `CountPartner` 関数とダイアログの `@パートナー` が読む。transient。
     #[serde(skip)]
     selected_partners: Vec<String>,
-    /// 逐次 AI 実行の進行状態 (animate_ai=true 時のみ)。transient。
-    #[serde(skip)]
+    /// 敵/中立/ＮＰＣ フェイズの AI の進行状態。`FlowCont::ResumeAiPhase` 継続と対で、
+    /// フェイズの途中 (ターンイベントの会話中など) でもセーブに載る。
+    #[serde(default)]
     ai_runner: Option<AiRunner>,
     /// ネイティブ戦闘演出を有効にするか。`true` のとき `attack_resolve_and_run` は
     /// 攻撃解決時に `battle_anim` を積み、`tick` が再生する。`false`(既定/ヘッドレス)
@@ -1246,10 +1248,7 @@ impl App {
         let mut dirty = self.tick_damage_display(dt_secs);
         dirty |= self.tick_wait_timer(dt_secs);
         dirty |= self.tick_anims(dt_secs);
-        // 逐次 AI ランナー (敵/中立/ＮＰＣ フェイズの 1 体ずつ実行) を進める。
-        if self.ai_runner.is_some() {
-            dirty |= self.ai_runner_tick(dt_secs);
-        }
+        dirty |= self.tick_ai(dt_secs);
         dirty
     }
 

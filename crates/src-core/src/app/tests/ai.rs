@@ -737,3 +737,49 @@ fn sync_and_animated_phase_progress_agree() {
     assert_eq!(sync.1, 2, "ＮＰＣ → 味方でターン数 +1");
     assert_eq!(sync, animated);
 }
+
+/// 敵フェイズのターンイベントが会話で止まったら、同期モードでも AI はそこで待ち、
+/// 会話が済んでから (継続 `ResumeAiPhase` で) 動き出す。旧実装の同期ループは会話を
+/// 待たずに敵を動かしていた (逐次演出の画面とは別の進み方)。
+#[test]
+fn sync_ai_waits_for_a_suspended_enemy_turn_event() {
+    let mut app = App::new();
+    enter_mapview_with_demo_map(&mut app);
+    let stage =
+        crate::data::event::parse("ターン 1 敵:\nWait Click\nIncr 会話済み\nExit\n").unwrap();
+    app.script_library_mut()
+        .append_with_name(&stage, "main.eve");
+    place_player_unit(&mut app, "Hero", 9, 6);
+    place_player_unit(&mut app, "Foe", 23, 15);
+    add_weapon(&mut app, "Foe", 60, 1);
+    let foe = spawn_party(&mut app, "Foe", crate::Party::Enemy, 2, 6);
+    app.set_stage_state(crate::stage::StageState::Battle);
+    let start = unit_pos_by_uid(&app, &foe);
+
+    app.handle_input(Input::EndPhase);
+    // 会話待ち: 敵はまだ動かず、フェイズも敵のまま。
+    assert!(app.pending_dialog().is_some());
+    assert_eq!(app.turn().phase, crate::Phase::Enemy);
+    assert!(app.ai_running());
+    assert_eq!(unit_pos_by_uid(&app, &foe), start, "会話中に敵が動いた");
+
+    // セーブして読み直しても、続きから進む (ランナーと継続がセーブに載る)。
+    let mut app = App::from_save_json(&app.to_save_json().unwrap()).unwrap();
+    assert!(app.ai_running());
+
+    assert!(app.respond_dialog(0));
+    assert_eq!(app.script_var("会話済み"), "1");
+    assert_ne!(
+        unit_pos_by_uid(&app, &foe),
+        start,
+        "会話の後に敵が動いていない"
+    );
+    assert!(!app.ai_running());
+    assert_eq!(app.turn().phase, crate::Phase::Player);
+    assert_eq!(app.turn().number, 2);
+}
+
+fn unit_pos_by_uid(app: &App, uid: &str) -> (u32, u32) {
+    let u = app.database().unit_by_uid(uid).unwrap();
+    (u.x, u.y)
+}

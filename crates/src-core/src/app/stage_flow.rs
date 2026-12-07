@@ -599,13 +599,10 @@ impl App {
             return false; // ブリーフィング中などはフェーズを進めない
         }
         // 元 SRC `StartTurn("味方")` の do/loop: 敵 → 中立 → ＮＰＣ の順に AI を回し、
-        // ターン数を +1 して味方に戻る。進行は AI ランナー 1 本で、逐次演出モードでは
-        // `tick` が 1 体ずつ、同期モード (ヘッドレス/テスト) ではここで待ちを挟まず
-        // 最後まで回す。
-        self.begin_ai_phase(crate::Phase::Enemy);
-        if !self.animate_ai {
-            while self.ai_runner_step() {}
-        }
+        // ターン数を +1 して味方に戻る。進行は継続 `ResumeAiPhase` 1 本で、逐次演出は
+        // `tick` が間を置いて 1 歩ずつ、同期モード (ヘッドレス/テスト) は待ち (会話など)
+        // が来るまでここで進める。
+        self.start_ai_turn();
         true
     }
 

@@ -3,9 +3,8 @@
 use super::*;
 
 impl App {
-    /// 逐次演出モードで `phase`(敵/中立/ＮＰＣ) を開始し、`ai_runner` の行動キューを
-    /// 構築する。`begin_phase` がターンイベント(Talk 等)を立てた場合は modal で
-    /// ブロックされ、`tick` 側がそれを待ってからステップする。
+    /// `phase`(敵/中立/ＮＰＣ) を開始し、`ai_runner` の行動キューを構築する。
+    /// `begin_phase` が投函したターンイベントは、次の `ResumeAiPhase` より先に済む。
     pub(super) fn begin_ai_phase(&mut self, phase: crate::Phase) {
         // 勝敗確定後は新しいフェイズを開始しない (敗北後に中立/敵フェイズが
         // 走り続けるのを防ぐ)。
@@ -31,32 +30,40 @@ impl App {
         });
     }
 
-    /// 逐次 AI ランナーを `dt` 秒分進める。`tick` から呼ばれる。返り値は再描画要否。
-    /// modal(ダイアログ/反撃プロンプト)・スクリプト Wait・演出の再生中と、1 体ごとの
-    /// 「間」のあいだは進めない。進めるときの 1 歩は同期モードと同じ [`App::ai_runner_step`]。
-    pub(super) fn ai_runner_tick(&mut self, dt: f64) -> bool {
-        if self.ai_runner.is_none() {
+    /// AI フェイズの「間」を `dt` 秒分進める。`tick` から呼ばれる。返り値は再描画要否。
+    ///
+    /// 逐次演出では 1 歩ごとに [`AI_STEP_SECS`] の間を置き、modal (ターンイベントの
+    /// Talk / 反撃プロンプト)・スクリプト Wait・移動/戦闘演出のあいだは数えない。間が
+    /// 明けたら継続の消化 ([`App::on_script_completed`]) を呼び、待っていた
+    /// `FlowCont::ResumeAiPhase` が次の 1 歩を進める。
+    pub(super) fn tick_ai(&mut self, dt: f64) -> bool {
+        if self.ai_runner.is_none() || self.wait_kind().is_waiting() {
             return false;
         }
-        if self.battle_decided() {
-            self.ai_runner = None;
-            return false;
-        }
-        // modal (ターンイベントの Talk / 反撃プロンプト)・Wait タイマ・移動/戦闘演出の
-        // あいだは次の 1 体を動かさず、見せきってから進める。
-        if self.wait_kind().is_waiting() {
-            return false;
-        }
-        // 「間」のカウントダウン。
-        {
-            let runner = self.ai_runner.as_mut().unwrap();
+        let runner = self.ai_runner.as_mut().unwrap();
+        if runner.step_timer > 0.0 {
             runner.step_timer -= dt;
             if runner.step_timer > 0.0 {
                 return false;
             }
-            runner.step_timer = AI_STEP_SECS;
         }
-        self.ai_runner_step()
+        self.on_script_completed();
+        true
+    }
+
+    /// 継続の消化を AI の「間」で止めるか。積まれた次の継続が `ResumeAiPhase` で、
+    /// 逐次演出の間が残っているか演出・モーダルを待っているあいだは止める
+    /// (`tick_ai` が間を数え終えてから再開する)。同期モードでは止めない。
+    pub(super) fn ai_paced(&self) -> bool {
+        if !self.animate_ai
+            || self.script.flow.last() != Some(&crate::flow::FlowCont::ResumeAiPhase)
+        {
+            return false;
+        }
+        match &self.ai_runner {
+            Some(r) => r.step_timer > 0.0 || self.wait_kind().is_waiting(),
+            None => false,
+        }
     }
 
     /// 勝敗が確定したか。Defeat/Victory はユニット撃破 (check_victory) だけでなく、
@@ -69,17 +76,62 @@ impl App {
         )
     }
 
-    /// AI ランナーを 1 歩進める: キューから次に行動できるユニット (撃破/退避/行動済みは
-    /// 飛ばす) を 1 体動かすか、キューが空ならフェイズを進める (ＮＰＣ → 味方でランナーを
-    /// 畳む)。逐次演出 (`ai_runner_tick`) と同期モード (`end_phase`) が共有する唯一の
-    /// 進行経路。勝敗が決まったらランナーを畳む。返り値は何か進めたか。
-    pub(super) fn ai_runner_step(&mut self) -> bool {
+    /// AI フェイズを始めて (敵フェイズから)、継続 `ResumeAiPhase` で進める。
+    /// スクリプトが動いていなければその場で消化する: 同期モードは待ちが来るまで
+    /// 進み、逐次演出は最初の間で止まる。
+    pub(super) fn start_ai_turn(&mut self) {
+        self.begin_ai_phase(crate::Phase::Enemy);
         if self.ai_runner.is_none() {
-            return false;
+            return;
         }
+        if !self
+            .script
+            .flow
+            .contains(&crate::flow::FlowCont::ResumeAiPhase)
+        {
+            self.push_flow_cont(crate::flow::FlowCont::ResumeAiPhase);
+        }
+        if self.script_run_depth() == 0 {
+            self.on_script_completed();
+        }
+    }
+
+    /// `FlowCont::ResumeAiPhase` の本体: AI を 1 歩進める。
+    ///
+    /// 1. 勝敗を確かめる (前の歩みで撃破され、破壊イベントも済んだあと)。決まっていれば
+    ///    ランナーを畳む。
+    /// 2. キューから次に行動できるユニット (撃破/退避/行動済みは飛ばす) を 1 体動かす。
+    /// 3. キューが空なら次フェイズへ (ＮＰＣ → 味方でランナーを畳む)。
+    ///
+    /// ランナーが続くなら、この歩みの前の位置に継続を積み直す。歩みが投函した割込み
+    /// イベントと積んだ継続はその上 (先) に来るので、次の歩みより先に済む。歩みの中で
+    /// スクリプトが止まれば (会話など)、その完了で消化が再開する。
+    pub(super) fn resume_ai_phase(&mut self) {
+        if self.ai_runner.is_none() {
+            return;
+        }
+        let base = self.script.flow.len();
+        self.ai_step();
+        if self.ai_runner.is_none() {
+            return;
+        }
+        if self.animate_ai {
+            if let Some(r) = self.ai_runner.as_mut() {
+                r.step_timer = AI_STEP_SECS;
+            }
+        }
+        let at = base.min(self.script.flow.len());
+        self.script
+            .flow
+            .insert(at, crate::flow::FlowCont::ResumeAiPhase);
+    }
+
+    /// AI の 1 歩 ([`App::resume_ai_phase`] の中身)。
+    fn ai_step(&mut self) {
+        self.check_victory();
         if self.battle_decided() {
             self.ai_runner = None;
-            return false;
+            return;
         }
         let phase_party = self.turn.phase.party();
         let mut act_uid: Option<String> = None;
@@ -91,32 +143,20 @@ impl App {
                 }
             }
         }
-        if let Some(uid) = act_uid {
-            // 逐次演出ではカメラを行動ユニットへ寄せてから 1 体実行 (移動→攻撃)。
-            if self.animate_ai {
-                if let Some(u) = self.database.unit_by_uid(&uid) {
-                    self.map_cursor = Some((u.x, u.y));
-                    self.ensure_cursor_visible();
-                }
+        let Some(uid) = act_uid else {
+            self.advance_phase();
+            return;
+        };
+        // 逐次演出ではカメラを行動ユニットへ寄せてから 1 体実行 (移動→攻撃)。
+        if self.animate_ai {
+            if let Some(u) = self.database.unit_by_uid(&uid) {
+                self.map_cursor = Some((u.x, u.y));
+                self.ensure_cursor_visible();
             }
-            if let Some(idx) = self.database.idx_by_uid(&uid) {
-                self.ai_act_unit(idx);
-            }
-            self.check_victory();
-            if self.battle_decided() {
-                self.ai_runner = None;
-            }
-            return true;
         }
-        // このフェイズのキューが空。フェイズ開始時のイベント等で勝敗が動いていないか
-        // 確かめてから次フェイズへ。
-        self.check_victory();
-        if self.battle_decided() {
-            self.ai_runner = None;
-            return true;
+        if let Some(idx) = self.database.idx_by_uid(&uid) {
+            self.ai_act_unit(idx);
         }
-        self.advance_phase();
-        true
     }
 
     /// 次のフェイズへ進める (元 SRC `StartTurn` の do/loop の 1 周)。味方 → 敵 → 中立 →
@@ -134,7 +174,7 @@ impl App {
     }
 
     /// 現フェーズの所属ユニットを順に動かす AI。フェイズ進行には使わず
-    /// (それは [`App::ai_runner_step`])、検証用の `debug_run_phase_ai` だけが呼ぶ。
+    /// (それは [`App::resume_ai_phase`])、検証用の `debug_run_phase_ai` だけが呼ぶ。
     ///
     /// 各ユニットについて
     /// 1. ターゲット候補: 対立勢力ユニットを「HP 残量 (低い方優先)」「マンハッタン
@@ -172,7 +212,7 @@ impl App {
         }
     }
 
-    /// 単一ユニットの AI 行動 1 手。`ai_runner_step` (と検証用の `run_ai_phase`) から呼ばれる。
+    /// 単一ユニットの AI 行動 1 手。`ai_step` (と検証用の `run_ai_phase`) から呼ばれる。
     pub(super) fn ai_act_unit(&mut self, idx: usize) {
         // 行動不能 (麻痺/睡眠/混乱/捕縛/凍結/石化 等、AttackDisabled を持つ状態異常) の
         // ユニットは行動せずフェイズを消費する。特殊効果攻撃属性の状態異常が AI に効く。
