@@ -414,9 +414,8 @@ impl App {
                 } else {
                     0
                 };
-                let uw = atk_inst.weapons.iter().find(|uw| uw.weapon_index == i);
                 let ammo = if w.bullet > 0 {
-                    let rem = uw.map_or(w.bullet, |x| x.bullet_remaining.max(0));
+                    let rem = atk_inst.bullets_left(i, w.bullet).max(0);
                     format!("残{}/{}", rem, w.bullet)
                 } else if w.en_consumption > 0 {
                     format!("EN{}", w.en_consumption)

@@ -682,9 +682,10 @@ Briefing → Title [【START】|…|真ゲッター/マジンガー/…] → 難
   発火は `app.rs::begin_phase`。
 - **敵味方関係**: `Party::is_hostile_to`/`is_ally_of`（unit_instance.rs、内部 `camp()`）。{味方,ＮＰＣ}/{敵}/{中立}、異キャンプ＝
   敵対。combat/AI 標的/援護/反撃/マップ攻撃が全てこれ経由。
-- **逐次 AI**: `App.animate_ai`（フロントが起動・シナリオ読込時に true）。`end_phase` は `ai_runner` を起動し
-  `tick`→`ai_runner_tick` が 1 体ずつ進める。`animate_ai=false`（テスト/ヘッドレス）は同期一括処理（全テスト互換）。演出再生中
-  （`battle_anim`/`move_anim`）はランナー待機。
+- **AI フェイズ**: `end_phase` は `ai_runner` を起動して継続 `FlowCont::ResumeAiPhase` を積む。1 歩ずつこの継続が
+  進め、会話などでスクリプトが止まればその完了で再開する。`App.animate_ai`（フロントが起動・シナリオ読込時に true）
+  のときは 1 歩ごとに「間」を置き、演出再生中（`battle_anim`/`move_anim`）も待つ（`tick_ai`）。`false`（テスト/
+  ヘッドレス）は間を置かないだけで経路は同じ。
 - **反撃モード**: `ai_act_unit` が攻撃直前に対象を先読み、味方かつ手動なら `begin_reaction_prompt`→`PendingDialog::Menu`→
   `resolve_reaction`→`attack_resolve_and_run(def_mode)`。`def_mode`（"反撃"/"回避"/"防御"/"援護防御"/""）の補正は同関数内。
 - **戦闘予測 `combat::predict_with_status_terrain`**: 命中・ダメージ・クリティカル率を一括算出。地形適応・状態異常・パイロット
@@ -1042,7 +1043,7 @@ target/debug/scan_eve /tmp/out
   `Wait Click` 右クリック/Esc 脱出（`KeyState(2)` ワンショット）・単一行 `If Goto` の EndIf 修正・括弧算術の欠落オペランド 0 化・
   顔グラ解決・Windows ライクなメニューバー・各種オーバーレイ修正。
 - **東方夢想伝01 進行不能の根治**: 戦闘撃破→`破壊`/`全滅` イベント発火の一本化（`fire_destruction_labels`）/ `クリア` 発火 /
-  敵全滅 idle 委譲デッドロックの救済（`proceed_after_victory`）/ 敗北ソフトロックのフォールバック（`pending_game_over`）/
+  敵全滅 idle 委譲デッドロックの救済（`proceed_after_victory`）/ 敗北ソフトロックのフォールバック（`pending_game_over`、2026-12 に勝敗イベント完了後の継続が立てる `outcome_wait` へ置き換え）/
   マップ兵器撃破の破壊・全滅・check_victory 発火 / 精神コマンド効果側の完成（25 種）/ ゲームオーバー・コンティニュー画面。
 - **進行制御の再設計**: 完了プロトコル＋FlowCont 継続スタック＋割込みイベントキュー（`docs/FLOW_REDESIGN.md`）。
 - **戦闘演出 #1 一式**（`5f6322c`〜`308ec59`）: ネイティブ演出 / SRC_BA エフェクト / lunge / animation.txt 基盤。

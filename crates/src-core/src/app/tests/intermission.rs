@@ -396,12 +396,11 @@ fn build_status_detail_reflects_effective_values() {
     let mut inst = UnitInstance::new("エヴァ", "アスカ", Party::Player, 0, 0);
     inst.upgrade_level = 3;
     inst.damage = 1000;
-    inst.weapons = vec![
-        UnitWeapon::from_data("バルカン", 0, 0),
-        UnitWeapon::from_data("ミサイル", 1, 6),
-        UnitWeapon::from_data("ビーム", 2, 0),
-    ];
-    inst.weapons[1].bullet_remaining = 4; // ミサイルを 2 発消費。
+    // 実行時状態は撃ったことのある弾数武器 (ミサイル) にだけある (`use_weapon` が作る)。
+    // 撃っていない武器も一覧に出る (旧実装は実行時状態を回していたので、Create 直後の
+    // ユニットなど一度も撃っていない機体の武器が空だった)。
+    inst.weapons = vec![UnitWeapon::from_data("ミサイル", 1, 6)];
+    inst.weapons[0].bullet_remaining = 4; // ミサイルを 2 発消費。
     inst.add_condition(Condition::new("加速", 5));
     app.database_mut().register_unit(inst);
 

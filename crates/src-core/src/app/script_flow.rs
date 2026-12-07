@@ -83,9 +83,17 @@ impl App {
                 }
                 continue;
             }
+            // 逐次演出の AI は「間」が明けるまで次の歩みを待つ (`tick_ai` が再開する)。
+            if self.ai_paced() {
+                break;
+            }
             let Some(cont) = self.script.flow.pop() else {
                 break;
             };
+            // AI の 1 歩ごとに上限を数え直す (フェイズ全体は 1 回の消化で進むことがある)。
+            if cont == crate::flow::FlowCont::ResumeAiPhase {
+                steps = 0;
+            }
             self.run_flow_cont(cont);
         }
         self.script.flow_draining = false;
@@ -232,6 +240,9 @@ impl App {
                     self.game_clear();
                 }
             }
+            FlowCont::ResumeAiPhase => self.resume_ai_phase(),
+            FlowCont::AfterVictoryEvent => self.after_outcome_event(crate::stage::Outcome::Victory),
+            FlowCont::AfterDefeatEvent => self.after_outcome_event(crate::stage::Outcome::Defeat),
             FlowCont::LoadNextStage => {
                 // 原典: IsScenarioFinished → StartScenario(次ステージ)。
                 // 予約が無ければ no-op (シナリオ完結)。

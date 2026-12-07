@@ -163,7 +163,9 @@ pub struct UnitInstance {
     /// 装備スロット列表。
     #[serde(default)]
     pub item_slots: Vec<ItemSlot>,
-    /// ユニット实例の武器状態列表。`UnitData.weapons` に対応する runtime 状态。
+    /// 武器の実行時状態 (残弾)。`UnitData.weapons` の全武器ではなく、弾数のある武器を
+    /// 初めて撃ったときに作る (`App::use_weapon`)。武器の一覧は `UnitData.weapons` から
+    /// 引き、残弾は [`UnitInstance::bullets_left`] で読むこと。
     #[serde(default)]
     pub weapons: Vec<UnitWeapon>,
     /// ユニット实例的 Ability 状态列表。`UnitData.features` 对应的 runtime 状态。
@@ -296,6 +298,15 @@ pub struct UnitInstance {
 }
 
 impl UnitInstance {
+    /// `UnitData.weapons[weapon_index]` (最大弾数 `max_bullet`) の残弾。まだ撃っていない
+    /// 武器は実行時状態が無いので最大弾数 (原典はユニット生成時に満タンで持つ)。
+    pub fn bullets_left(&self, weapon_index: usize, max_bullet: i32) -> i32 {
+        self.weapons
+            .iter()
+            .find(|uw| uw.weapon_index == weapon_index)
+            .map_or(max_bullet, |uw| uw.bullet_remaining)
+    }
+
     /// `.eve` のユニット指定 (uid / ユニット名 / パイロット名) がこのユニットを指すか。
     /// SRC 互換で全角/半角の英数字を同一視する (ハンドル `バ5` ↔ 参照 `バ５`)。
     pub fn matches_handle(&self, key: &str) -> bool {

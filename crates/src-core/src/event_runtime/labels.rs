@@ -3,27 +3,6 @@
 
 use super::*;
 
-/// SRC `Win` / `GameClear` 後の自動発火ラベル ({Victory, 勝利, Ending,
-/// エンディング}) を 1 件だけ発火する。`App::game_clear()` の lookup と一致。
-pub(super) fn fire_victory_labels(app: &mut App) {
-    // 勝利 / エンディング は章ローカル (各章の `勝利` ラベル)。
-    for lab in ["Victory", "勝利", "Ending", "エンディング"] {
-        if app.post_stage_event_label(lab.to_string()) {
-            return;
-        }
-    }
-}
-
-/// SRC `Lose` / `GameOver` 後の自動発火ラベル ({GameOver, ゲームオーバー})
-/// を 1 件だけ発火する。`App::game_over()` の lookup と一致。
-pub(super) fn fire_game_over_labels(app: &mut App) {
-    for lab in ["GameOver", "ゲームオーバー"] {
-        if app.post_event_label(lab.to_string()) {
-            return;
-        }
-    }
-}
-
 /// SRC `Event.HandleEvent("Destruction <name>")` 相当の auto-fire。
 ///
 /// pilot 名 / unit_data 名 / 日英両綴 (`Destruction` / `破壊`) を順に試し、

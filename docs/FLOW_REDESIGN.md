@@ -3,8 +3,9 @@
 状態: **Phase 1 実装済み / Phase 2 一部実装済み**（§4 参照。2026-06-10）。
 2026-12: idle 述語 shim（`auto_progress_stage_state_if_idle` /
 `return_from_intermission_subcommand_if_idle`）を削除し、進行は継続のみで駆動する。
-Phase 3 は `WaitKind` / `ModalGate::Engine` まで実装。Phase 2 の残り（勝敗遷移の
-継続化・`StageState` の表示専用化）と Phase 3 の `ai_runner` 継続化は未着手。
+Phase 3 は `WaitKind` / `ModalGate::Engine` と `ai_runner` の継続化
+（`FlowCont::ResumeAiPhase`）まで実装。Phase 2 の勝敗遷移も継続にした
+（`AfterVictoryEvent` / `AfterDefeatEvent`）。残りは `StageState` の表示専用化。
 対象: `crates/src-core` の大域進行制御（シーン/ステージ/イベント再開/インターミッション/AI）。
 
 ---
@@ -256,7 +257,15 @@ pub enum WaitKind {
   温泉旅館のブラウザ通し確認は未実施（手元にアーカイブが無い）。
 - 勝敗: `全滅 敵` / `全滅 中立` の完了後の組込み勝利を継続
   `FlowCont::AfterAnnihilationEvent` にした（2026-12。`check_victory` の idle 推定を削除）。
-  残りは勝利後のインターミッション/次ステージ遷移の継続化と、`StageState` の表示専用化。
+  勝敗イベント完了後の組込みの待ちも継続にした（2026-12）: `game_clear` / `game_over` と
+  スクリプトの `Win` / `Lose` は共通の `enter_victory` / `enter_defeat` を通り、勝敗
+  イベントを投函する前に `FlowCont::AfterVictoryEvent` / `AfterDefeatEvent` を積む。
+  イベントが進行を解決しなかった（勝敗のまま・再ロード要求なし。`Continue` なら継続
+  ごと破棄）ときだけ `App::outcome_wait` を立て、クリック / Enter はこれだけを見る
+  （旧実装はクリック時に `StageState::Victory` から推定し、敗北は「ハンドラが無い」
+  ときしか待ちを立てなかったので、会話だけの `GameOver` ハンドラで詰んでいた）。
+  `Lose` は原典 `ExecGameOverCmd` → `GameOver` と同じく `GameOver.eve` まで探す。
+  残りは `StageState` の表示専用化（AI と入力のゲートには今も使う）。
 
 1. `start_scenario` → `AfterPrologue` → `AfterStartEvent` → `AfterTurnEvent` の
    チェーンを SRC.bas L1069-1400 と**行単位で突き合わせて**実装
@@ -282,8 +291,14 @@ pub enum WaitKind {
 残り:
 
 1. `tick` を「Wait 解除 → 継続」へ縮小（タイマ満了の再開を継続として表す）。
-2. `ai_runner` を `ResumeAiPhase` 継続 + Animation Wait で再表現
-   （`animate_ai=false` は「Wait を即時解決する」モードとして同期テスト互換を維持）。
+2. ~~`ai_runner` を `ResumeAiPhase` 継続 + Animation Wait で再表現~~ **済（2026-12）**。
+   AI の 1 歩は継続 `FlowCont::ResumeAiPhase` で、ランナーが続く限り歩みの前の位置に
+   積み直す（歩みが投函した割込みイベント・積んだ継続が先に済む）。勝敗の確認は
+   次の歩みの頭で行うので、破壊イベントで増援が出ても先に勝利にならない。
+   逐次演出は「間」と演出待ちのあいだ継続の消化を止め（`ai_paced`）、`tick_ai` が
+   間を数え終えたら消化を再開する。同期モードは止めないだけで、経路は 1 本。
+   挙動の変化: 同期モードでも敵フェイズのターンイベントや破壊イベントの会話を
+   待つ（旧実装は会話中も敵を動かしていた）。ランナーはセーブに載る。
 
 ---
 

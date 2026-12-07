@@ -144,7 +144,7 @@ impl App {
     pub(super) fn cancel_action(&mut self) -> bool {
         use crate::command_menu::ActionMode;
         // 敗北フォールバック中のキャンセル (右クリック/Esc) → タイトルへ。
-        if self.pending_game_over {
+        if self.outcome_wait == Some(crate::stage::Outcome::Defeat) {
             self.return_to_title();
             return true;
         }
@@ -434,17 +434,17 @@ impl App {
             // ラベル発火が担う（誤押下でのシーン遷移も防ぐ）。
             // 例外: 敗北フォールバック中は Enter/クリック = コンティニュー、勝利状態で
             // クリア が進行を解決しない場合は Enter/クリック = 次へ (soft-lock 脱出)。
-            Scene::MapView => {
-                if self.pending_game_over {
+            Scene::MapView => match self.outcome_wait {
+                Some(crate::stage::Outcome::Defeat) => {
                     self.game_over_continue();
                     true
-                } else if self.stage_state == crate::stage::StageState::Victory {
+                }
+                Some(crate::stage::Outcome::Victory) => {
                     self.proceed_after_victory();
                     true
-                } else {
-                    false
                 }
-            }
+                None => false,
+            },
             Scene::PilotList => {
                 self.set_scene(Scene::UnitList);
                 true
@@ -565,16 +565,18 @@ impl App {
         lx: i32,
         ly: i32,
     ) -> bool {
-        // 敗北フォールバック中の左クリック = コンティニュー (soft-lock 脱出)。
-        if self.pending_game_over {
-            self.game_over_continue();
-            return true;
-        }
-        // 勝利状態でクリア等が進行を解決しない場合の左クリック = 次へ (soft-lock 脱出)。
-        // 勝利演出 (Talk) 中はクリックが pending_dialog へ行くのでここには来ない。
-        if self.stage_state == crate::stage::StageState::Victory {
-            self.proceed_after_victory();
-            return true;
+        // 勝敗イベントが進行を解決しなかったときの組込みの待ち (soft-lock 脱出)。
+        // 敗北: 左クリック = コンティニュー。勝利: 左クリック = 次へ。
+        match self.outcome_wait {
+            Some(crate::stage::Outcome::Defeat) => {
+                self.game_over_continue();
+                return true;
+            }
+            Some(crate::stage::Outcome::Victory) => {
+                self.proceed_after_victory();
+                return true;
+            }
+            None => {}
         }
         // 敗北確定後はマップ操作を一切受け付けない (クリックでユニットが動く等の破綻防止)。
         if self.stage_state == crate::stage::StageState::Defeat {

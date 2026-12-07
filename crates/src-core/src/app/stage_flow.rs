@@ -15,10 +15,11 @@
 //!     │   begin_phase(Player) → "ターン 1" + "ターン 1 味方" 発火
 //!     ▼
 //!   StageState::Battle  (end_phase で begin_phase(Enemy)→AI→…→begin_phase(Player(T+1)) を回す)
-//!     │ game_clear()  ─▶ Victory  (Victory / 勝利 ラベル発火)
-//!     │ game_over()   ─▶ Defeat   (GameOver / ゲームオーバー ラベル発火)
+//!     │ game_clear()  ─▶ Victory  (クリア / Victory / 勝利 ラベル発火)
+//!     │ game_over()   ─▶ Defeat   (GameOver / ゲームオーバー / GameOver.eve 発火)
 //!     ▼
-//!   終了オーバーレイ → Title へ戻す
+//!   勝敗イベントの完了 (FlowCont::AfterVictoryEvent / AfterDefeatEvent)
+//!     │ 進行が解決していなければ outcome_wait (クリック / Enter で次へ・コンティニュー)
 //! ```
 
 use super::*;
@@ -384,82 +385,128 @@ impl App {
         self.check_victory();
     }
 
-    /// 元 SRC `GameClear`: 勝利演出に入る。Victory / 勝利 / Ending ラベルを試行。
-    /// Battle 以外（既に Victory/Defeat 等）からの呼び出しは無視。
+    /// 戦闘の勝利 (敵対勢力の全滅など、エンジンが判定したもの)。Battle 以外 (既に
+    /// Victory/Defeat 等) からの呼び出しは無視する。
+    ///
+    /// `クリア` は原典の自動発火ラベルではないが、本移植のシナリオ (東方夢想伝等) が
+    /// 勝利エントリとして使う。エンジンは他に `クリア` を発火する経路を持たないため
+    /// (旧実装は check_victory が `クリア` 定義時に委譲するだけで誰も発火せず、敵全滅後に
+    /// Battle のまま進行不能だった) ここで先頭候補として発火する。
     pub fn game_clear(&mut self) {
-        use crate::stage::StageState;
-        if self.stage_state != StageState::Battle {
+        if self.stage_state != crate::stage::StageState::Battle {
             return;
         }
-        self.stage_state = StageState::Victory;
-        self.command_menu = None;
-        self.action_mode = crate::command_menu::ActionMode::Browse;
-        self.push_message("【勝利】敵を全滅させました".to_string());
-        // SRC では GameClear は単に TerminateSRC するが、シナリオ側で Ending を
-        // 用意していることが多いので慣例的に発火する。スクリプト実行中
-        // (GameClear/Win コマンド経由) はキューに積まれ完了後に実行される。
-        // 勝利 / エンディング は章ローカルなので現ステージファイルにスコープ。
-        //
-        // `クリア` は原典の自動発火ラベルではないが、本移植のシナリオ (東方夢想伝等)
-        // が勝利エントリとして使う。エンジンは他に `クリア` を発火する経路を持たない
-        // ため (旧実装は check_victory が `クリア` 定義時に委譲するだけで誰も発火せず、
-        // 敵全滅後に Battle のまま進行不能だった) ここで先頭候補として発火する。
-        // game_clear は冒頭で stage_state=Victory にするため再入は冪等 (二重発火しない)。
-        for lab in ["クリア", "Victory", "勝利", "Ending", "エンディング"] {
-            if self.post_stage_event_label(lab.to_string()) {
-                break;
-            }
-        }
+        self.enter_victory(
+            "【勝利】敵を全滅させました",
+            &["クリア", "Victory", "勝利", "Ending", "エンディング"],
+        );
     }
 
-    /// 元 SRC `GameOver`: 敗北演出に入る。GameOver / ゲームオーバー ラベルを試行。
-    /// Battle 以外からの呼び出しは無視。
-    pub fn game_over(&mut self) {
-        use crate::stage::StageState;
-        if self.stage_state != StageState::Battle {
-            return;
-        }
-        self.stage_state = StageState::Defeat;
+    /// スクリプトの `Win` / `GameClear` コマンド。原典 `GameClear` は `TerminateSRC`
+    /// するだけだが、シナリオ側で Ending を用意していることが多いので慣例的に発火する。
+    pub(crate) fn script_victory(&mut self) {
+        self.enter_victory("【勝利】", &["Victory", "勝利", "Ending", "エンディング"]);
+    }
+
+    /// 勝利に入る共通部分: 勝利イベントを 1 件投函し、その完了後に組込みの待ちへ入る
+    /// 継続 `AfterVictoryEvent` を積む。勝利 / エンディングは章ローカルなので現ステージ
+    /// ファイルにスコープする。スクリプト実行中はイベントが完了後に実行される。
+    fn enter_victory(&mut self, message: &str, labels: &[&str]) {
+        self.stage_state = crate::stage::StageState::Victory;
         self.command_menu = None;
         self.action_mode = crate::command_menu::ActionMode::Browse;
-        self.push_message("【敗北】味方全滅".to_string());
-        // シナリオ独自の `GameOver` / `ゲームオーバー` ラベルを最優先で発火。
+        self.push_message(message.to_string());
+        self.push_flow_cont(crate::flow::FlowCont::AfterVictoryEvent);
+        for lab in labels {
+            if self.post_stage_event_label(lab.to_string()) {
+                return;
+            }
+        }
+        self.settle_outcome_now();
+    }
+
+    /// 戦闘の敗北 (味方全滅など、エンジンが判定したもの)。Battle 以外からの呼び出しは
+    /// 無視する。
+    pub fn game_over(&mut self) {
+        if self.stage_state != crate::stage::StageState::Battle {
+            return;
+        }
+        self.enter_defeat("【敗北】味方全滅");
+    }
+
+    /// スクリプトの `Lose` / `GameOver` コマンド (原典 `ExecGameOverCmd` → `GameOver`)。
+    pub(crate) fn script_defeat(&mut self) {
+        self.enter_defeat("【敗北】");
+    }
+
+    /// 敗北に入る共通部分 (原典 `SRC.bas::GameOver`)。シナリオ独自の `GameOver` /
+    /// `ゲームオーバー` ラベルを最優先で、無ければ `Data/System/GameOver.eve` の
+    /// `プロローグ` を発火する。完了後の組込みの待ちは継続 `AfterDefeatEvent` が立てる。
+    ///
+    /// GameOver.eve は **`プロローグ:` ラベル**でコンティニュー Ask を出す。シナリオ本編の
+    /// `プロローグ` とは別物なので、global ではなく GameOver.eve に限定して発火する
+    /// (誤ってオープニングへ飛ばない)。コンティニュー (`選択=1` → `Quickload`) は
+    /// `__restart_save` からの再ロードに橋渡しされる (event_runtime の `quickload`)。
+    fn enter_defeat(&mut self, message: &str) {
+        self.stage_state = crate::stage::StageState::Defeat;
+        self.command_menu = None;
+        self.action_mode = crate::command_menu::ActionMode::Browse;
+        self.push_message(message.to_string());
+        self.push_flow_cont(crate::flow::FlowCont::AfterDefeatEvent);
         for lab in ["GameOver", "ゲームオーバー"] {
             if self.post_event_label(lab.to_string()) {
                 return;
             }
         }
-        // SRC 本体相当の `Data/System/GameOver.eve` は **`プロローグ:` ラベル**で
-        // コンティニュー Ask を出す (ラベル名が `GameOver` ではない)。そのため上の
-        // 候補に当たらず「何も起こらない」状態だった。当該ファイル内の `プロローグ`
-        // をファイルスコープ発火する (シナリオ本編の `プロローグ` とは別物なので、
-        // global ではなく GameOver.eve に限定して誤ってオープニングへ飛ぶのを防ぐ)。
-        // コンティニュー (`選択=1` → `Quickload`) は `__restart_save` からの再ロードに
-        // 橋渡しされる (event_runtime の `quickload` ハンドラ)。
         if self.post_event_label_in_file("GameOver.eve", "プロローグ".to_string()) {
             return;
         }
-        // シナリオも GameOver.eve も出口を持たない場合の組込みフォールバック。
-        // これが無いと敗北画面 (「敗北」) のまま操作不能で詰む (実機報告: 東方夢想伝01)。
-        // Enter/クリック = コンティニュー (ステージ開始時スナップショットから再開)、
-        // 右クリック/Esc = タイトルへ。`advance` / `cancel_action` がこのフラグを見る。
-        self.pending_game_over = true;
-        let has_continue = !self.script_var("__restart_save").is_empty()
-            || !self.script_var("__quicksave").is_empty();
-        if has_continue {
-            self.push_message(
-                "Enter / クリックでコンティニュー、右クリック / Esc でタイトルへ".to_string(),
-            );
-        } else {
-            self.push_message("右クリック / Esc でタイトルへ".to_string());
+        self.settle_outcome_now();
+    }
+
+    /// 勝敗イベントが無かったとき、積んだ継続をその場で消化する (スクリプト実行中なら
+    /// その完了時に消化される)。
+    fn settle_outcome_now(&mut self) {
+        if self.script_run_depth() == 0 {
+            self.on_script_completed();
         }
+    }
+
+    /// 勝敗イベントの完了後 (`FlowCont::AfterVictoryEvent` / `AfterDefeatEvent`):
+    /// イベントが進行を解決していなければ組込みの待ちに入る。解決とは、別の状態へ
+    /// 移った (タイトル・次ステージ) か、再ロードを要求したこと。`Continue` は継続ごと
+    /// 破棄するのでここには来ない。
+    pub(super) fn after_outcome_event(&mut self, outcome: crate::stage::Outcome) {
+        use crate::stage::{Outcome, StageState};
+        let still = match outcome {
+            Outcome::Victory => StageState::Victory,
+            Outcome::Defeat => StageState::Defeat,
+        };
+        if self.stage_state != still || self.pending_reload.is_some() {
+            return;
+        }
+        self.outcome_wait = Some(outcome);
+        if outcome == Outcome::Defeat {
+            let has_continue = !self.script_var("__restart_save").is_empty()
+                || !self.script_var("__quicksave").is_empty();
+            self.push_message(if has_continue {
+                "Enter / クリックでコンティニュー、右クリック / Esc でタイトルへ".to_string()
+            } else {
+                "右クリック / Esc でタイトルへ".to_string()
+            });
+        }
+    }
+
+    /// 勝敗の組込みの待ち。
+    pub fn outcome_wait(&self) -> Option<crate::stage::Outcome> {
+        self.outcome_wait
     }
 
     /// 敗北フォールバックのコンティニュー: ステージ開始時のスナップショット
     /// (`__restart_save`、無ければ `__quicksave`) から再開を要求する。スナップ
     /// ショットが無ければタイトルへ戻る。
     pub(super) fn game_over_continue(&mut self) {
-        self.pending_game_over = false;
+        self.outcome_wait = None;
         let snap = {
             let restart = self.script_var("__restart_save");
             if restart.is_empty() {
@@ -477,7 +524,7 @@ impl App {
 
     /// タイトル画面へ戻る (敗北フォールバック / 汎用の終了)。
     pub(super) fn return_to_title(&mut self) {
-        self.pending_game_over = false;
+        self.outcome_wait = None;
         // マップ画面から戻るときは、スクリプトの描画も set_scene が片付ける。
         self.set_scene(Scene::Title);
         self.stage_state = crate::stage::StageState::Briefing;
@@ -489,6 +536,7 @@ impl App {
     /// (Enter / クリックから呼ばれる)。`次ステージ` が予約されていれば次ステージへ、
     /// なければインターミッション (登録があれば) かタイトルへ。
     pub(super) fn proceed_after_victory(&mut self) {
+        self.outcome_wait = None;
         if !self.script_var("次ステージ").is_empty() && self.advance_to_next_stage() {
             if self.script_var("次ステージ").is_empty() {
                 self.set_scene(Scene::MapView);
@@ -599,13 +647,10 @@ impl App {
             return false; // ブリーフィング中などはフェーズを進めない
         }
         // 元 SRC `StartTurn("味方")` の do/loop: 敵 → 中立 → ＮＰＣ の順に AI を回し、
-        // ターン数を +1 して味方に戻る。進行は AI ランナー 1 本で、逐次演出モードでは
-        // `tick` が 1 体ずつ、同期モード (ヘッドレス/テスト) ではここで待ちを挟まず
-        // 最後まで回す。
-        self.begin_ai_phase(crate::Phase::Enemy);
-        if !self.animate_ai {
-            while self.ai_runner_step() {}
-        }
+        // ターン数を +1 して味方に戻る。進行は継続 `ResumeAiPhase` 1 本で、逐次演出は
+        // `tick` が間を置いて 1 歩ずつ、同期モード (ヘッドレス/テスト) は待ち (会話など)
+        // が来るまでここで進める。
+        self.start_ai_turn();
         true
     }
 
