@@ -107,7 +107,7 @@ pub fn build_weapon_select_frame(
         l,
         Prim::FillRect {
             rect: crate::scene::dialog::screen_area(),
-            color: crate::scene::dialog::BACKDROP_COLOR,
+            color: crate::scene::dialog::BACKDROP_COLOR.into(),
         },
     );
     let (wx, wy, ww, wh) = (weapon_win_x(), WEAPON_WIN_Y, WEAPON_WIN_W, WEAPON_WIN_H);
@@ -159,7 +159,7 @@ pub fn build_weapon_select_frame(
         l,
         Prim::Polyline {
             points: vec![(wx + pad, hdr_y + 16.0), (wx + ww - pad, hdr_y + 16.0)],
-            color: "#b9b6a3",
+            color: "#b9b6a3".into(),
             width: 1.0,
         },
     );

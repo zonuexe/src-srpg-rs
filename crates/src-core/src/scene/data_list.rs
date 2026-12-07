@@ -69,14 +69,14 @@ pub fn build_list_frame<T>(
         l,
         Prim::FillRect {
             rect: Area::new(ox, oy, w, h),
-            color: style.background,
+            color: style.background.into(),
         },
     );
     f.push(
         l,
         Prim::StrokeRect {
             rect: Area::new(ox + 0.5, oy + 0.5, w - 1.0, h - 1.0),
-            color: style.border,
+            color: style.border.into(),
             width: 1.0,
         },
     );
@@ -99,7 +99,7 @@ pub fn build_list_frame<T>(
         l,
         Prim::FillRect {
             rect: Area::new(ox + 1.0, header_y, w - 2.0, row_h),
-            color: style.header_fill,
+            color: style.header_fill.into(),
         },
     );
     let mut x = ox + TABLE_LEFT;
@@ -123,7 +123,7 @@ pub fn build_list_frame<T>(
         l,
         Prim::Polyline {
             points: vec![(ox + TABLE_LEFT, rule_y), (ox + w - TABLE_LEFT, rule_y)],
-            color: style.header_rule,
+            color: style.header_rule.into(),
             width: 1.0,
         },
     );
@@ -136,7 +136,7 @@ pub fn build_list_frame<T>(
                 l,
                 Prim::FillRect {
                     rect: Area::new(ox + 1.0, row_y, w - 2.0, row_h),
-                    color: style.stripe,
+                    color: style.stripe.into(),
                 },
             );
         }
@@ -196,7 +196,7 @@ fn cell_prim<T>(cell: &Cell<T>, row: &T, rect: Area, placeholder: &'static str) 
                 fallback: vec![
                     Prim::StrokeRect {
                         rect: inner,
-                        color: placeholder,
+                        color: placeholder.into(),
                         width: 1.0,
                     },
                     text_at(

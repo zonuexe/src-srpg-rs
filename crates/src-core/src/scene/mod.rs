@@ -8,6 +8,7 @@
 //! (`frmTitle` → `frmMain`). Here we model scenes as an enum so the
 //! frontend can render based on the current variant.
 
+pub mod combat_view;
 pub mod command_menu;
 pub mod configuration;
 pub mod data_list;
@@ -20,6 +21,7 @@ pub mod map_view;
 pub mod pilot_list;
 pub mod reaction;
 pub mod screen;
+pub mod script_view;
 pub mod status_panel;
 pub mod unit_detail;
 pub mod unit_list;

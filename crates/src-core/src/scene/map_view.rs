@@ -325,8 +325,76 @@ pub enum TargetTint {
 
 // ===== 表示リスト (`docs/RENDER_REDESIGN.md` R1a) =====
 
-/// マップ画面の盤面部分 (地形・移動範囲・行動範囲・ユニット・カーソル) の表示リスト。
-/// ステータスパネル・スクリプト描画・戦闘演出・メニューは従来の描画関数が上に重ねる
+/// マップ画面全体の表示リスト。盤面・右のステータスパネル・スクリプト描画・戦闘演出・
+/// 戦闘会話窓・コマンドメニューを重ねる。
+///
+/// `.eve` が Hotpoint 付きの独自画面 (タイトル・OP・難易度設定など) を描いている間は、
+/// それが完結した UI なのでスクリプト描画だけを出す (エンジンのステータスパネルや
+/// 暗幕を重ねない)。マップが無ければ盤面の代わりに黒地を敷き、スクリプトも対話も
+/// 無いときだけ「マップが読み込まれていません」と出す (ストーリー演出を遮らない)。
+pub fn build_map_screen_frame(view: &crate::scene::frame::FrameView) -> crate::render::RenderFrame {
+    use crate::render::{Align, Area, Baseline, Font, Layer, Prim, RenderFrame};
+    use crate::scene::{combat_view, command_menu, script_view, status_panel};
+
+    let mut f = RenderFrame::new(super::LETTERBOX_COLOR);
+    let script = script_view::build_script_frame(view.script_overlay);
+    let scripting = !view.script_overlay.cmds.is_empty();
+    if scripting && !view.hotpoints.is_empty() {
+        f.append(script);
+        return f;
+    }
+    if let Some(board) = build_map_frame(view) {
+        f.append(board);
+    }
+    match status_panel::build_status_panel_frame(view) {
+        Some(panel) => f.append(panel),
+        None => {
+            let (ox, oy) = crate::Scene::MapView.origin();
+            let area = Area::new(
+                f64::from(ox),
+                f64::from(oy),
+                f64::from(MAP_VIEW_WIDTH),
+                f64::from(MAP_VIEW_HEIGHT),
+            );
+            f.push(
+                Layer::Background,
+                Prim::FillRect {
+                    rect: area,
+                    color: "#000".into(),
+                },
+            );
+            if !scripting && view.dialog.is_none() {
+                f.push(
+                    Layer::Background,
+                    Prim::Text {
+                        x: area.x + area.w / 2.0,
+                        y: area.y + area.h / 2.0,
+                        text: "マップが読み込まれていません".to_string(),
+                        font: Font::italic(12),
+                        color: "#666".into(),
+                        align: Align::Center,
+                        baseline: Baseline::Middle,
+                    },
+                );
+            }
+        }
+    }
+    f.append(script);
+    if let Some(anim) = view.battle_anim {
+        f.append(combat_view::build_battle_effects_frame(anim, view.scroll));
+        if let Some(win) =
+            combat_view::build_combat_window_frame(view.database, anim, view.last_message)
+        {
+            f.append(win);
+        }
+    }
+    if let Some(m) = view.command_menu {
+        f.append(command_menu::build_command_menu_frame(m));
+    }
+    f
+}
+
+/// マップ画面の盤面部分 (地形・移動範囲・行動範囲・ユニット・カーソル) の表示リスト
 /// (`clear` は `None`)。マップが読み込まれていなければ `None`。
 pub fn build_map_frame(
     view: &crate::scene::frame::FrameView,
@@ -361,10 +429,13 @@ pub fn build_map_frame(
             let (px, py) = to_screen(x, y);
             let rect = cell_area((px, py));
             let mut fallback = vec![
-                Prim::FillRect { rect, color },
+                Prim::FillRect {
+                    rect,
+                    color: color.into(),
+                },
                 Prim::StrokeRect {
                     rect: Area::new(rect.x + 0.5, rect.y + 0.5, tile - 1.0, tile - 1.0),
-                    color: "rgba(0,0,0,0.15)",
+                    color: "rgba(0,0,0,0.15)".into(),
                     width: 1.0,
                 },
             ];
@@ -374,7 +445,7 @@ pub fn build_map_frame(
                     rect.y + tile / 2.0,
                     glyph,
                     14,
-                    "rgba(0,0,0,0.55)",
+                    "rgba(0,0,0,0.55)".into(),
                 ));
             }
             f.push(
@@ -397,7 +468,7 @@ pub fn build_map_frame(
                     Layer::Ranges,
                     Prim::FillRect {
                         rect: cell_area(to_screen(rx, ry)),
-                        color,
+                        color: color.into(),
                     },
                 );
             }
@@ -503,14 +574,14 @@ pub fn build_map_frame(
         let overlay = vec![
             Prim::StrokeRect {
                 rect: image_rect,
-                color: party_color(u.party),
+                color: party_color(u.party).into(),
                 width: 2.0,
             },
             Prim::FillRect {
                 rect: Area::new(x + cell - 8.0, y + cell - 8.0, 12.0, 12.0),
-                color: "rgba(0,0,0,0.7)",
+                color: "rgba(0,0,0,0.7)".into(),
             },
-            centered(x + cell - 2.0, y + cell - 2.0, party, 9, "#fff"),
+            centered(x + cell - 2.0, y + cell - 2.0, party, 9, "#fff".into()),
         ];
         // 画像が無いときのチップ。
         let (cx, cy, size) = (x + 3.0, y + 3.0, tile - 6.0);
@@ -518,19 +589,19 @@ pub fn build_map_frame(
         let fallback = vec![
             Prim::FillRect {
                 rect: Area::new(cx, cy, size, size),
-                color: party_color(u.party),
+                color: party_color(u.party).into(),
             },
             Prim::StrokeRect {
                 rect: Area::new(cx + 0.5, cy + 0.5, size - 1.0, size - 1.0),
-                color: "rgba(0,0,0,0.55)",
+                color: "rgba(0,0,0,0.55)".into(),
                 width: 1.0,
             },
             Prim::FillRect {
                 rect: Area::new(cx + 1.0, cy + 1.0, size - 2.0, size * 0.4),
-                color: "rgba(255,255,255,0.85)",
+                color: "rgba(255,255,255,0.85)".into(),
             },
-            centered(cx + size / 2.0, cy + size * 0.25, &label, 9, "#111"),
-            centered(cx + size / 2.0, cy + size * 0.72, party, 11, "#fff"),
+            centered(cx + size / 2.0, cy + size * 0.25, &label, 9, "#111".into()),
+            centered(cx + size / 2.0, cy + size * 0.72, party, 11, "#fff".into()),
         ];
         f.push(
             Layer::Units,
@@ -546,7 +617,7 @@ pub fn build_map_frame(
                 Layer::Units,
                 Prim::FillRect {
                     rect: cell_area(to_screen(u.x, u.y)),
-                    color: "rgba(0,0,0,0.45)",
+                    color: "rgba(0,0,0,0.45)".into(),
                 },
             );
         }
@@ -559,7 +630,7 @@ pub fn build_map_frame(
                 Layer::Cursor,
                 Prim::StrokeRect {
                     rect: Area::new(px as f64 + 1.5, py as f64 + 1.5, tile - 3.0, tile - 3.0),
-                    color: "#ffeb3b",
+                    color: "#ffeb3b".into(),
                     width: 3.0,
                 },
             );

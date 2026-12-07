@@ -63,8 +63,8 @@
   (`item_top` / `option_top` / `row_top`) はクリック判定と同じ関数から取る。
   - 複数の画面が使う部品は `scene::widgets` (`vb_dialog`・`combatant_hud`・`combat_bar`・
     `resolve_combatant_hud`) に置き、図形列 (`Vec<Prim>`) を返す。まだ表示リストに移して
-    いない画面 (設定画面の枠・戦闘会話窓の見出し) は src-web の
-    `render_frame::draw_prims` でその図形列を描くので、部品の定義は 1 つだけ。
+    いない画面は一時 src-web の `render_frame::draw_prims` でその図形列を描いていた
+    (戦闘会話窓を移して不要になり、削除した)。
   - 図形に `Prim::Polyline` (ベベル枠の 2 辺・区切り線) と `Baseline::Bottom`・`Align::Right`
     を足した。ゲージ見出し「ＨＰ」「ＥＮ」の幅は全角 2 文字 = 20px として固定した
     (旧描画は `measureText` で測っていた。結果は同じ)。
@@ -108,6 +108,53 @@
   - Tukabark のデータでパイロット 2 人を `Create` してインターミッションの「ステータス」から
     開き、2 機とも旧描画とピクセル一致 (精神コマンドの 2 行折り返しを含む) を確認した。
   - 見つけた不具合 (未修正): この手順で `Create` した機体は武器欄が「（武器なし）」になる。
+- **戦闘演出・戦闘会話窓（済、2026-12）**: `scene::combat_view` の
+  `build_battle_effects_frame` (弾道・着弾・ダメージ数字・撃破・MISS) と
+  `build_combat_window_frame` (攻防 2 機の HUD と攻撃側のメッセージ)。窓の暗幕と枠は
+  対話ウィンドウと同じ `dialog::window_prims` から作る。src-web の `draw_prims` は使う所が
+  なくなったので削除した。
+  - 演出の形は `BattleAnim::progress` だけで決まる。フェードは色の文字列に不透明度を
+    埋め込むのをやめ、`Prim::Alpha { alpha, prims }` (外側の不透明度に掛ける) で表す
+    (図形の色は `&'static str` のまま)。円は `Prim::FillCircle`。SRC_BA の効果画像は
+    色キー透過が要るので `Prim::Sprite { key, rect, alpha, fallback }` とし、読めなければ
+    `fallback` のリングを描く。
+  - 確認: 時計 (`performance.now`) と `requestAnimationFrame` を JS で差し替えて 16ms ずつ
+    手で進め、Tukabark (`animation.txt` を除いて内蔵演出を使わせる) の攻撃の 3 時点を
+    旧描画と比べた。2 時点は一致、1 時点は 1 画素が 1 階調違う (旧描画は不透明度を
+    小数 3 桁に丸めて色の文字列に入れていた)。
+  - 後で `Prim::FillCircle` は `Prim::Ellipse` に、`Prim::FillPolygon` は `Prim::Polygon` に
+    まとめた (スクリプト描画の項)。
+- **スクリプト描画（済、2026-12）**: `.eve` の `PaintString` / `Line` / `PSet` / `Circle` /
+  `Oval` / `Arc` / `Polygon` / `PaintPicture` / `ClearPicture x1 y1 x2 y2` / フェードの命令列
+  (`ScriptOverlay`) を `scene::script_view::build_script_frame` が組み立てる。これで src-web が
+  自前で描く画面は無くなった。
+  - スクリプトは色・書体を自由に指定するので、図形の色を `render::Color`
+    (`Cow<'static, str>`: エンジンの配色は借用、スクリプトの色は所有) にし、書体に
+    `FontFamily::Named` を足した (このため `Font` は `Copy` でなくなった)。
+  - 足した図形: 楕円 `Ellipse` と多角形 `Polygon` (どちらも塗りと縁取り `Stroke` を
+    選べる)、円弧 `Arc` (扇形の塗り付き)、画像 `Picture` (大きさ省略は実寸、
+    `Place::Center` は実寸で位置を決める。反転・回転・白黒・セピア・色キー透過)、
+    矩形消去 `ClearRect` と、それを下の盤面まで効かせないための `Offscreen`
+    (別の画面に描いてから重ねる)。
+  - 半分マスク (`上半分` 等) は画像の実寸に依らない (大きさ省略時は 32) ので、core が
+    黒の矩形・三角形として出す。
+  - 確認: 上の命令を一通り使う `.eve` (原典パッケージのユニット画像を同梱した zip) を、
+    `ClearPicture` で一部を消す版と消さない版の 2 つ読み込み、どちらも旧描画とピクセル
+    一致を確かめた。
+  - 既知のずれ (未修正、移行前から): ペンの初期値は overlay が覚えている「最後の」色・
+    書体なので、同じ命令列で最初の `Color` / `Font` より前にある描画も最後の値で描かれる。
+- **フレームの合成（済、2026-12）**: どの部品をどの順に重ねるかも core に移した。
+  `render::build_frame(&FrameView)` が 1 フレーム全体を返し (`Option` ではなくなった)、
+  src-web の `draw_scene` はそれを描くだけになった。
+  - マップ画面は `scene::map_view::build_map_screen_frame` が、盤面・ステータスパネル
+    (マップが無ければ黒地と案内)・スクリプト描画・戦闘演出・戦闘会話窓・コマンドメニューを
+    `RenderFrame::append` で 1 枚にまとめる。Hotpoint 付きの独自画面ではスクリプト描画だけ。
+  - 重なりは `Layer` だけで決まる。従来の呼び出し順に合わせて、ステータスパネル
+    (`StatusWindow`) をスクリプト描画の下に、コマンドメニュー (`Menu`) を戦闘会話窓
+    (`Message`) の上に並べ替えた。反撃・武器選択・対話の窓 (`Dialog`) はどのシーンでも
+    最前面で、開くのはこの順にどれか 1 つ。
+  - 確認: Tukabark の初期画面・攻撃範囲の表示中・戦闘中 (戦闘会話窓)、マップ無しの
+    スクリプト画面の 4 つで旧描画とピクセル一致。
 
 ---
 

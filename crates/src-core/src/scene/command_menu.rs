@@ -68,14 +68,14 @@ pub fn build_command_menu_frame(menu: &CommandMenu) -> RenderFrame {
         Layer::Menu,
         Prim::FillRect {
             rect: area,
-            color: "rgba(20,24,40,0.95)",
+            color: "rgba(20,24,40,0.95)".into(),
         },
     );
     f.push(
         Layer::Menu,
         Prim::StrokeRect {
             rect: area,
-            color: "#f0e68c",
+            color: "#f0e68c".into(),
             width: 2.0,
         },
     );

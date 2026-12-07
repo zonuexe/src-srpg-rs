@@ -101,6 +101,26 @@ pub fn menu_choice_at(prompt: &str, num_options: usize, x: i32, y: i32) -> Optio
         .map(|i| (i + 1) as u32)
 }
 
+/// 画面を暗くする幕と、対話ウィンドウの枠 (戦闘会話窓も同じ窓を使う)。
+pub fn window_prims() -> Vec<Prim> {
+    let win = window_area();
+    vec![
+        Prim::FillRect {
+            rect: screen_area(),
+            color: BACKDROP_COLOR.into(),
+        },
+        Prim::FillRect {
+            rect: win,
+            color: WINDOW_FILL.into(),
+        },
+        Prim::StrokeRect {
+            rect: win,
+            color: WINDOW_BORDER.into(),
+            width: 2.0,
+        },
+    ]
+}
+
 /// 対話ウィンドウの表示リスト (`clear: None`。シーンの上に重ねる)。
 /// 描かないもの (`Wait Click` の無音待ち、Hotpoint を直接クリックして選ぶ `Menu`) は `None`。
 pub fn build_dialog_frame(
@@ -125,21 +145,8 @@ pub fn build_dialog_frame(
         align,
         baseline,
     };
+    f.extend(Layer::Dialog, window_prims());
     let mut push = |p| f.push(Layer::Dialog, p);
-
-    push(Prim::FillRect {
-        rect: screen_area(),
-        color: BACKDROP_COLOR,
-    });
-    push(Prim::FillRect {
-        rect: win,
-        color: WINDOW_FILL,
-    });
-    push(Prim::StrokeRect {
-        rect: win,
-        color: WINDOW_BORDER,
-        width: 2.0,
-    });
 
     match dialog {
         PendingDialog::Talk { speaker, body } => {
@@ -147,7 +154,7 @@ pub fn build_dialog_frame(
             let face = Area::new(PAD + MARGIN, win.y + PAD, 96.0, 96.0);
             push(Prim::StrokeRect {
                 rect: face,
-                color: "#a8b8d0",
+                color: "#a8b8d0".into(),
                 width: 1.0,
             });
             if let Some(b) = db.pilot_by_name(speaker).and_then(|p| p.bitmap.as_deref()) {
@@ -166,7 +173,7 @@ pub fn build_dialog_frame(
                     speaker,
                     16,
                     true,
-                    "#fff",
+                    "#fff".into(),
                     Align::Left,
                     Baseline::Top,
                 ));
@@ -181,7 +188,7 @@ pub fn build_dialog_frame(
                     &line,
                     15,
                     false,
-                    "#e6e6f0",
+                    "#e6e6f0".into(),
                     Align::Left,
                     Baseline::Top,
                 ));
@@ -200,7 +207,7 @@ pub fn build_dialog_frame(
                     &line,
                     18,
                     true,
-                    "#e0e0ff",
+                    "#e0e0ff".into(),
                     Align::Center,
                     Baseline::Top,
                 ));
@@ -217,7 +224,7 @@ pub fn build_dialog_frame(
                     label,
                     16,
                     true,
-                    color,
+                    color.into(),
                     Align::Center,
                     Baseline::Top,
                 ));
@@ -231,7 +238,7 @@ pub fn build_dialog_frame(
                 prompt,
                 18,
                 true,
-                "#e0e0ff",
+                "#e0e0ff".into(),
                 Align::Center,
                 Baseline::Middle,
             ));
@@ -241,7 +248,7 @@ pub fn build_dialog_frame(
                 "▶ 上のフォームに入力して Enter / Esc でキャンセル",
                 13,
                 false,
-                "#9aa0b4",
+                "#9aa0b4".into(),
                 Align::Center,
                 Baseline::Middle,
             ));
@@ -261,7 +268,7 @@ pub fn build_dialog_frame(
                     line,
                     17,
                     true,
-                    "#e0e0ff",
+                    "#e0e0ff".into(),
                     Align::Left,
                     Baseline::Top,
                 ));
@@ -273,7 +280,7 @@ pub fn build_dialog_frame(
                     &format!("[{}]", i + 1),
                     15,
                     false,
-                    "#fff176",
+                    "#fff176".into(),
                     Align::Left,
                     Baseline::Top,
                 ));
@@ -283,7 +290,7 @@ pub fn build_dialog_frame(
                     opt,
                     15,
                     false,
-                    "#e6e6f0",
+                    "#e6e6f0".into(),
                     Align::Left,
                     Baseline::Top,
                 ));
@@ -299,7 +306,7 @@ pub fn build_dialog_frame(
                 hint,
                 12,
                 true,
-                "#9aa0b4",
+                "#9aa0b4".into(),
                 Align::Right,
                 Baseline::Top,
             ));

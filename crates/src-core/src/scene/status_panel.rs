@@ -33,14 +33,28 @@ struct Panel {
 }
 
 impl Panel {
-    fn text(&mut self, x: f64, y: f64, s: impl Into<String>, f: Font, color: &'static str) {
-        self.out
-            .push(text_at(x, y, s, f, color, Align::Left, Baseline::Top));
+    fn text(&mut self, x: f64, y: f64, s: impl Into<String>, f: &Font, color: &'static str) {
+        self.out.push(text_at(
+            x,
+            y,
+            s,
+            f.clone(),
+            color,
+            Align::Left,
+            Baseline::Top,
+        ));
     }
 
-    fn text_right(&mut self, x: f64, y: f64, s: impl Into<String>, f: Font, color: &'static str) {
-        self.out
-            .push(text_at(x, y, s, f, color, Align::Right, Baseline::Top));
+    fn text_right(&mut self, x: f64, y: f64, s: impl Into<String>, f: &Font, color: &'static str) {
+        self.out.push(text_at(
+            x,
+            y,
+            s,
+            f.clone(),
+            color,
+            Align::Right,
+            Baseline::Top,
+        ));
     }
 
     /// 見出し (シアン) と値 (黒) を `gap` 離して 1 行に並べる。
@@ -51,7 +65,7 @@ impl Panel {
         label: &str,
         gap: f64,
         value: impl Into<String>,
-        f: Font,
+        f: &Font,
     ) {
         self.text(x, y, label, f, LABEL);
         self.text(x + gap, y, value, f, VALUE);
@@ -60,7 +74,7 @@ impl Panel {
     fn divider(&mut self, y: f64) {
         self.out.push(Prim::Polyline {
             points: vec![(self.left, y + 0.5), (self.right, y + 0.5)],
-            color: DIVIDER,
+            color: DIVIDER.into(),
             width: 1.0,
         });
     }
@@ -89,16 +103,16 @@ pub fn build_status_panel_frame(view: &FrameView) -> Option<RenderFrame> {
     // 地と、VB5 風の凹んだ枠 (外 = 暗い影、内 = 明るい縁)。
     p.out.push(Prim::FillRect {
         rect: Area::new(x0, y0, w, h),
-        color: BG,
+        color: BG.into(),
     });
     p.out.push(Prim::StrokeRect {
         rect: Area::new(x0 + 1.5, y0 + 1.5, w - 3.0, h - 3.0),
-        color: "#ffffff",
+        color: "#ffffff".into(),
         width: 1.0,
     });
     p.out.push(Prim::StrokeRect {
         rect: Area::new(x0 + 0.5, y0 + 0.5, w - 1.0, h - 1.0),
-        color: FRAME_DARK,
+        color: FRAME_DARK.into(),
         width: 1.0,
     });
     body(&mut p, view, y0 + 4.0, y0 + h);
@@ -118,16 +132,16 @@ fn body(p: &mut Panel, view: &FrameView, mut y: f64, bottom: f64) {
         left,
         y,
         format!("T{} {}", view.turn.number, view.turn.phase.label()),
-        small,
+        &small,
         MUTED,
     );
     if !view.stage.is_empty() {
-        p.text_right(right, y, truncate_chars(view.stage, 9), small, MUTED);
+        p.text_right(right, y, truncate_chars(view.stage, 9), &small, MUTED);
     }
     y += 14.0;
 
     let Some((cx, cy)) = view.cursor else {
-        p.text(left, y + 4.0, "カーソルなし", Font::italic(11), MUTED);
+        p.text(left, y + 4.0, "カーソルなし", &Font::italic(11), MUTED);
         return;
     };
     let terrain = db
@@ -140,14 +154,14 @@ fn body(p: &mut Panel, view: &FrameView, mut y: f64, bottom: f64) {
         // ユニットの居ないマス: 地形だけ (シナリオの terrain.txt = 命中・移動の判定と同じ値)。
         if let Some((tid, name)) = terrain.and_then(|t| Some((t, db.terrain_name(t)?))) {
             let f = font(11, false);
-            p.label_value(left, y, "地形", 34.0, format!("{name} ({cx},{cy})"), f);
+            p.label_value(left, y, "地形", 34.0, format!("{name} ({cx},{cy})"), &f);
             y += 16.0;
             let mv = format!(
                 "{}  回避 {:+}%",
                 db.terrain_move_cost(tid),
                 db.terrain_hit_mod(tid)
             );
-            p.label_value(left, y, "移動", 34.0, mv, f);
+            p.label_value(left, y, "移動", 34.0, mv, &f);
         }
         return;
     };
@@ -176,12 +190,12 @@ fn body(p: &mut Panel, view: &FrameView, mut y: f64, bottom: f64) {
             overlay: Vec::new(),
             fallback: vec![Prim::FillRect {
                 rect,
-                color: "#c9c6b5",
+                color: "#c9c6b5".into(),
             }],
         });
         p.out.push(Prim::StrokeRect {
             rect: Area::new(left + 0.5, face_top + 0.5, face, face),
-            color: FRAME_DARK,
+            color: FRAME_DARK.into(),
             width: 1.0,
         });
     }
@@ -191,22 +205,22 @@ fn body(p: &mut Panel, view: &FrameView, mut y: f64, bottom: f64) {
     let pname = pilot_data
         .as_ref()
         .map_or_else(|| "(無人)".to_string(), |p| p.nickname.clone());
-    p.text(tx, py, truncate_chars(&pname, 10), font(12, true), VALUE);
+    p.text(tx, py, truncate_chars(&pname, 10), &font(12, true), VALUE);
     py += 13.0;
     // 撃墜数は `PilotInstance.skills` の「撃墜数 N」(`increment_kill_count` が書き戻す)。
     let level = pilot_inst.map_or(1, |pi| pi.level);
     let kills = pilot_inst.map_or(0, |pi| pi.skill_level("撃墜数"));
-    p.label_value(tx, py, "Lv", 22.0, format!("{level} ({kills})"), small);
+    p.label_value(tx, py, "Lv", 22.0, format!("{level} ({kills})"), &small);
     py += 12.0;
     let morale = match pilot_data.as_ref().and_then(|pd| pd.personality.as_deref()) {
         Some(per) if !per.is_empty() => format!("{} ({per})", u.morale),
         _ => u.morale.to_string(),
     };
-    p.label_value(tx, py, "気力", 24.0, morale, small);
+    p.label_value(tx, py, "気力", 24.0, morale, &small);
     py += 12.0;
     if let Some(sp_max) = pilot_data.as_ref().and_then(|pd| pd.sp).filter(|&s| s > 0) {
         let sp_cur = pilot_inst.map_or(sp_max, |pi| pi.sp_remaining);
-        p.label_value(tx, py, "SP", 22.0, format!("{sp_cur}/{sp_max}"), small);
+        p.label_value(tx, py, "SP", 22.0, format!("{sp_cur}/{sp_max}"), &small);
         py += 12.0;
     }
     y = (face_top + face).max(py) + 4.0;
@@ -219,8 +233,8 @@ fn body(p: &mut Panel, view: &FrameView, mut y: f64, bottom: f64) {
             ("命中", pd.hit, "回避", pd.dodge, 12.0),
             ("技量", pd.technique, "反応", pd.intuition, 13.0),
         ] {
-            p.label_value(left, y, a, 28.0, av.to_string(), small);
-            p.label_value(col2, y, b, 28.0, bv.to_string(), small);
+            p.label_value(left, y, a, 28.0, av.to_string(), &small);
+            p.label_value(col2, y, b, 28.0, bv.to_string(), &small);
             y += dy;
         }
         let mut abilities: Vec<String> = pd.features.iter().map(|(n, _)| n.clone()).collect();
@@ -232,11 +246,11 @@ fn body(p: &mut Panel, view: &FrameView, mut y: f64, bottom: f64) {
             }
         }
         for line in wrap_columns(&abilities.join(" "), 50).into_iter().take(2) {
-            p.text(left, y, line, small, ABILITY);
+            p.text(left, y, line, &small, ABILITY);
             y += 12.0;
         }
         if let Some(plana) = pilot_inst.map(|pi| pi.plana).filter(|&v| v > 0) {
-            p.label_value(left, y, "霊力", 28.0, plana.to_string(), small);
+            p.label_value(left, y, "霊力", 28.0, plana.to_string(), &small);
             y += 12.0;
         }
     }
@@ -246,7 +260,7 @@ fn body(p: &mut Panel, view: &FrameView, mut y: f64, bottom: f64) {
 
     // ===== 機体 =====
     if let Some(d) = unit_def {
-        p.text(left, y, truncate_chars(&d.name, 20), font(11, true), VALUE);
+        p.text(left, y, truncate_chars(&d.name, 20), &font(11, true), VALUE);
         y += 13.0;
         // いる地形と回避補正。
         if let Some((tid, name)) = terrain.and_then(|t| Some((t, db.terrain_name(t)?))) {
@@ -256,7 +270,7 @@ fn body(p: &mut Panel, view: &FrameView, mut y: f64, bottom: f64) {
             } else {
                 String::new()
             };
-            p.text(left, y, format!("{name}{eff}"), small, LABEL);
+            p.text(left, y, format!("{name}{eff}"), &small, LABEL);
             y += 13.0;
         }
         // HP / EN (値と緑のゲージ)。
@@ -280,30 +294,30 @@ fn body(p: &mut Panel, view: &FrameView, mut y: f64, bottom: f64) {
         } else {
             armor_eff.to_string()
         };
-        p.label_value(left, y, "装甲", 28.0, armor, small);
+        p.label_value(left, y, "装甲", 28.0, armor, &small);
         let mobility = db.effective_mobility(u).to_string();
-        p.label_value(col2, y, "運動", 28.0, mobility, small);
+        p.label_value(col2, y, "運動", 28.0, mobility, &small);
         y += 12.0;
         // タイプ (移動形態 = 基本の移動形態 + 移動系の特殊能力) / 移動力。
         let move_type = crate::data::unit::move_type_label(&d.transportation, |n| {
             d.features.iter().any(|(f, _)| f == n) || pilot_inst.is_some_and(|pi| pi.has_skill(n))
         });
-        p.label_value(left, y, "ﾀｲﾌﾟ", 28.0, move_type, small);
+        p.label_value(left, y, "ﾀｲﾌﾟ", 28.0, move_type, &small);
         p.label_value(
             col2,
             y,
             "移動",
             28.0,
             db.effective_speed(u).to_string(),
-            small,
+            &small,
         );
         y += 12.0;
-        p.label_value(left, y, "適応", 28.0, d.adaption.as_str(), small);
-        p.label_value(col2, y, "ｻｲｽﾞ", 28.0, d.size.label(), small);
+        p.label_value(left, y, "適応", 28.0, d.adaption.as_str(), &small);
+        p.label_value(col2, y, "ｻｲｽﾞ", 28.0, d.size.label(), &small);
         y += 13.0;
         let ufeatures: Vec<String> = d.features.iter().map(|(n, _)| n.clone()).collect();
         for line in wrap_columns(&ufeatures.join(" "), 50).into_iter().take(2) {
-            p.text(left, y, line, small, ABILITY);
+            p.text(left, y, line, &small, ABILITY);
             y += 12.0;
         }
     }
@@ -328,15 +342,15 @@ fn body(p: &mut Panel, view: &FrameView, mut y: f64, bottom: f64) {
         y += 4.0;
         let col_pow = right - 46.0;
         let col_rng = right;
-        p.text_right(col_pow, y, "攻撃", font(10, true), HEADER);
-        p.text_right(col_rng, y, "射程", font(10, true), HEADER);
+        p.text_right(col_pow, y, "攻撃", &font(10, true), HEADER);
+        p.text_right(col_rng, y, "射程", &font(10, true), HEADER);
         y += 12.0;
         // 戦闘予測の行を出すときは 1 行ぶん空けておく。
         let reserve = if preview.is_some() { 13.0 } else { 3.0 };
         let panel_bottom = bottom - reserve;
         for (i, wd) in d.weapons.iter().enumerate() {
             if y + 11.0 > panel_bottom {
-                p.text(left, y, "…", small, MUTED);
+                p.text(left, y, "…", &small, MUTED);
                 break;
             }
             let active = view.selected_weapon_idx == i + 1;
@@ -349,7 +363,7 @@ fn body(p: &mut Panel, view: &FrameView, mut y: f64, bottom: f64) {
             if active {
                 p.out.push(Prim::FillRect {
                     rect: Area::new(left - 2.0, y - 1.0, w - 8.0, 12.0),
-                    color: "rgba(40,90,200,0.14)",
+                    color: "rgba(40,90,200,0.14)".into(),
                 });
             }
             let color = if disabled { DISABLED } else { VALUE };
@@ -358,10 +372,10 @@ fn body(p: &mut Panel, view: &FrameView, mut y: f64, bottom: f64) {
                 left,
                 y,
                 format!("{prefix}{}", truncate_chars(&wd.name, 16)),
-                small,
+                &small,
                 color,
             );
-            p.text_right(col_pow, y, wd.power.to_string(), small, color);
+            p.text_right(col_pow, y, wd.power.to_string(), &small, color);
             let mut rng = if wd.min_range == wd.max_range {
                 wd.max_range.to_string()
             } else {
@@ -371,7 +385,7 @@ fn body(p: &mut Panel, view: &FrameView, mut y: f64, bottom: f64) {
             if wd.class.contains('Ｍ') {
                 rng.push('M');
             }
-            p.text_right(col_rng, y, rng, small, color);
+            p.text_right(col_rng, y, rng, &small, color);
             y += 11.0;
         }
     }
@@ -392,7 +406,7 @@ fn body(p: &mut Panel, view: &FrameView, mut y: f64, bottom: f64) {
 fn status_bar(p: &mut Panel, y: f64, label: &str, cur: f64, max: f64) {
     let left = p.left;
     let value = format!("{}/{}", cur.round() as i64, max.round() as i64);
-    p.label_value(left, y, label, 26.0, value, font(10, false));
+    p.label_value(left, y, label, 26.0, value, &font(10, false));
     let by = y + 11.0;
     let bw = p.w - 12.0;
     let bh = 4.0;
@@ -403,15 +417,15 @@ fn status_bar(p: &mut Panel, y: f64, label: &str, cur: f64, max: f64) {
     };
     p.out.push(Prim::FillRect {
         rect: Area::new(left, by, bw, bh),
-        color: "#cfccba",
+        color: "#cfccba".into(),
     });
     p.out.push(Prim::FillRect {
         rect: Area::new(left, by, bw * frac, bh),
-        color: "#1c9e3a",
+        color: "#1c9e3a".into(),
     });
     p.out.push(Prim::StrokeRect {
         rect: Area::new(left + 0.5, by + 0.5, bw - 1.0, bh - 1.0),
-        color: FRAME_DARK,
+        color: FRAME_DARK.into(),
         width: 1.0,
     });
 }

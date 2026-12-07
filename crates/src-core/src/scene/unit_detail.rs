@@ -119,11 +119,11 @@ fn button(out: &mut Vec<Prim>, (ox, oy): (f64, f64), rect: Rect, text: &str) {
     let (w, h) = (f64::from(rect.w), f64::from(rect.h));
     out.push(Prim::FillRect {
         rect: Area::new(x, y, w, h),
-        color: "#d4dde4",
+        color: "#d4dde4".into(),
     });
     out.push(Prim::StrokeRect {
         rect: Area::new(x + 0.5, y + 0.5, w - 1.0, h - 1.0),
-        color: "#6b7a86",
+        color: "#6b7a86".into(),
         width: 1.0,
     });
     out.push(text_at(
@@ -156,11 +156,11 @@ pub fn build_frame(detail: Option<&StatusDetail>) -> RenderFrame {
     let mut p = vec![
         Prim::FillRect {
             rect: Area::new(ox, oy, w, h),
-            color: "#eef2f6",
+            color: "#eef2f6".into(),
         },
         Prim::StrokeRect {
             rect: Area::new(ox + 0.5, oy + 0.5, w - 1.0, h - 1.0),
-            color: "#44525e",
+            color: "#44525e".into(),
             width: 1.0,
         },
     ];
@@ -192,7 +192,7 @@ fn detail_body(p: &mut Vec<Prim>, (ox, oy): (f64, f64), d: &StatusDetail) {
     // タイトルバー
     p.push(Prim::FillRect {
         rect: Area::new(ox + 1.0, oy + 1.0, w - 2.0, 27.0),
-        color: "#2b3a4a",
+        color: "#2b3a4a".into(),
     });
     let title = name_with_nickname(&d.unit_name, &d.unit_nickname);
     p.push(label(
@@ -295,7 +295,7 @@ fn detail_body(p: &mut Vec<Prim>, (ox, oy): (f64, f64), d: &StatusDetail) {
     let rule_y = wy0 + 14.0 + 0.5;
     p.push(Prim::Polyline {
         points: vec![(lx, rule_y), (ox + w - 16.0, rule_y)],
-        color: "#aab4bc",
+        color: "#aab4bc".into(),
         width: 1.0,
     });
     let cols = [lx, ox + 280.0, ox + 380.0, ox + 470.0];
