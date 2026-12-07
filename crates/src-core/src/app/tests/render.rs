@@ -116,3 +116,69 @@ fn status_panel_needs_a_map() {
     let view = crate::scene::frame::FrameView::build(&app);
     assert!(crate::scene::status_panel::build_status_panel_frame(&view).is_none());
 }
+
+fn screen_layers(app: &App) -> Vec<Layer> {
+    let frame = crate::render::build_frame(&crate::scene::frame::FrameView::build(app));
+    assert!(
+        frame.clear.is_some(),
+        "画面全体のフレームはレターボックスを塗る"
+    );
+    let mut layers: Vec<Layer> = frame.sorted_cmds().iter().map(|c| c.layer).collect();
+    layers.dedup();
+    layers
+}
+
+fn paint_line(app: &mut App) {
+    app.script_overlay
+        .push(crate::script_overlay::DrawCmd::Line {
+            x1: 0.0,
+            y1: 0.0,
+            x2: 10.0,
+            y2: 10.0,
+        });
+}
+
+/// マップ画面は盤面 → ステータスパネル → スクリプト描画の順に重なる。
+#[test]
+fn map_screen_stacks_board_panel_then_script() {
+    let mut app = App::new();
+    enter_mapview_with_demo_map(&mut app);
+    paint_line(&mut app);
+    let layers = screen_layers(&app);
+    let pos = |l: Layer| layers.iter().position(|x| *x == l).unwrap();
+    assert!(pos(Layer::MapLower) < pos(Layer::StatusWindow));
+    assert!(pos(Layer::StatusWindow) < pos(Layer::ScriptOverlay));
+}
+
+/// Hotpoint 付きの独自画面を描いている間は、スクリプト描画だけを出す。
+#[test]
+fn custom_script_screen_hides_the_board() {
+    let mut app = App::new();
+    enter_mapview_with_demo_map(&mut app);
+    paint_line(&mut app);
+    app.hotpoints.push(crate::event_runtime::HotpointEntry {
+        name: "a".into(),
+        x: 0,
+        y: 0,
+        w: 10,
+        h: 10,
+        invisible: false,
+    });
+    assert_eq!(screen_layers(&app), vec![Layer::ScriptOverlay]);
+}
+
+/// マップが無ければ黒地に案内を出すが、スクリプトが描いている間は案内を出さない。
+#[test]
+fn missing_map_notice_yields_to_script() {
+    let notice = |app: &App| {
+        crate::render::build_frame(&crate::scene::frame::FrameView::build(app))
+            .sorted_cmds()
+            .iter()
+            .any(|c| matches!(&c.prim, Prim::Text { text, .. } if text.contains("マップが読み込まれていません")))
+    };
+    let mut app = App::new();
+    app.set_scene(crate::Scene::MapView);
+    assert!(notice(&app));
+    paint_line(&mut app);
+    assert!(!notice(&app));
+}

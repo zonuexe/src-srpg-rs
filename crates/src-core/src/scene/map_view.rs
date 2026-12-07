@@ -325,8 +325,76 @@ pub enum TargetTint {
 
 // ===== 表示リスト (`docs/RENDER_REDESIGN.md` R1a) =====
 
-/// マップ画面の盤面部分 (地形・移動範囲・行動範囲・ユニット・カーソル) の表示リスト。
-/// ステータスパネル・スクリプト描画・戦闘演出・メニューは従来の描画関数が上に重ねる
+/// マップ画面全体の表示リスト。盤面・右のステータスパネル・スクリプト描画・戦闘演出・
+/// 戦闘会話窓・コマンドメニューを重ねる。
+///
+/// `.eve` が Hotpoint 付きの独自画面 (タイトル・OP・難易度設定など) を描いている間は、
+/// それが完結した UI なのでスクリプト描画だけを出す (エンジンのステータスパネルや
+/// 暗幕を重ねない)。マップが無ければ盤面の代わりに黒地を敷き、スクリプトも対話も
+/// 無いときだけ「マップが読み込まれていません」と出す (ストーリー演出を遮らない)。
+pub fn build_map_screen_frame(view: &crate::scene::frame::FrameView) -> crate::render::RenderFrame {
+    use crate::render::{Align, Area, Baseline, Font, Layer, Prim, RenderFrame};
+    use crate::scene::{combat_view, command_menu, script_view, status_panel};
+
+    let mut f = RenderFrame::new(super::LETTERBOX_COLOR);
+    let script = script_view::build_script_frame(view.script_overlay);
+    let scripting = !view.script_overlay.cmds.is_empty();
+    if scripting && !view.hotpoints.is_empty() {
+        f.append(script);
+        return f;
+    }
+    if let Some(board) = build_map_frame(view) {
+        f.append(board);
+    }
+    match status_panel::build_status_panel_frame(view) {
+        Some(panel) => f.append(panel),
+        None => {
+            let (ox, oy) = crate::Scene::MapView.origin();
+            let area = Area::new(
+                f64::from(ox),
+                f64::from(oy),
+                f64::from(MAP_VIEW_WIDTH),
+                f64::from(MAP_VIEW_HEIGHT),
+            );
+            f.push(
+                Layer::Background,
+                Prim::FillRect {
+                    rect: area,
+                    color: "#000".into(),
+                },
+            );
+            if !scripting && view.dialog.is_none() {
+                f.push(
+                    Layer::Background,
+                    Prim::Text {
+                        x: area.x + area.w / 2.0,
+                        y: area.y + area.h / 2.0,
+                        text: "マップが読み込まれていません".to_string(),
+                        font: Font::italic(12),
+                        color: "#666".into(),
+                        align: Align::Center,
+                        baseline: Baseline::Middle,
+                    },
+                );
+            }
+        }
+    }
+    f.append(script);
+    if let Some(anim) = view.battle_anim {
+        f.append(combat_view::build_battle_effects_frame(anim, view.scroll));
+        if let Some(win) =
+            combat_view::build_combat_window_frame(view.database, anim, view.last_message)
+        {
+            f.append(win);
+        }
+    }
+    if let Some(m) = view.command_menu {
+        f.append(command_menu::build_command_menu_frame(m));
+    }
+    f
+}
+
+/// マップ画面の盤面部分 (地形・移動範囲・行動範囲・ユニット・カーソル) の表示リスト
 /// (`clear` は `None`)。マップが読み込まれていなければ `None`。
 pub fn build_map_frame(
     view: &crate::scene::frame::FrameView,

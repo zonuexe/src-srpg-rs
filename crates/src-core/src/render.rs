@@ -4,8 +4,8 @@
 //! それを Canvas に順に描くだけにする。座標・色・文字の配置を core に置くので、
 //! ネイティブテストで画面の中身を確かめられる。
 //!
-//! 移行中は [`build_frame`] が対応済みのシーンだけ `Some` を返し、src-web は `None`
-//! のシーンを従来の描画関数で描く (新旧の切り替えはこの 1 か所)。
+//! [`build_frame`] が 1 フレーム全体 (シーンの画面と、その上の窓) を組み立てる。
+//! 重ねる順は [`Layer`] だけで決まる。
 
 use std::borrow::Cow;
 
@@ -24,12 +24,15 @@ pub enum Layer {
     Ranges,
     Units,
     Cursor,
+    /// マップ画面右のステータスパネル (盤面の外なので盤面上の描画とは重ならない)。
+    StatusWindow,
     ScriptOverlay,
     BattleAnim,
-    StatusWindow,
-    /// メニュー・一覧の項目。
-    Menu,
+    /// 戦闘会話窓。
     Message,
+    /// メニュー・一覧の項目 (コマンドメニューは戦闘会話窓より上)。
+    Menu,
+    /// 対話・反撃・武器選択の窓。どのシーンでも最前面。
     Dialog,
     Fade,
 }
@@ -318,6 +321,13 @@ impl RenderFrame {
         }
     }
 
+    /// `other` の図形を層を保ったまま足す (画面の部品ごとに作ったフレームをまとめる)。
+    /// `other` のレターボックスは使わない (塗るのは画面全体のフレームだけ)。
+    pub fn append(&mut self, other: RenderFrame) {
+        debug_assert!(other.clear.is_none(), "部品のフレームは画面を塗らない");
+        self.cmds.extend(other.cmds);
+    }
+
     /// 描く順に並べた図形。層の順に並べ、同じ層の中は積んだ順を保つ。
     pub fn sorted_cmds(&self) -> Vec<&FrameCmd> {
         let mut v: Vec<&FrameCmd> = self.cmds.iter().collect();
@@ -326,23 +336,35 @@ impl RenderFrame {
     }
 }
 
-/// 表示リストで描けるシーンならそのフレームを返す。まだ移していないシーンは
-/// `None` (src-web が従来の描画関数で描く)。
-pub fn build_frame(view: &FrameView) -> Option<RenderFrame> {
-    match view.scene {
-        Scene::Title => Some(crate::scene::title::build_frame()),
-        Scene::Configuration => Some(crate::scene::configuration::build_frame(view.settings)),
-        Scene::PilotList => Some(crate::scene::pilot_list::build_frame(view.database)),
-        Scene::UnitList => Some(crate::scene::unit_list::build_frame(view.database)),
-        Scene::UnitDetail => Some(crate::scene::unit_detail::build_frame(
-            view.unit_detail.as_ref(),
-        )),
-        Scene::Intermission => Some(crate::scene::intermission::build_frame(
-            &view.intermission_items,
-            view.intermission_cursor,
-        )),
-        _ => None,
+/// 1 フレーム分の表示リスト。シーンの画面の上に、開いていれば反撃手段・武器選択・
+/// 対話のどれか 1 つの窓を重ねる (反撃と武器選択の窓は対話より優先する)。
+pub fn build_frame(view: &FrameView) -> RenderFrame {
+    use crate::scene;
+    let mut f = match view.scene {
+        Scene::Title => scene::title::build_frame(),
+        Scene::Configuration => scene::configuration::build_frame(view.settings),
+        Scene::PilotList => scene::pilot_list::build_frame(view.database),
+        Scene::UnitList => scene::unit_list::build_frame(view.database),
+        Scene::UnitDetail => scene::unit_detail::build_frame(view.unit_detail.as_ref()),
+        Scene::Intermission => {
+            scene::intermission::build_frame(&view.intermission_items, view.intermission_cursor)
+        }
+        Scene::MapView => scene::map_view::build_map_screen_frame(view),
+    };
+    if let Some(rd) = &view.reaction {
+        f.append(scene::reaction::build_reaction_frame(rd, view.database));
+    } else if let Some(wd) = &view.weapon_select {
+        f.append(scene::weapon_select::build_weapon_select_frame(
+            wd,
+            view.database,
+        ));
+    } else if let Some(d) = view
+        .dialog
+        .and_then(|d| scene::dialog::build_dialog_frame(d, view.hotpoints, view.database))
+    {
+        f.append(d);
     }
+    f
 }
 
 #[cfg(test)]
