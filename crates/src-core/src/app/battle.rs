@@ -2266,11 +2266,7 @@ impl App {
         let max_en = self.database.effective_max_en(u);
         let en = max_en - u.en_consumed;
         let scarce = |wi: usize, w: &crate::data::unit::WeaponData| {
-            let bullet = u
-                .weapons
-                .iter()
-                .find(|uw| uw.weapon_index == wi)
-                .map_or(w.bullet, |uw| uw.bullet_remaining);
+            let bullet = u.bullets_left(wi, w.bullet);
             let few_bullets =
                 !w.class.contains('永') && (bullet == 1 || w.bullet == 2 || w.bullet == 3);
             let costly = w.en_consumption > 0

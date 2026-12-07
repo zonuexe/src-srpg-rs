@@ -208,10 +208,7 @@ fn fn_bullet(app: &mut App, c: &FnCall) -> Option<String> {
                     if w.bullet < 0 {
                         -1
                     } else {
-                        u.weapons
-                            .iter()
-                            .find(|uw| uw.weapon_index == i)
-                            .map_or(w.bullet, |uw| uw.bullet_remaining)
+                        u.bullets_left(i, w.bullet)
                     }
                 })
         })

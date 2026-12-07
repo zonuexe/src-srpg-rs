@@ -464,19 +464,20 @@ pub fn build_status_detail(
         .first()
         .and_then(|id| app.database().pilot_instance_by_id(id));
 
-    // 武器一覧 (runtime 状態を反映: 残弾 / EN)。
-    let weapons: Vec<WeaponRow> = u
+    // 武器一覧はデータの全武器。残弾は実行時状態から読む (撃つまで状態が無いので、
+    // 旧実装のように実行時状態を回すと、一度も撃っていないユニットの武器が空になる)。
+    let weapons: Vec<WeaponRow> = unit_data
         .weapons
         .iter()
-        .filter_map(|uw| {
-            let wd = unit_data.weapons.get(uw.weapon_index)?;
+        .enumerate()
+        .map(|(wi, wd)| {
             let range = if wd.min_range == wd.max_range {
                 wd.max_range.to_string()
             } else {
                 format!("{}-{}", wd.min_range, wd.max_range)
             };
             let ammo = if wd.bullet > 0 {
-                format!("残{}/{}", uw.bullet_remaining.max(0), wd.bullet)
+                format!("残{}/{}", u.bullets_left(wi, wd.bullet).max(0), wd.bullet)
             } else if wd.en_consumption > 0 {
                 format!("EN{}", wd.en_consumption)
             } else {
@@ -489,13 +490,13 @@ pub fn build_status_detail(
             let usable = (ns.is_empty()
                 || crate::necessary_skill::is_satisfied(ns, u, app.database()))
                 && (nc.is_empty() || crate::necessary_skill::is_satisfied(nc, u, app.database()));
-            Some(WeaponRow {
+            WeaponRow {
                 name: wd.name.clone(),
                 power: wd.power,
                 range,
                 ammo,
                 usable,
-            })
+            }
         })
         .collect();
 
