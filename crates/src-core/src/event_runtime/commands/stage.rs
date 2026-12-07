@@ -44,12 +44,7 @@ fn exec_win(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     if !args.is_empty() {
         return Err(err(line, "Win/GameClearコマンドの引数の数が違います"));
     }
-    app.set_stage_state(crate::stage::StageState::Victory);
-    app.push_message("【勝利】".to_string());
-    // 元 SRC では `Win` / `GameClear` 後にエンディング系イベントが
-    // 自動発火する。`App::game_clear()` (UI 経由) と同等の lookup
-    // 順 で 1 件発火。
-    fire_victory_labels(app);
+    app.script_victory();
     Ok(pc + 1)
 }
 
@@ -59,9 +54,7 @@ fn exec_lose(app: &mut App, c: &Cmd) -> Result<usize, ScriptError> {
     if !args.is_empty() {
         return Err(err(line, "Lose/GameOverコマンドの引数の数が違います"));
     }
-    app.set_stage_state(crate::stage::StageState::Defeat);
-    app.push_message("【敗北】".to_string());
-    fire_game_over_labels(app);
+    app.script_defeat();
     Ok(pc + 1)
 }
 

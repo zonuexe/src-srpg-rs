@@ -241,6 +241,8 @@ impl App {
                 }
             }
             FlowCont::ResumeAiPhase => self.resume_ai_phase(),
+            FlowCont::AfterVictoryEvent => self.after_outcome_event(crate::stage::Outcome::Victory),
+            FlowCont::AfterDefeatEvent => self.after_outcome_event(crate::stage::Outcome::Defeat),
             FlowCont::LoadNextStage => {
                 // 原典: IsScenarioFinished → StartScenario(次ステージ)。
                 // 予約が無ければ no-op (シナリオ完結)。

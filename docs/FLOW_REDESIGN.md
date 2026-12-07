@@ -4,8 +4,8 @@
 2026-12: idle 述語 shim（`auto_progress_stage_state_if_idle` /
 `return_from_intermission_subcommand_if_idle`）を削除し、進行は継続のみで駆動する。
 Phase 3 は `WaitKind` / `ModalGate::Engine` と `ai_runner` の継続化
-（`FlowCont::ResumeAiPhase`）まで実装。Phase 2 の残り（勝敗遷移の継続化・
-`StageState` の表示専用化）は未着手。
+（`FlowCont::ResumeAiPhase`）まで実装。Phase 2 の勝敗遷移も継続にした
+（`AfterVictoryEvent` / `AfterDefeatEvent`）。残りは `StageState` の表示専用化。
 対象: `crates/src-core` の大域進行制御（シーン/ステージ/イベント再開/インターミッション/AI）。
 
 ---
@@ -257,7 +257,15 @@ pub enum WaitKind {
   温泉旅館のブラウザ通し確認は未実施（手元にアーカイブが無い）。
 - 勝敗: `全滅 敵` / `全滅 中立` の完了後の組込み勝利を継続
   `FlowCont::AfterAnnihilationEvent` にした（2026-12。`check_victory` の idle 推定を削除）。
-  残りは勝利後のインターミッション/次ステージ遷移の継続化と、`StageState` の表示専用化。
+  勝敗イベント完了後の組込みの待ちも継続にした（2026-12）: `game_clear` / `game_over` と
+  スクリプトの `Win` / `Lose` は共通の `enter_victory` / `enter_defeat` を通り、勝敗
+  イベントを投函する前に `FlowCont::AfterVictoryEvent` / `AfterDefeatEvent` を積む。
+  イベントが進行を解決しなかった（勝敗のまま・再ロード要求なし。`Continue` なら継続
+  ごと破棄）ときだけ `App::outcome_wait` を立て、クリック / Enter はこれだけを見る
+  （旧実装はクリック時に `StageState::Victory` から推定し、敗北は「ハンドラが無い」
+  ときしか待ちを立てなかったので、会話だけの `GameOver` ハンドラで詰んでいた）。
+  `Lose` は原典 `ExecGameOverCmd` → `GameOver` と同じく `GameOver.eve` まで探す。
+  残りは `StageState` の表示専用化（AI と入力のゲートには今も使う）。
 
 1. `start_scenario` → `AfterPrologue` → `AfterStartEvent` → `AfterTurnEvent` の
    チェーンを SRC.bas L1069-1400 と**行単位で突き合わせて**実装

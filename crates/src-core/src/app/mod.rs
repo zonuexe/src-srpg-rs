@@ -459,11 +459,12 @@ pub struct App {
     /// 分離した構成ユニットを順に着地させている間の文脈。transient。
     #[serde(skip)]
     separation: Option<SeparationLanding>,
-    /// 敗北 (`game_over`) でシナリオ / `GameOver.eve` の出口イベントが無く、組込みの
-    /// コンティニュー/タイトル選択を待っている状態。soft-lock 防止のフォールバック。
-    /// この間 Enter/クリック = コンティニュー、右クリック/Esc = タイトルへ。
+    /// 勝敗イベントが進行を解決しなかったときの組込みの待ち (soft-lock 防止)。
+    /// 勝敗イベントの完了後に継続 (`FlowCont::AfterVictoryEvent` /
+    /// `AfterDefeatEvent`) が立てる。勝利: Enter/クリック = 次へ。敗北: Enter/クリック =
+    /// コンティニュー、右クリック/Esc = タイトルへ。
     #[serde(default)]
-    pending_game_over: bool,
+    outcome_wait: Option<crate::stage::Outcome>,
     /// インターミッション項目から起動したサブコマンド (.eve) を実行中か。
     /// true のあいだ scene は MapView (サブコマンドの描画用)。サブコマンドの
     /// スクリプトが完了したら `Scene::Intermission` へ戻す。
@@ -677,7 +678,7 @@ impl App {
             intermission_mode: IntermissionMode::Menu,
             ride_change_source: None,
             scene_return_to: None,
-            pending_game_over: false,
+            outcome_wait: None,
             intermission_running: false,
             wait_click_right: false,
             current_stage_file: String::new(),

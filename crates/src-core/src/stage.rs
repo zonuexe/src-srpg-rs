@@ -40,6 +40,16 @@ pub enum StageState {
     Defeat,
 }
 
+/// 勝敗のどちらで戦闘が終わったか。勝敗イベントが進行を解決しなかったときの
+/// 組込みの待ち ([`crate::App`] の `outcome_wait`) が持つ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Outcome {
+    /// 勝利。クリック / Enter で次ステージ・インターミッション・タイトルのどれかへ進む。
+    Victory,
+    /// 敗北。クリック / Enter でコンティニュー、右クリック / Esc でタイトルへ。
+    Defeat,
+}
+
 impl StageState {
     pub const fn label(self) -> &'static str {
         match self {

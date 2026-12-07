@@ -126,8 +126,9 @@ fn defeat_without_gameover_label_offers_continue_then_title() {
     app.set_script_var("__restart_save".to_string(), "{\"x\":1}".to_string());
     app.game_over();
     assert_eq!(app.stage_state(), StageState::Defeat);
-    assert!(
-        app.pending_game_over,
+    assert_eq!(
+        app.outcome_wait(),
+        Some(crate::stage::Outcome::Defeat),
         "GameOver 出口イベントが無いので組込みフォールバックが立つ"
     );
     app.game_over_continue();
@@ -136,21 +137,77 @@ fn defeat_without_gameover_label_offers_continue_then_title() {
         Some("{\"x\":1}"),
         "コンティニューでステージ開始時スナップショットの再ロードを要求"
     );
-    assert!(!app.pending_game_over);
+    assert_eq!(app.outcome_wait(), None);
 
     // (2) スナップショット無し: コンティニューはタイトルへフォールバック。
     let mut app2 = App::new();
     app2.stage_state = StageState::Battle;
     app2.current_stage_file = "stage.eve".to_string();
     app2.game_over();
-    assert!(app2.pending_game_over);
+    assert_eq!(app2.outcome_wait(), Some(crate::stage::Outcome::Defeat));
     app2.game_over_continue();
     assert_eq!(
         app2.scene(),
         Scene::Title,
         "スナップショットが無ければタイトルへ戻る"
     );
-    assert!(!app2.pending_game_over);
+    assert_eq!(app2.outcome_wait(), None);
+}
+
+/// `GameOver` ハンドラが進行を解決しなかった (会話だけして終わった) ときも、完了後に
+/// 組込みのコンティニュー/タイトル選択に入る。旧実装はハンドラがあると待ちを立てず、
+/// 敗北のまま操作を受け付けなくなっていた。
+#[test]
+fn defeat_handler_that_does_not_resolve_falls_back_after_it_finishes() {
+    use crate::stage::{Outcome, StageState};
+    let stage = crate::data::event::parse("GameOver:\nWait Click\nIncr 敗北演出\nExit\n").unwrap();
+    let mut app = App::new();
+    app.script_library_mut()
+        .append_with_name(&stage, "stage.eve");
+    app.current_stage_file = "stage.eve".to_string();
+    app.stage_state = StageState::Battle;
+    app.game_over();
+    // 演出中は待ちを立てない (クリックは会話が受ける)。
+    assert!(app.pending_dialog().is_some());
+    assert_eq!(app.outcome_wait(), None);
+    assert!(app.respond_dialog(0));
+    assert_eq!(app.script_var("敗北演出"), "1");
+    assert_eq!(app.outcome_wait(), Some(Outcome::Defeat));
+}
+
+/// スクリプトの `Lose` もエンジンの敗北と同じ出口を通る (原典 `ExecGameOverCmd` →
+/// `GameOver`): ハンドラが無ければ組込みの待ちに入る。
+#[test]
+fn script_lose_shares_the_defeat_exit() {
+    use crate::stage::{Outcome, StageState};
+    let stage = crate::data::event::parse("負け:\nLose\nExit\n").unwrap();
+    let mut app = App::new();
+    app.script_library_mut()
+        .append_with_name(&stage, "stage.eve");
+    app.current_stage_file = "stage.eve".to_string();
+    app.stage_state = StageState::Battle;
+    assert!(crate::event_runtime::trigger_label(&mut app, "負け"));
+    assert_eq!(app.stage_state(), StageState::Defeat);
+    assert_eq!(app.outcome_wait(), Some(Outcome::Defeat));
+}
+
+/// 勝利イベントの演出中にクリックしても先へ進まない (会話が受ける)。演出が
+/// 終わって勝利のままなら、そこで初めてクリック = 次へ の待ちに入る。
+#[test]
+fn victory_wait_starts_after_the_victory_event() {
+    use crate::stage::{Outcome, StageState};
+    let stage = crate::data::event::parse("勝利:\nWait Click\nIncr 勝利演出\nExit\n").unwrap();
+    let mut app = App::new();
+    app.script_library_mut()
+        .append_with_name(&stage, "stage.eve");
+    app.current_stage_file = "stage.eve".to_string();
+    app.stage_state = StageState::Battle;
+    app.game_clear();
+    assert_eq!(app.stage_state(), StageState::Victory);
+    assert_eq!(app.outcome_wait(), None);
+    assert!(app.respond_dialog(0));
+    assert_eq!(app.script_var("勝利演出"), "1");
+    assert_eq!(app.outcome_wait(), Some(Outcome::Victory));
 }
 
 /// `全滅 敵` ハンドラだけがある章で敵を最後の 1 体まで倒した状態を作る。
