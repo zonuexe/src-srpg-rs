@@ -5,7 +5,8 @@
 `return_from_intermission_subcommand_if_idle`）を削除し、進行は継続のみで駆動する。
 Phase 3 は `WaitKind` / `ModalGate::Engine` と `ai_runner` の継続化
 （`FlowCont::ResumeAiPhase`）まで実装。Phase 2 の勝敗遷移も継続にした
-（`AfterVictoryEvent` / `AfterDefeatEvent`）。残りは `StageState` の表示専用化。
+（`AfterVictoryEvent` / `AfterDefeatEvent`）。`StageState` は進行の推定に使わない
+ゲートになった（§4 Phase 2 の「`StageState` の位置づけ」）。
 対象: `crates/src-core` の大域進行制御（シーン/ステージ/イベント再開/インターミッション/AI）。
 
 ---
@@ -265,7 +266,22 @@ pub enum WaitKind {
   （旧実装はクリック時に `StageState::Victory` から推定し、敗北は「ハンドラが無い」
   ときしか待ちを立てなかったので、会話だけの `GameOver` ハンドラで詰んでいた）。
   `Lose` は原典 `ExecGameOverCmd` → `GameOver` と同じく `GameOver.eve` まで探す。
-  残りは `StageState` の表示専用化（AI と入力のゲートには今も使う）。
+- `StageState` の位置づけ（2026-12）: 進行の「次にやること」は継続だけが決め、
+  `StageState` からは推定しない。残る読み取りはすべて**ゲート**（戦闘中か・勝敗が
+  付いたか: 入力・攻撃・フェイズ終了・AI・勝敗判定・`再開` イベント・会話の
+  カメラ寄せ）と、二重起動を防ぐ冪等ガード（`begin_sortie` / `begin_battle` /
+  `AfterStageFileRun` / ブートストラップ）。書き込みはステージの節目の関数
+  （`reset_stage_progress` / `enter_battle_state` / `enter_victory` / `enter_defeat` /
+  タイトル・インターミッションへの復帰）と移植独自の `Start` 命令だけ。
+  画面には出していない（`label()` は未使用）ので「表示専用」ではなくゲート専用。
+  最後に残っていた推定（`advance_to_next_stage` が「Victory / Defeat のときだけ」
+  Briefing に戻す）は、原典 `StartScenario` どおり無条件の巻き戻し
+  `reset_stage_progress`（ターン数・AI ランナー・勝敗の待ちも戻す）にした。これで
+  勝敗を宣言しない戦闘中の `Continue` でも次ステージの `スタート` とターン 1 イベントが
+  発火する（旧実装は Battle のまま残り、どちらも発火しなかった）。連続ステージの
+  ターン数も 1 から数え直す（旧実装は前ステージから引き継いでいた）。
+  `Sortie` は移植独自の中間状態で、`begin_sortie` の直後に必ず `begin_battle` が続く。
+  意味を持たないが、テストと外部 API が使うので残している。
 
 1. `start_scenario` → `AfterPrologue` → `AfterStartEvent` → `AfterTurnEvent` の
    チェーンを SRC.bas L1069-1400 と**行単位で突き合わせて**実装

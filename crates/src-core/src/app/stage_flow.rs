@@ -53,10 +53,7 @@ impl App {
     /// が走る。SRC では `Stage = "プロローグ"` 相当。
     pub fn start_scenario(&mut self, name: impl Into<String>) {
         self.stage = name.into();
-        self.stage_state = crate::stage::StageState::Briefing;
-        self.turn = Turn::new();
-        self.command_menu = None;
-        self.action_mode = crate::command_menu::ActionMode::Browse;
+        self.reset_stage_progress();
         self.set_scene(Scene::MapView);
         self.settings_snapshot = None;
         if !self.stage.is_empty() {
@@ -75,6 +72,19 @@ impl App {
             .flow
             .push(crate::flow::FlowCont::AfterStageFileRun);
         self.on_script_completed();
+    }
+
+    /// 新しいステージを最初から始めるための進行状態の巻き戻し (原典 `StartScenario` の
+    /// 冒頭: `Turn = 0` など)。前ステージが戦闘中・勝敗確定のどこで終わっていても
+    /// (戦闘中の `Continue` を含む)、次ステージはプロローグ → スタート → 味方フェイズの
+    /// 順に始まる。`start_scenario` と `advance_to_next_stage` が呼ぶ。
+    fn reset_stage_progress(&mut self) {
+        self.stage_state = crate::stage::StageState::Briefing;
+        self.turn = Turn::new();
+        self.command_menu = None;
+        self.action_mode = crate::command_menu::ActionMode::Browse;
+        self.ai_runner = None;
+        self.outcome_wait = None;
     }
 
     /// 元 SRC: Briefing → Sortie（出撃ユニット確認）。重複呼び出しは無視。
@@ -581,17 +591,12 @@ impl App {
         // 現ステージファイルとして記録。`begin_battle` の `スタート` 発火を
         // このファイルスコープで行うため (同名ラベル誤発火の防止)。
         self.current_stage_file = next.clone();
-        // 新しいステージは Briefing から始める。原典 `StartScenario` は
-        // ステージを最初から立ち上げ直す。前ステージが Victory / Defeat の
-        // まま残っていると `FlowCont::AfterStageFileRun` のガード
-        // (Briefing / Sortie のみ通す) に弾かれ、次ステージが永久に開始
-        // しなくなる (実コーパス: ＰＴＡにようこそ！ が 1 話クリア後に停止)。
-        if matches!(
-            self.stage_state,
-            crate::stage::StageState::Victory | crate::stage::StageState::Defeat
-        ) {
-            self.stage_state = crate::stage::StageState::Briefing;
-        }
+        // 新しいステージは最初から始める (原典 `StartScenario`)。前ステージの進行状態が
+        // 残っていると `FlowCont::AfterStageFileRun` のガード (Briefing / Sortie のみ
+        // 通す) に弾かれ、次ステージの `スタート` が発火しない (実コーパス: ＰＴＡに
+        // ようこそ！ が 1 話クリア後に停止。勝敗を宣言しない戦闘中の `Continue` でも
+        // 同じ)。ターン数も 1 に戻す。
+        self.reset_stage_progress();
         // ステージファイル実行の完了後処理 (Battle 突入 or ループバック尊重) を
         // 継続として積む。`スタート` 通過の事実は `start_passed_pcs` で観測する。
         self.script.start_passed_pcs.clear();

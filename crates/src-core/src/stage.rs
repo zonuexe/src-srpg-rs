@@ -27,6 +27,10 @@
 //!
 //! 状態遷移は基本的に `App` のメソッドで実行する（直接 `set_stage_state` で
 //! 飛ばすことも可能だがラベル自動発火を伴わない）。
+//!
+//! 進行の「次にやること」は継続 (`crate::flow::FlowCont`) が決め、この状態からは
+//! 推定しない。読むのは「戦闘中か・勝敗が付いたか」のゲートと二重起動の防止だけ
+//! (docs/FLOW_REDESIGN.md §4 Phase 2)。
 
 use serde::{Deserialize, Serialize};
 
