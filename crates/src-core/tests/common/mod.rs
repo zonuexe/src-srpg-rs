@@ -1,4 +1,4 @@
-//! 統合テストの共通ヘルパ。各テストファイルから `mod common;` で読み込む。
+//! 統合テストの共通ヘルパ。各テストバイナリの `main.rs` が `#[path]` で読み込む。
 
 use src_core::data::event;
 use src_core::{event_runtime, App};

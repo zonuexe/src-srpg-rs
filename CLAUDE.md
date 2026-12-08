@@ -129,15 +129,16 @@ PilotInstance (runtime)   UnitInstance (runtime)    Tile (x,y,terrain_id)
 ## テスト方針
 
 - テストランナー: `cargo test -p src-core`（ネイティブのみ、WASM 不可）
-- 統合テスト: `crates/src-core/tests/` 以下に配置
-- ユニットテスト: 各ファイル末尾の `#[cfg(test)]` ブロック。`app` と `event_runtime` は `app/tests/` / `event_runtime/tests/` にトピック別 (共通ヘルパは `mod.rs`)
+- 統合テスト: `crates/src-core/tests/` の 4 バイナリ (`script` = 式・関数・制御構文 / `commands` = 盤面に作用するコマンド / `oracle` = 原典の値との突き合わせ / `e2e` = シナリオの通し)。各バイナリは `tests/<名前>/main.rs` が話題ごとのファイルを `mod` で束ね、共通ヘルパ `tests/common/mod.rs` を `#[path]` で読む。新しい統合テストは既存のバイナリにモジュールとして足す (ファイルを `tests/` 直下に置くとバイナリが増える)
+- ユニットテスト: 各ファイル末尾の `#[cfg(test)]` ブロック。`app` と `event_runtime` は `app/tests/` / `event_runtime/tests/` にトピック別 (共通ヘルパは `mod.rs`)。戦闘は `app/tests/combat/` の下でさらに話題別 (防御・命中・武器の効果・援護・かばう・合体技 など)
+- 1 つだけ走らせる: `cargo test -p src-core --test e2e sample_scenario_smoke` のようにバイナリ名とモジュール名で絞る
 
 主要テストファイル例:
-- `pilot_function.rs` — `Pilot()` 関数の文法テスト
-- `status_morale.rs` — 状態異常・モラル計算
-- `map_attack.rs` — 広域攻撃の形状
-- `item_equip.rs` — 装備スロット検証
-- `damage_heal.rs` — ダメージ / 回復コマンド
+- `tests/script/pilot_function.rs` — `Pilot()` 関数の文法テスト
+- `tests/commands/status_morale.rs` — 状態異常・モラル計算
+- `tests/commands/map_attack.rs` — 広域攻撃の形状
+- `tests/commands/item_equip.rs` — 装備スロット検証
+- `tests/commands/damage_heal.rs` — ダメージ / 回復コマンド
 
 ---
 
