@@ -5,7 +5,8 @@
 `return_from_intermission_subcommand_if_idle`）を削除し、進行は継続のみで駆動する。
 Phase 3 は `WaitKind` / `ModalGate::Engine` と `ai_runner` の継続化
 （`FlowCont::ResumeAiPhase`）まで実装。Phase 2 の勝敗遷移も継続にした
-（`AfterVictoryEvent` / `AfterDefeatEvent`）。残りは `StageState` の表示専用化。
+（`AfterVictoryEvent` / `AfterDefeatEvent`）。`StageState` は進行の推定に使わない
+ゲートになった（§4 Phase 2 の「`StageState` の位置づけ」）。
 対象: `crates/src-core` の大域進行制御（シーン/ステージ/イベント再開/インターミッション/AI）。
 
 ---
@@ -265,7 +266,22 @@ pub enum WaitKind {
   （旧実装はクリック時に `StageState::Victory` から推定し、敗北は「ハンドラが無い」
   ときしか待ちを立てなかったので、会話だけの `GameOver` ハンドラで詰んでいた）。
   `Lose` は原典 `ExecGameOverCmd` → `GameOver` と同じく `GameOver.eve` まで探す。
-  残りは `StageState` の表示専用化（AI と入力のゲートには今も使う）。
+- `StageState` の位置づけ（2026-12）: 進行の「次にやること」は継続だけが決め、
+  `StageState` からは推定しない。残る読み取りはすべて**ゲート**（戦闘中か・勝敗が
+  付いたか: 入力・攻撃・フェイズ終了・AI・勝敗判定・`再開` イベント・会話の
+  カメラ寄せ）と、二重起動を防ぐ冪等ガード（`begin_sortie` / `begin_battle` /
+  `AfterStageFileRun` / ブートストラップ）。書き込みはステージの節目の関数
+  （`reset_stage_progress` / `enter_battle_state` / `enter_victory` / `enter_defeat` /
+  タイトル・インターミッションへの復帰）と移植独自の `Start` 命令だけ。
+  画面には出していない（`label()` は未使用）ので「表示専用」ではなくゲート専用。
+  最後に残っていた推定（`advance_to_next_stage` が「Victory / Defeat のときだけ」
+  Briefing に戻す）は、原典 `StartScenario` どおり無条件の巻き戻し
+  `reset_stage_progress`（ターン数・AI ランナー・勝敗の待ちも戻す）にした。これで
+  勝敗を宣言しない戦闘中の `Continue` でも次ステージの `スタート` とターン 1 イベントが
+  発火する（旧実装は Battle のまま残り、どちらも発火しなかった）。連続ステージの
+  ターン数も 1 から数え直す（旧実装は前ステージから引き継いでいた）。
+  `Sortie` は移植独自の中間状態で、`begin_sortie` の直後に必ず `begin_battle` が続く。
+  意味を持たないが、テストと外部 API が使うので残している。
 
 1. `start_scenario` → `AfterPrologue` → `AfterStartEvent` → `AfterTurnEvent` の
    チェーンを SRC.bas L1069-1400 と**行単位で突き合わせて**実装
@@ -293,14 +309,32 @@ pub enum WaitKind {
 1. `tick` を「Wait 解除 → 継続」へ縮小（タイマ満了の再開を継続として表す）。
 2. ~~`ai_runner` を `ResumeAiPhase` 継続 + Animation Wait で再表現~~ **済（2026-12）**。
    AI の 1 歩は継続 `FlowCont::ResumeAiPhase` で、ランナーが続く限り歩みの前の位置に
-   積み直す（歩みが投函した割込みイベント・積んだ継続が先に済む）。勝敗の確認は
-   次の歩みの頭で行うので、破壊イベントで増援が出ても先に勝利にならない。
+   積み直す（歩みが積んだ継続が先に済む）。歩みの中の割込みイベント（破壊・全滅・
+   ターンイベント）は原典どおりその場で実行する: 歩みの間だけ消化を許し、床
+   `flow_floor` を歩みの前の長さに置いて、AI フェイズより先に積まれた継続は pop させない
+   （最初の実装はイベントを歩みの後へ回したため、シナリオの `全滅 味方` → `Lose` より
+   先にエンジンの組込み敗北が立ち、敗北処理が二重に走った。Tukabark の自動プレイで
+   発見）。
    逐次演出は「間」と演出待ちのあいだ継続の消化を止め（`ai_paced`）、`tick_ai` が
    間を数え終えたら消化を再開する。同期モードは止めないだけで、経路は 1 本。
    挙動の変化: 同期モードでも敵フェイズのターンイベントや破壊イベントの会話を
    待つ（旧実装は会話中も敵を動かしていた）。ランナーはセーブに載る。
 
 ---
+
+### 実アーカイブでの通し確認（2026-12-08）
+
+AI・勝敗の継続化とステージの巻き戻しの後、手元のアーカイブ 5 本を `verify-archive` の
+自動プレイ（`VERIFY_SMOKE=1 VERIFY_DRIVE=1 VERIFY_ASK=1 VERIFY_AUTOSTART=1
+VERIFY_AUTOPLAY=1 VERIFY_MENU_CYCLE=1 VERIFY_DRIVE_STEPS=1500`）で、継続化の前
+（`6cb59bf`）と出力を突き合わせた。
+
+| アーカイブ | 結果 |
+|---|---|
+| Suparobowars / 温泉旅館 | 出力が一致 |
+| Tukabark | 最初は差があった（敗北処理が二重）。AI の歩みの中のイベントを後回しにしていたのが原因で、その場で実行するよう直して一致 |
+| スーパーヒーロー伝説 | 意図した差: 敵の攻撃に伴う会話を待ってから敗北する（旧実装は会話を待たずにターン 2 を始めてから敗北していた）。敗北後は組込みのコンティニュー選択に入る |
+| スパロボ戦記 | 意図した差: 出撃できる味方がいないとき `スタート` 内の `Continue eve\Main.eve` でステージを最初からやり直す（旧実装は Battle のまま味方 0 機でターンだけが進んだ）。キャラメイキングを経ない自動プレイではどちらも先へ進めない |
 
 ## 5. リスクと検証
 

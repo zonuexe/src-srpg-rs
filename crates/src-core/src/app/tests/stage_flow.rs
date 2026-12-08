@@ -1417,3 +1417,41 @@ fn returning_to_title_clears_map_view_drawing() {
     assert_eq!(app.scene(), Scene::Title);
     assert!(app.script_overlay().cmds.is_empty());
 }
+
+/// 戦闘中の `Continue` (勝利を宣言せずに次ステージへ) でも、次ステージは原典
+/// `StartScenario` どおりプロローグ → スタート → 味方フェイズ (ターン 1 イベント) の順に
+/// 始まる。旧実装は勝敗が付いていないと進行状態が Battle のまま残り、次ステージの
+/// `スタート` もターンイベントも発火しなかった。
+#[test]
+fn continue_during_battle_starts_the_next_stage_from_its_prologue() {
+    let a = crate::data::event::parse("全滅 敵:\nContinue b.eve\nExit\n").unwrap();
+    let b = crate::data::event::parse(
+        "プロローグ:\nIncr B序\nExit\nスタート:\nIncr B開始\nExit\nターン 1 味方:\nIncr Bターン\nExit\n",
+    )
+    .unwrap();
+    let mut app = App::new();
+    app.script_library_mut().append_with_name(&a, "a.eve");
+    app.script_library_mut().append_with_name(&b, "b.eve");
+    app.current_stage_file = "a.eve".to_string();
+    app.stage_state = crate::stage::StageState::Battle;
+    app.set_turn_number(3);
+
+    assert!(crate::event_runtime::trigger_label_in_file(
+        &mut app,
+        "a.eve",
+        "全滅 敵"
+    ));
+    assert_eq!(app.current_stage_file(), "b.eve");
+    assert_eq!(app.script_var("B序"), "1");
+    assert_eq!(
+        app.script_var("B開始"),
+        "1",
+        "次ステージのスタートが発火しない"
+    );
+    assert_eq!(
+        app.script_var("Bターン"),
+        "1",
+        "次ステージのターン 1 が発火しない"
+    );
+    assert_eq!(app.stage_state(), crate::stage::StageState::Battle);
+}
